@@ -45,6 +45,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -86,7 +87,8 @@ internal fun PhoneScreen(phone: PhoneUi, actions: UiActions) {
     Column(Modifier.fillMaxSize()) {
         Text(
             stringResource(if (phone.backup) R.string.backup_phone else R.string.phone_send),
-            style = MaterialTheme.typography.headlineSmall
+            style = MaterialTheme.typography.headlineSmall,
+            modifier = Modifier.semantics { heading() }
         )
         Spacer(Modifier.height(16.dp))
         phone.ask?.let { ask ->
@@ -135,7 +137,8 @@ internal fun PhoneScreen(phone: PhoneUi, actions: UiActions) {
                     PaneText(
                         stringResource(R.string.phone_confirm_title, countryName(pending.country), pending.country),
                         style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        heading = true
                     )
                     PaneText(stringResource(R.string.phone_confirm_from, pending.fromIp))
                     PaneText(stringResource(R.string.phone_confirm_server, pending.endpoints.joinToString(", ")))
@@ -257,8 +260,8 @@ private fun TimeLeft(expiresAtMillis: Long) {
 
 /**
  * A yes/no question on the phone screen: details to read (pairs of text and
- * whether it's a heading), then the buttons, with focus on [no] so a stray
- * press changes nothing.
+ * whether it's shown large; the first line is the question's heading), then
+ * the buttons, with focus on [no] so a stray press changes nothing.
  */
 @Composable
 private fun PhoneQuestion(
@@ -269,9 +272,14 @@ private fun PhoneQuestion(
 ) {
     Column(Modifier.fillMaxWidth(0.7f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         ScrollingText(Modifier.weight(1f, fill = false)) {
-            for ((text, big) in lines) {
+            lines.forEachIndexed { i, (text, big) ->
                 if (big) {
-                    PaneText(text, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+                    PaneText(
+                        text,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        heading = i == 0
+                    )
                 } else {
                     PaneText(text)
                 }
@@ -304,7 +312,8 @@ internal fun KeyScreen(keySet: Boolean, actions: UiActions) {
         } catch (_: IllegalStateException) {}
     }
     Column(Modifier.fillMaxWidth(0.7f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(stringResource(R.string.proxycheck_key), style = MaterialTheme.typography.headlineSmall)
+        val title = stringResource(R.string.proxycheck_key)
+        Text(title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
         PaneText(stringResource(R.string.proxycheck_key_screen))
         BasicTextField(
             state = keyField,
@@ -340,6 +349,9 @@ internal fun KeyScreen(keySet: Boolean, actions: UiActions) {
                 }
                 .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp))
                 .padding(16.dp)
+                // The field has no visible label of its own: its name is the
+                // screen's title, so a screen reader says what to type.
+                .semantics { contentDescription = title }
         )
         ListItem(
             selected = false,
@@ -366,6 +378,6 @@ internal fun KeyScreen(keySet: Boolean, actions: UiActions) {
 @Composable
 private fun PhoneStep(text: String) {
     Box(Modifier.padding(top = 8.dp)) {
-        PaneText(text, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+        PaneText(text, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary, heading = true)
     }
 }

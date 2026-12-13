@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -58,6 +59,8 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -312,8 +315,11 @@ internal fun RouterScreenContent(state: UiState, stats: () -> LiveStats, log: ()
 
     if (state.editingKey) {
         BackHandler { actions.editProxycheckKey(false) }
+        // paneTitle: a screen reader announces the new screen by name as it
+        // replaces the two panes; its title text never takes focus.
+        val title = stringResource(R.string.proxycheck_key)
         Surface(
-            Modifier.fillMaxSize(),
+            Modifier.fillMaxSize().semantics { paneTitle = title },
             colors = SurfaceDefaults.colors(
                 containerColor = MaterialTheme.colorScheme.background,
                 contentColor = MaterialTheme.colorScheme.onBackground
@@ -329,8 +335,9 @@ internal fun RouterScreenContent(state: UiState, stats: () -> LiveStats, log: ()
     state.phone?.let { phone ->
         // Back (or leaving the screen) stops the server at once.
         BackHandler { actions.stopPhoneImport() }
+        val title = stringResource(if (phone.backup) R.string.backup_phone else R.string.phone_send)
         Surface(
-            Modifier.fillMaxSize(),
+            Modifier.fillMaxSize().semantics { paneTitle = title },
             colors = SurfaceDefaults.colors(
                 containerColor = MaterialTheme.colorScheme.background,
                 contentColor = MaterialTheme.colorScheme.onBackground
@@ -359,10 +366,25 @@ internal fun RouterScreenContent(state: UiState, stats: () -> LiveStats, log: ()
                 .padding(horizontal = 58.dp, vertical = 28.dp)
         ) {
             Column(Modifier.fillMaxSize()) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                // The app's name and its routing status: one heading. With a
+                // screen reader on it takes focus (Up from the top of the left
+                // list), so the status is read; the pill never takes focus.
+                val screenReader = LocalScreenReader.current
+                var headerFocused by remember { mutableStateOf(false) }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .semantics(mergeDescendants = true) { heading() }
+                        .onFocusChanged { headerFocused = it.isFocused }
+                        .focusable(enabled = screenReader)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (headerFocused) MaterialTheme.colorScheme.inverseSurface else Color.Transparent),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
                         stringResource(R.string.app_name),
                         style = MaterialTheme.typography.headlineSmall,
+                        color = if (headerFocused) MaterialTheme.colorScheme.inverseOnSurface else Color.Unspecified,
                         modifier = Modifier.weight(1f)
                     )
                     StatusPill(state)
@@ -402,8 +424,12 @@ internal fun RouterScreenContent(state: UiState, stats: () -> LiveStats, log: ()
                                         false
                                     }
 
-                                    // Right before the focused row's pane exists: build it, then enter.
-                                    Key.DirectionRight -> if (e.type == KeyEventType.KeyDown && (shown != selected || placed != selected)) {
+                                    // Right enters the pane as OK does, on its chosen control
+                                    // (building the pane first if it isn't yet). Not left to
+                                    // the D-pad's nearest-item search: with a screen reader on,
+                                    // the pane's title takes focus too and sits nearest the top
+                                    // rows, so Right landed on the title.
+                                    Key.DirectionRight -> if (e.type == KeyEventType.KeyDown) {
                                         enterRight()
                                         true
                                     } else {

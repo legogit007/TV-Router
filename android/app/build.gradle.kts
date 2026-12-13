@@ -41,7 +41,16 @@ android {
         // for emulators and added ~31 MB to the APK.
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            // -PemulatorAbi: also x86_64, for the Android TV emulator in CI
+            // (golib.aar built with scripts/build-golib.sh --emulator).
+            // Never for a release: that APK must match the reproducible one.
+            if (providers.gradleProperty("emulatorAbi").isPresent) abiFilters += "x86_64"
         }
+
+        // On-device tests (src/androidTest): Compose UI tests on an Android
+        // TV emulator in CI, or on a TV over adb with
+        // ./gradlew -Pe2e connectedDebugAndroidTest (docs/building.md).
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     // kotlinx.coroutines' README (Android section): DebugProbesKt.bin is only
@@ -161,6 +170,41 @@ dependencies {
     // JUnit 4, the runner AGP's local tests use by default. No Android
     // framework is needed: the tested code is plain Kotlin and java.io.
     testImplementation(libs.junit)
+
+    // On-device tests (src/androidTest; developer.android.com/develop/ui/compose/testing).
+    // ui-test-junit4-accessibility runs the Accessibility Test Framework's
+    // checks, the ones Accessibility Scanner makes, inside the tests
+    // (developer.android.com/develop/ui/compose/accessibility/testing).
+    // ui-test-manifest declares the empty activity createComposeRule() hosts
+    // the screen in; debug only, so it never reaches a release.
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4.accessibility)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
+
+    // The Accessibility Test Framework brings these into the test APK only,
+    // which runs on the emulator or TV and is never part of the app.
+    constraints {
+        androidTestImplementation(libs.guava) {
+            because("ATF 4.1.1 asks for guava 32.0.1 (GHSA-xxph-c9ww-hj94, fixed in 33.7.2)")
+        }
+        androidTestImplementation(libs.jsoup) {
+            because("compose ui-test-junit4-accessibility asks for jsoup 1.23.1 (GHSA-65r4-943x-97jj, fixed in 1.23.2)")
+        }
+    }
+    // ui-test-junit4-accessibility also carries its own guava constraint,
+    // 32.0.1-android. The constraint above wins, but Gradle still reads that
+    // version's metadata, so the checksum file would list an affected guava
+    // that is never used. Dropping the older constraint keeps it out.
+    components {
+        withModule("androidx.compose.ui:ui-test-junit4-accessibility-android") {
+            allVariants {
+                withDependencyConstraints { removeAll { it.group == "com.google.guava" && it.name == "guava" } }
+            }
+        }
+    }
 
     // Android Lint runs from its own classpath (androidLintTool), which brings in
     // some of the same advisory-affected libraries as AGP. Same fixed versions

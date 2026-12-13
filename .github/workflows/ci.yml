@@ -140,6 +140,110 @@ jobs:
         # build, so lintRelease never sees the test sources.
         run: ../scripts/gradle-ci.sh --no-daemon testDebugUnitTest testDebugScreenshotTestDefaultTestSuite lintDebug lintRelease assembleRelease
 
+  # The on-device tests (android/app/src/androidTest) on an Android TV
+  # emulator: D-pad focus and keys, accessibility checks, and the real app
+  # opening with the Go library loaded. GitHub's Linux runners support
+  # hardware-accelerated emulators once KVM is opened to the runner user. The
+  # runners are x86_64, so the Go library and the APK also get an x86_64 copy
+  # here, which no release has.
+  android-tv-emulator:
+    name: Android TV emulator tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      NDK_VERSION: 30.0.16248370
+      # The newest Android TV system image (sdkmanager --list: android-36,
+      # android-tv, x86_64).
+      TV_API_LEVEL: 36
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: golib/go.mod
+          cache-dependency-path: golib/go.sum
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Android SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-37.1" "build-tools;36.0.0" "ndk;$NDK_VERSION" > /dev/null
+      - name: Build golib.aar with x86_64 (gomobile)
+        run: scripts/build-golib.sh --emulator
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          # Downloaded dependencies are cached by the next step instead.
+          gradle-home-cache-excludes: caches/modules-2
+      # As in the android job: the downloaded dependencies, keyed on
+      # verification-metadata.xml and the Gradle version, starting from the
+      # android job's entry when this job has none of its own.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            !~/.gradle/caches/modules-2/*.lock
+            !~/.gradle/caches/modules-2/gc.properties
+          key: gradle-modules-${{ runner.os }}-${{ github.job }}-${{ hashFiles('android/gradle/verification-metadata.xml', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-modules-${{ runner.os }}-${{ github.job }}-
+            gradle-modules-${{ runner.os }}-android-
+      # Both APKs are built before the emulator starts, so a refused download
+      # is retried by gradle-ci.sh and the emulator's time goes to the tests.
+      - name: Build the app and test APKs
+        working-directory: android
+        run: ../scripts/gradle-ci.sh --no-daemon -PemulatorAbi assembleDebug assembleDebugAndroidTest
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      # Started with the SDK's own tools rather than a third-party action:
+      # the repository allows only GitHub's and a few listed actions.
+      - name: Start the emulator
+        run: |
+          image="system-images;android-$TV_API_LEVEL;android-tv;x86_64"
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          "$sdk/sdkmanager" emulator platform-tools "$image" > /dev/null
+          # One AVD folder for avdmanager and the emulator: left to their
+          # defaults on the runner, they look in different places.
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$sdk/avdmanager" create avd -n tv -k "$image" -d tv_1080p
+          emulator="$ANDROID_HOME/emulator/emulator"
+          "$emulator" -list-avds | grep -qx tv || { echo "AVD tv was not created"; exit 1; }
+          nohup "$emulator" -avd tv -no-window -no-audio -no-boot-anim -no-snapshot \
+            -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          pid=$!
+          adb="$ANDROID_HOME/platform-tools/adb"
+          deadline=$((SECONDS + 600))
+          until [ "$("$adb" shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ]; do
+            kill -0 "$pid" 2> /dev/null || { echo "emulator exited"; exit 1; }
+            [ "$SECONDS" -lt "$deadline" ] || { echo "emulator did not boot"; exit 1; }
+            sleep 5
+          done
+          # Animations off, so focus moves settle before each assertion.
+          for s in window_animation_scale transition_animation_scale animator_duration_scale; do
+            "$adb" shell settings put global "$s" 0
+          done
+      - name: Tests on the emulator
+        working-directory: android
+        run: ./gradlew --no-daemon -PemulatorAbi connectedDebugAndroidTest
+      - if: failure()
+        run: cat "$RUNNER_TEMP/emulator.log" || true
+      # Results and logcat of each test, to see why one failed.
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-tv-emulator-test-results
+          path: |
+            android/app/build/reports/androidTests/connected/
+            android/app/build/outputs/androidTest-results/connected/
+          retention-days: 14
+
   # F-Droid publishes a developer-signed APK only if its own build of the same
   # commit is byte-identical to it apart from the signature, and the release
   # APK signed on the maintainer's Mac must match the one CI builds. Two

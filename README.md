@@ -218,11 +218,12 @@ golib/             Go library, bound to Android with gomobile
   cmd/exitcheck/   checks configs from a computer (desktop tool)
 android/           the Android TV app
 branding/          logo and image sources, rendered with Swift on macOS
-docs/              building, interfaces, the Send from phone design, the location check
+docs/              architecture, building, interfaces, the Send from phone design, the location check
 scripts/           sign and install, and check the app on a TV over adb
 ```
 
-[docs/interfaces.md](docs/interfaces.md) lists everything the app takes in and
+[docs/architecture.md](docs/architecture.md) explains how the parts fit and
+why. [docs/interfaces.md](docs/interfaces.md) lists everything the app takes in and
 gives out: config files, adb commands, list updates and the desktop tools.
 [docs/building.md](docs/building.md) has the toolchain and the full steps: tests
 and fuzzing, building `golib.aar`, `./gradlew assembleRelease`, signing with

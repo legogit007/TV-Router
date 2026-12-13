@@ -1,0 +1,179 @@
+# Architecture
+
+How TV Router is put together: the parts, how a packet travels, and the
+decisions behind the design. Inputs and outputs (config format, adb paths,
+desktop tools) are in [interfaces.md](interfaces.md); building and testing are
+in [building.md](building.md).
+
+## Goals
+
+- **Per-app countries on one TV.** Each app the user picks leaves through the
+  WireGuard tunnel of its own country. Every other app stays on the normal
+  connection.
+- **No leaks.** An app that has a country never falls back to the home
+  connection. If its tunnel is down, its traffic is dropped.
+- **Blocking without a server.** Ads and trackers are filtered on the TV,
+  using lists built into the APK.
+- **Runs unattended for weeks.** Routing comes back after a reboot, an app
+  update or a crash. A dead server fails over to a spare, and route changes
+  never leave a gap.
+- **Nothing secret leaves the TV.** Configs are encrypted at rest and can't be
+  read back. Logs and status output never contain keys. See
+  [PRIVACY.md](../PRIVACY.md).
+- **Usable with a remote.** The TV screen works with a D-pad and TalkBack.
+  Typing is done on a phone or over adb.
+
+## The parts
+
+```mermaid
+flowchart LR
+  subgraph TV["Android TV"]
+    subgraph App["TV Router app process"]
+      UI["MainActivity + RouterViewModel<br/>(Compose for TV)"]
+      VPN["RouterVpnService"]
+      State["RoutingState"]
+      Stores["ConfigStore · RouteStore · Settings"]
+      Prov["ImportProvider (adb)"]
+      Phone["PhoneImport"]
+      subgraph Go["golib.aar (gomobile)"]
+        Router["tvroute.Router"]
+        Filter["filter"]
+        Probe["wgprobe"]
+        Recv["phonesend.Receiver"]
+      end
+    end
+    Guard["GuardService<br/>(:guard process)"]
+    Apps["Routed apps"]
+  end
+  Apps -- "TUN packets" --> Router
+  Router -- "WireGuard UDP<br/>(normal network)" --> Servers["WireGuard servers"]
+  Router -- "direct exit" --> Net["Normal connection"]
+  UI --> VPN --> Router
+  VPN --> State --> UI
+  Prov --> Stores
+  Phone --> Recv
+  Recv <-- "LAN http" --> PhoneBrowser["Phone browser"]
+  Guard -. "restarts after a crash" .-> VPN
+```
+
+TV Router has two halves:
+
+- **`golib/`, the Go library**, does everything that touches packets. gomobile
+  binds three of its packages into `golib.aar`, and their exported API uses
+  only gobind types: `tvroute` (the router), `wgprobe` (stand-alone tunnels
+  for the exit-IP check, the speed test and the location check) and
+  `phonesend` (the Send from phone receiver). Every exported method recovers
+  from panics, so no panic crosses into Kotlin.
+- **`android/`, the Kotlin app**, owns everything Android: the VPN interface,
+  storage, permissions, the screen and the system services.
+
+### Go library
+
+| Package                                           | Role                                                                                                                                                                           |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `tvroute`                                         | The router. Reads the TUN, keeps a flow table, maps each flow's owner UID to a country, applies NAT and the DNS redirect, filters, and writes into the country's WireGuard device |
+| `filter`                                          | Hashed domain lists, plus parsers for DNS, the TLS ClientHello and the QUIC Initial. Fuzzed                                                                                     |
+| `wgprobe`                                         | WireGuard tunnels on their own userspace stacks, apart from routing: exit IP, speed test, location check                                                                        |
+| `phonesend`                                       | A short-lived LAN http server for config upload and backup ([send-from-phone.md](send-from-phone.md))                                                                           |
+| `internal/wgconf`                                 | wg-quick `.conf` parser, shared by the router and the prober. Its errors never include keys                                                                                    |
+| `internal/listbundle`                             | Builds and checks signed blocklist bundles, and checks the optional daily downloads                                                                                            |
+| `internal/geocheck`                               | IP-location lookups through a tunnel ([location-check.md](location-check.md))                                                                                                  |
+| `internal/leakcheck`, `internal/quictest`         | Test helpers: goroutine leak detection and an independent QUIC Initial writer                                                                                                  |
+| `cmd/listsign`, `cmd/exitcheck`                   | Desktop tools. Not in the APK                                                                                                                                                  |
+
+Inside `tvroute`:
+
+- **Routing core**: `router.go`, `packet.go`, `pipetun.go`, `ipv6.go`.
+- **Filtering**: `adblock.go` for the DNS, TLS SNI and QUIC SNI hooks, and
+  `direct.go` for the direct exit.
+- **Stitched ads**: `stitch.go` holds the rules and `split.go` the adb-only
+  experiment.
+- **Staying up**: `tunnelwatch.go` and `spares.go`.
+- **Diagnostics**: `exitlog.go`, `blockedrecent.go` and `candidates.go`.
+- **List updates**: `listupdate.go`.
+
+### Android app
+
+| Class                                     | Role                                                                                                                                                       |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `RouterVpnService`                        | Builds the VPN interface, starts the Go router, and swaps the interface on route changes. The only writer of `RoutingState`                                |
+| `RoutingState`                            | A process-wide snapshot of what routing is doing, read by the screen, the adb provider, blocking, ad jump and the updater                                  |
+| `MainActivity`, `RouterViewModel`, `ui/`  | The two-pane TV screen. The view model holds state and actions. The activity keeps only what needs an Activity: system dialogs, Settings and the lifecycle |
+| `ConfigStore`                             | Configs and spares, encrypted with AES-256-GCM under a Keystore key. The country code is bound in as associated data                                       |
+| `RouteStore`, `Settings`                  | App-to-country map (`routes.conf`) and switches (Preferences DataStore)                                                                                    |
+| `ImportProvider`                          | The adb interface. Accepts only the shell or root UID. Configs go in and never come out                                                                    |
+| `PhoneImport`, `Backup`                   | Wrap `phonesend`. Nothing is stored until the user confirms on the TV                                                                                      |
+| `Blocking`                                | Blocking levels, lists, the allow list, signed and downloaded list updates                                                                                 |
+| `AutoStart`, `GuardService`               | Bring routing back after a reboot, an update or the process being killed                                                                                   |
+| `AdJump`                                  | Seeks past ads through YouTube's media session. Needs no VPN                                                                                               |
+| `LocalNetwork`, `Privacy`, `Permissions`  | Home-network exclusions, location-leak checks and the permissions pane                                                                                     |
+| `Updater`, `UpdateLogic`                  | In-app updates from immutable GitHub releases, checked before install                                                                                      |
+
+## How a packet travels
+
+1. `RouterVpnService` builds one VPN interface whose allowed list holds the
+   apps that have a country, plus apps without one that the user set to a
+   blocking level. TV Router itself is never on the list, so its own WireGuard
+   UDP uses the normal network and needs no `protect()`.
+2. A packet from an allowed app arrives on the TUN. For a new TCP or UDP flow
+   the router asks Android which app owns it (`getConnectionOwnerUid`), then
+   looks up that UID's country. The answer is cached in the flow table.
+3. The filter sees the first bytes: DNS queries on port 53 to any address,
+   the TLS ClientHello, the QUIC Initial. A blocked name gets `0.0.0.0` or
+   `::` (UDP DNS), a RST (TCP) or a drop (QUIC). Every failure path forwards
+   the packet unchanged, so filtering can't stop routing.
+4. DNS sent to the VPN's DNS address goes to the chosen tunnel's own DNS
+   server.
+5. The source address is rewritten to the tunnel's address, because configs
+   may all share one interface address, and the packet is written into that
+   country's wireguard-go device. Replies are rewritten back.
+6. An app with no country but a blocking level maps to the **direct exit**
+   instead. A gVisor stack ends each of its flows and opens it again with an
+   ordinary socket on the normal connection, after the same filter.
+7. If an app's country config has no IPv6, AAAA lookups get NODATA, and IPv6
+   packets get a RST or ICMPv6 at once. Without that, apps would wait for a
+   timeout before falling back to IPv4.
+
+## Staying up
+
+- **Route changes without a gap.** A change builds and establishes the new
+  interface first, hands it to the running router (`Router.replaceTUN`, which
+  keeps the tunnels up), and only then closes the old descriptor.
+- **Dead servers.** `tunnelwatch` flags a country whose tunnel keeps sending
+  without getting a handshake back. `spares` first looks the endpoint name up
+  again (dynamic DNS), then moves the country to its next spare config. The
+  app-to-country map stays the same.
+- **Process death.** `GuardService` runs in its own `:guard` process, bound
+  by the VPN service. When the main process dies, Android unbinds it, and it
+  restarts routing within about a second, because Android doesn't restart a
+  VPN service that died with its process. `WatchdogJob` and `BootReceiver`
+  cover reboots, app updates and anything the guard misses. All three may
+  start in the background because the app holds the VPN app-op.
+- **Background work can't crash the VPN.** App work runs on `SafeExecutor`,
+  which reports exceptions instead of letting them end the process.
+
+## Key decisions and trade-offs
+
+| Decision                                                  | Why                                                                                                    | Cost                                                                                         |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| One VPN interface, many WireGuard devices inside it       | Android runs one VPN at a time. Routing by owner UID gives per-app countries without root              | The app has to do NAT, DNS redirect and flow tracking itself                                 |
+| Userspace WireGuard (wireguard-go) and gVisor, in Go      | Runs without root or kernel modules; one tested stack for tunnels, the direct exit and probes          | More CPU than kernel WireGuard; a gomobile `.aar` in the build                               |
+| Leak rule: a routed app is always on the allowed list     | A broken tunnel must not reveal the real location                                                      | That app has no network until its tunnel works                                               |
+| Apps filtered on the normal connection fail open          | They'd use the normal connection anyway                                                                | If the direct exit can't start, they run unfiltered                                          |
+| Blocking by name on the TV (DNS, SNI) with bundled lists  | No server, no extra traffic, works for every app                                                       | Ads served from the same host as the content can't be told apart by name; `stitch.go` covers some cases by ALPN |
+| Configs go in only over adb or a confirmed phone upload   | Typing keys with a remote is impractical, and a TV has no file picker                                  | Needs a computer or a phone on the same network                                              |
+| Plain http plus in-page NaCl box for the phone page       | Phones show no certificate warning; the config is sealed before it leaves the phone                    | Relies on the TV's on-screen code to defeat an active attacker ([threat model](send-from-phone.md#threat-model)) |
+| Signed list bundles, and newer APK lists win              | An update can only add; a bad list can't outlive an app update                                         | The signing key lives on a computer                                                          |
+| Everything opt-in that sends data                         | Location check, list downloads and update checks are off by default                                    | Users have to find and turn them on                                                          |
+
+## Testing
+
+- **Go**: unit tests, fuzzing of every parser, and a leak check in each
+  package that starts goroutines.
+- **Android**: local unit tests, Compose screenshot tests, and on-device
+  tests that drive the screen with D-pad keys and run the Accessibility Test
+  Framework on every pane. CI runs these on an x86_64 Android TV emulator, with an x86_64 build of
+  `golib.aar` that is never released.
+- **Real TV**: `scripts/test-on-tv.sh` checks an installed build over adb.
+
+The commands are in [building.md](building.md).

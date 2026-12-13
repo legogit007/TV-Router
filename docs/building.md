@@ -137,6 +137,40 @@ Google Maven by hand.
 `./gradlew assembleDebug -Pe2e` builds a debug copy with its own application
 id (`….e2e`), so it installs next to a release build for testing.
 
+### On-device tests
+
+`app/src/androidTest` drives the screen with D-pad keys as a remote would
+(initial focus, entering a pane, Back, choosing a country), checks what
+TalkBack and large text depend on (headings, headers that take focus while a
+screen reader is on, labelled controls, every row reachable at the largest
+text size), runs the Accessibility Test Framework's checks on every pane
+([Accessibility testing in Compose](https://developer.android.com/develop/ui/compose/accessibility/testing)),
+and opens the real app with the Go library loaded. CI runs them on an Android
+TV emulator (API 36, x86_64). The accessibility framework's checks run only on
+Android 14 (API 34) and later and are skipped below that.
+
+On an Android TV emulator or a TV over adb, with `-Pe2e` so the test copy
+never replaces an installed release:
+
+```bash
+cd android && ./gradlew -Pe2e connectedDebugAndroidTest
+```
+
+Gradle runs the tests on every device adb lists. With a TV and an emulator
+both connected, pick one with `ANDROID_SERIAL` (for example
+`ANDROID_SERIAL=emulator-5554`). An x86_64 emulator, as on an Intel machine or
+in CI, needs the Go library's x86_64 copy, which no release carries:
+
+```bash
+scripts/build-golib.sh --emulator
+```
+
+```bash
+cd android && ./gradlew -Pe2e -PemulatorAbi connectedDebugAndroidTest
+```
+
+Build the library again without `--emulator` before a release build.
+
 ### Baseline Profile
 
 The release app ships a Baseline Profile
