@@ -208,13 +208,20 @@ jobs:
           image="system-images;android-$TV_API_LEVEL;android-tv;x86_64"
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
           "$sdk/sdkmanager" emulator platform-tools "$image" > /dev/null
+          # One AVD folder for avdmanager and the emulator: left to their
+          # defaults on the runner, they look in different places.
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$sdk/avdmanager" create avd -n tv -k "$image" -d tv_1080p
-          nohup "$ANDROID_HOME/emulator/emulator" -avd tv -no-window -no-audio \
-            -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          emulator="$ANDROID_HOME/emulator/emulator"
+          "$emulator" -list-avds | grep -qx tv || { echo "AVD tv was not created"; exit 1; }
+          nohup "$emulator" -avd tv -no-window -no-audio -no-boot-anim -no-snapshot \
+            -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          pid=$!
           adb="$ANDROID_HOME/platform-tools/adb"
-          timeout 600 "$adb" wait-for-device
           deadline=$((SECONDS + 600))
-          until [ "$("$adb" shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; do
+          until [ "$("$adb" shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ]; do
+            kill -0 "$pid" 2> /dev/null || { echo "emulator exited"; exit 1; }
             [ "$SECONDS" -lt "$deadline" ] || { echo "emulator did not boot"; exit 1; }
             sleep 5
           done
