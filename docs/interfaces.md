@@ -125,7 +125,8 @@ go run ./cmd/exitcheck IN.conf DE.conf ...
 The app reaches the Go code through three gomobile packages: `tvroute` (the
 router), `wgprobe` (tunnels, exit-IP check and speed test) and `phonesend`
 (the phone page). Their exported functions are documented in the source and
-can be read with `go doc`, for example:
+can be read with `go doc`, for example (how the packages fit together is in
+[architecture.md](architecture.md)):
 
 ```bash
 cd golib && go doc -all ./tvroute | less

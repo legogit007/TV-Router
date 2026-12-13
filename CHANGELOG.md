@@ -7,6 +7,20 @@ how things work.
 
 ## [Unreleased]
 
+### Added
+- With TalkBack on, pane titles, group headers and the app's name with its
+  routing status take focus and are read as headings. The Send from phone and
+  proxycheck.io key screens are announced by name when they open, and the key
+  field says what to type.
+- On-device tests: CI runs the app's screen on an Android TV emulator,
+  pressing remote keys, checking accessibility on every pane at normal and
+  the largest text size, and opening the real app (docs/building.md,
+  On-device tests).
+
+### Changed
+- Right on a row in the left list now always lands on the pane's chosen
+  control, as OK does. With TalkBack on it could land on the pane's title.
+
 ## [0.21.1] - 2026-12-12
 
 The first release with the changes below. Version 0.21.0 was tagged but never

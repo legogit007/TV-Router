@@ -3,7 +3,8 @@
 # commit gives the same bytes on every machine: CI, the maintainer's Mac and
 # F-Droid's build server. CI, docs/building.md and release builds all use it.
 #
-#   scripts/build-golib.sh
+#   scripts/build-golib.sh              the library releases ship (ARM only)
+#   scripts/build-golib.sh --emulator   also x86_64, for the CI emulator tests
 #
 # Needs go, python3, a JDK 21 javac (JAVA_HOME or PATH) and the Android SDK at
 # ANDROID_HOME with platforms;android-37.1 and the NDK below.
@@ -20,6 +21,17 @@ NDK_VERSION=30.0.16248370 # also android/gradle/libs.versions.toml (ndk)
 BUILD_DIR=/tmp/tvrouter-build
 
 die() { echo "$*" >&2; exit 1; }
+
+# Android TV emulators on CI's x86_64 runners need an x86_64 copy of the
+# library, which releases leave out. That build is never released: its bytes
+# differ from the release library's, and the app packages it only with
+# -PemulatorAbi (android/app/build.gradle.kts).
+targets=android/arm64,android/arm
+case "${1:-}" in
+  "") ;;
+  --emulator) targets="$targets,android/amd64" ;;
+  *) die "usage: $0 [--emulator]" ;;
+esac
 
 : "${ANDROID_HOME:?set ANDROID_HOME to the Android SDK}"
 export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION"
@@ -56,14 +68,15 @@ cd "$BUILD_DIR/golib"
 GOBIN="$BUILD_DIR/bin" go install tool
 export PATH="$BUILD_DIR/bin:$PATH"
 
-# Only the ABIs the app ships (abiFilters in android/app/build.gradle.kts).
+# Only the ABIs the app ships (abiFilters in android/app/build.gradle.kts),
+# plus x86_64 with --emulator.
 # --build-id=none: Go asks the linker for a build ID only if a test link
 # for the host (not Android) accepts the flag, which it does on Linux and not
 # on macOS. A build ID computed by the linker would also cover the .comment
 # section removed below, so the library has none on any host. -buildid=
 # leaves out Go's own build ID, which hashes in the C compiler's version
 # text, and that differs between the macOS and Linux NDKs.
-gomobile bind -target=android/arm64,android/arm -androidapi 29 -trimpath \
+gomobile bind -target="$targets" -androidapi 29 -trimpath \
   -ldflags="-s -w -buildid= -extldflags=-Wl,--build-id=none" \
   -o "$BUILD_DIR/gomobile.aar" ./wgprobe ./tvroute ./phonesend
 

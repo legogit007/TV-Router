@@ -63,7 +63,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -99,13 +99,22 @@ internal fun <S, T> rememberLive(source: () -> S, key: Any? = null, pick: (S) ->
 @Composable
 internal fun PaneList(modifier: Modifier, title: String, info: PaneInfo? = null, about: String? = null, content: LazyListScope.() -> Unit) {
     Column(Modifier.fillMaxSize()) {
-        Text(
-            title,
-            style = MaterialTheme.typography.titleLarge,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(bottom = 8.dp)
-        )
+        // A heading. With a screen reader on it also takes focus (Up from the
+        // pane's first control), so the pane's name can be read; otherwise
+        // TalkBack on TV, which follows D-pad focus, never reaches it.
+        if (LocalScreenReader.current) {
+            Readable(Modifier.padding(bottom = 2.dp), heading = true) {
+                Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        } else {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(bottom = 8.dp).semantics { heading() }
+            )
+        }
         val listState = rememberLazyListState()
         val focusManager = LocalFocusManager.current
         val scope = rememberCoroutineScope()
@@ -276,8 +285,25 @@ internal fun NoticeBar(text: String, onDismiss: () -> Unit, modifier: Modifier =
     }
 }
 
+/**
+ * A group's name above its rows, marked as a heading. With a screen reader
+ * on it takes focus, so the group is announced on the way into it (TalkBack
+ * evaluation for TV: row headings are announced).
+ */
 @Composable
 internal fun SectionHeader(text: String) {
+    if (LocalScreenReader.current) {
+        Readable(Modifier.padding(top = 6.dp), heading = true) {
+            // A focused Readable is near-white, where primary would lose contrast.
+            val focused = LocalContentColor.current == MaterialTheme.colorScheme.inverseOnSurface
+            Text(
+                text,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (focused) LocalContentColor.current else MaterialTheme.colorScheme.primary
+            )
+        }
+        return
+    }
     Text(
         text,
         style = MaterialTheme.typography.labelLarge,
@@ -286,7 +312,7 @@ internal fun SectionHeader(text: String) {
         color = MaterialTheme.colorScheme.primary,
         // 16dp: the same start as list items' text (RowText), so a group's
         // header, rows and text share one left edge (measured on the TV, 0.17.7).
-        modifier = Modifier.padding(start = RowText, top = 12.dp, bottom = 4.dp)
+        modifier = Modifier.padding(start = RowText, top = 12.dp, bottom = 4.dp).semantics { heading() }
     )
 }
 
@@ -325,9 +351,15 @@ private val RowText = 16.dp
  * while its list is longer than the screen.
  * Explanations next to controls use [PaneText], which never takes focus.
  * Focus uses the same inverse highlight as tv-material list items. Not clickable.
+ * [heading]: the row is a title or a group's name.
  */
 @Composable
-internal fun Readable(modifier: Modifier = Modifier, reference: Boolean = false, content: @Composable () -> Unit) {
+internal fun Readable(
+    modifier: Modifier = Modifier,
+    reference: Boolean = false,
+    heading: Boolean = false,
+    content: @Composable () -> Unit
+) {
     var focused by remember { mutableStateOf(false) }
     val cs = MaterialTheme.colorScheme
     // Reference text is a focus stop only while its list is longer than the
@@ -336,7 +368,7 @@ internal fun Readable(modifier: Modifier = Modifier, reference: Boolean = false,
     Box(
         modifier
             .fillMaxWidth()
-            .semantics(mergeDescendants = true) {}
+            .semantics(mergeDescendants = true) { if (heading) heading() }
             .onFocusChanged { focused = it.isFocused }
             .focusable(enabled = !reference || overflows() || LocalScreenReader.current)
             .clip(RoundedCornerShape(8.dp))
@@ -358,17 +390,25 @@ internal fun Readable(modifier: Modifier = Modifier, reference: Boolean = false,
  * doesn't move anything on screen.
  */
 @Composable
-internal fun PaneText(text: String, style: TextStyle = MaterialTheme.typography.bodyMedium, color: Color = Color.Unspecified) {
+internal fun PaneText(
+    text: String,
+    style: TextStyle = MaterialTheme.typography.bodyMedium,
+    color: Color = Color.Unspecified,
+    heading: Boolean = false
+) {
     // With a screen reader on, the text takes focus as it used to, so it's read.
     if (LocalScreenReader.current) {
-        Readable { Text(text, style = style) }
+        Readable(heading = heading) { Text(text, style = style) }
         return
     }
     Text(
         text,
         style = style,
         color = color.takeOrElse { MaterialTheme.colorScheme.onSurfaceVariant },
-        modifier = Modifier.fillMaxWidth().padding(horizontal = RowText, vertical = 6.dp)
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = RowText, vertical = 6.dp)
+            .then(if (heading) Modifier.semantics { heading() } else Modifier)
     )
 }
 
