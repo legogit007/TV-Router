@@ -73,7 +73,9 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.ClickableSurfaceDefaults
@@ -224,9 +226,17 @@ private fun InfoStrip(info: PaneInfo, about: String?, max: Dp) {
     val cs = MaterialTheme.colorScheme
     val text = info.text ?: about
     val style = MaterialTheme.typography.bodyMedium
-    // Four lines at the default text size: the line height's sp value taken as
-    // dp, which font scaling doesn't change.
-    val minText = style.lineHeight.value.dp * 4
+    // Four lines at the default text size, measured as Text measures minLines
+    // (four lines of text in this style) but with font scaling left out, so it
+    // matches four lines exactly at the default size and stays the same height
+    // at larger ones.
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val minText = remember(style, density.density) {
+        val unscaled = Density(density.density, fontScale = 1f)
+        val height = measurer.measure("H\nH\nH\nH", style, density = unscaled).size.height
+        with(density) { height.toDp() }
+    }
     Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
         Box(
             Modifier
