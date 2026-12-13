@@ -20,6 +20,12 @@ how things work.
 ### Changed
 - Right on a row in the left list now always lands on the pane's chosen
   control, as OK does. With TalkBack on it could land on the pane's title.
+- The explanation under a pane's list sizes itself to its text: a long one
+  shows more lines (up to half the pane) instead of cutting off after four.
+  With a larger text size on the TV, a short one also leaves more room for
+  the list.
+- A focused row scrolled into view now stops clear of the list's faded
+  edge, so the fade never dims the row you're on.
 
 ## [0.21.1] - 2026-12-12
 
