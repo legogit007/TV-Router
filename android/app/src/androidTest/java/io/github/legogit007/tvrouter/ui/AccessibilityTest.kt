@@ -8,6 +8,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -22,12 +23,16 @@ import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.accessibility.enableAccessibilityChecks
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.tryPerformAccessibilityChecks
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
+import io.github.legogit007.tvrouter.R
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -139,6 +144,26 @@ class AccessibilityTest {
             assertFocusOn(hasText(row))
             press(Key.DirectionDown)
         }
+    }
+
+    /**
+     * At the largest text size the info strip grows past the four lines it
+     * keeps at the default size, so more of a long explanation shows, and the
+     * focused row stays on screen above it.
+     */
+    @Test
+    fun largestTextGrowsTheInfoStrip() {
+        fontScale = 2f
+        show(running(), pinned = false)
+        press(Key.DirectionUp) // to Routing
+        press(Key.DirectionRight) // into its pane: Block ads and trackers
+        assertFocusOn(hasText("Block ads and trackers"))
+        val explainer = rule.activity.getString(R.string.blocking_explainer)
+        val node = rule.onNodeWithText(explainer, useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
+        val layouts = mutableListOf<TextLayoutResult>()
+        node.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layouts)
+        val lines = layouts.single().lineCount
+        assertTrue("explanation shows $lines lines", lines > 4)
     }
 
     @RequiresApi(34)

@@ -6,6 +6,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -509,10 +510,12 @@ private fun LeftPane(
 ) {
     val listState = rememberLazyListState()
     Box(modifier) {
-        LeftList(
-            state, stats, selected, rightHasFocus, showGetStarted, onFocus, onEnterRight, onToggleRouting,
-            listRequester, fallback, row, listState
-        )
+        CompositionLocalProvider(LocalBringIntoViewSpec provides clearOfFades()) {
+            LeftList(
+                state, stats, selected, rightHasFocus, showGetStarted, onFocus, onEnterRight, onToggleRouting,
+                listRequester, fallback, row, listState
+            )
+        }
         EdgeFades(listState)
     }
 }

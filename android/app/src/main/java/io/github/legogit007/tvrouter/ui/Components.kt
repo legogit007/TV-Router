@@ -6,10 +6,13 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,6 +20,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -59,6 +63,7 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -68,7 +73,10 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Icon
@@ -78,6 +86,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import io.github.legogit007.tvrouter.R
+import kotlin.math.abs
 import kotlinx.coroutines.launch
 
 /**
@@ -98,6 +107,25 @@ internal fun <S, T> rememberLive(source: () -> S, key: Any? = null, pick: (S) ->
  */
 @Composable
 internal fun PaneList(modifier: Modifier, title: String, info: PaneInfo? = null, about: String? = null, content: LazyListScope.() -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // The info strip may take at most half the pane. At the largest text
+        // size a TV screen is about 540 dp tall: half the pane is about five
+        // lines of explanation, and the list keeps room for the focused row
+        // clear of its faded edges.
+        val stripMax = maxHeight * 0.5f
+        PaneColumn(modifier, title, info, about, stripMax, content)
+    }
+}
+
+@Composable
+private fun PaneColumn(
+    modifier: Modifier,
+    title: String,
+    info: PaneInfo?,
+    about: String?,
+    stripMax: Dp,
+    content: LazyListScope.() -> Unit
+) {
     Column(Modifier.fillMaxSize()) {
         // A heading. With a screen reader on it also takes focus (Up from the
         // pane's first control), so the pane's name can be read; otherwise
@@ -121,7 +149,7 @@ internal fun PaneList(modifier: Modifier, title: String, info: PaneInfo? = null,
         Box(Modifier.fillMaxWidth().weight(1f)) {
             // Whether the list is longer than its space, for reference text (see Readable).
             val overflows = remember(listState) { { listState.canScrollForward || listState.canScrollBackward } }
-            CompositionLocalProvider(LocalListOverflows provides overflows) {
+            CompositionLocalProvider(LocalListOverflows provides overflows, LocalBringIntoViewSpec provides clearOfFades()) {
                 LazyColumn(
                     // Up on the pane's first control: nothing above takes focus
                     // (intro text, headers), and a focused row is only scrolled
@@ -146,7 +174,7 @@ internal fun PaneList(modifier: Modifier, title: String, info: PaneInfo? = null,
             }
             EdgeFades(listState)
         }
-        if (info != null) InfoStrip(info, about)
+        if (info != null) InfoStrip(info, about, stripMax)
     }
 }
 
@@ -182,17 +210,33 @@ internal fun Modifier.info(holder: PaneInfo, text: String?): Modifier = if (text
 }
 
 /**
- * Info strip under a pane's list: ⓘ and up to four lines. Always the same
- * height, so moving focus never resizes the list (a resize would scroll it
- * under the focused row). Only this composable reads [PaneInfo.text], so a
- * focus move redraws the strip and nothing else (Compose performance: "Defer
- * reads as long as possible"). TalkBack announces a new explanation as a
- * polite live region, after the row itself (WCAG 2.2 SC 4.1.3).
+ * Info strip under a pane's list: ⓘ and the explanation, sized to its text.
+ * It is never shorter than four lines at the default text size, which most
+ * explanations fit, so at that size moving focus rarely resizes the list.
+ * With larger text the same minimum is fewer lines. A longer explanation
+ * grows the strip, up to [max], beyond which the text ends in an ellipsis. When the strip grows and the list gets shorter, the list scrolls
+ * to keep the focused row in view. Only this composable
+ * reads [PaneInfo.text], so a focus move redraws the strip and nothing else
+ * (Compose performance: "Defer reads as long as possible"). TalkBack
+ * announces a new explanation as a polite live region, after the row itself
+ * (WCAG 2.2 SC 4.1.3).
  */
 @Composable
-private fun InfoStrip(info: PaneInfo, about: String?) {
+private fun InfoStrip(info: PaneInfo, about: String?, max: Dp) {
     val cs = MaterialTheme.colorScheme
     val text = info.text ?: about
+    val style = MaterialTheme.typography.bodyMedium
+    // Four lines at the default text size, measured as Text measures minLines
+    // (four lines of text in this style) but with font scaling left out, so it
+    // matches four lines exactly at the default size and stays the same height
+    // at larger ones.
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val minText = remember(style, density.density) {
+        val unscaled = Density(density.density, fontScale = 1f)
+        val height = measurer.measure("H\nH\nH\nH", style, density = unscaled).size.height
+        with(density) { height.toDp() }
+    }
     Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
         Box(
             Modifier
@@ -204,6 +248,7 @@ private fun InfoStrip(info: PaneInfo, about: String?) {
         Row(
             Modifier
                 .fillMaxWidth()
+                .heightIn(max = max)
                 .padding(start = RowText, end = RowText, top = 12.dp)
                 .semantics { liveRegion = LiveRegionMode.Polite },
             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -216,11 +261,10 @@ private fun InfoStrip(info: PaneInfo, about: String?) {
             )
             Text(
                 text.orEmpty(),
-                style = MaterialTheme.typography.bodyMedium,
+                style = style,
                 color = cs.onSurfaceVariant,
-                minLines = 4,
-                maxLines = 4,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.heightIn(min = minText)
             )
         }
     }
@@ -566,6 +610,34 @@ internal fun BoxScope.EdgeFades(listState: LazyListState) {
 }
 
 private val EdgeFade = 24.dp
+
+/**
+ * Where a list scrolls to show the focused row: the least distance that
+ * puts it at least one [EdgeFade] inside both edges, so the fade only ever
+ * covers the rows beyond it. Otherwise a row scrolled just into view sits
+ * under the fade, which is most visible at large text sizes, where the list
+ * has room for little more than that row. A row too tall for the margins
+ * keeps whatever margin fits.
+ */
+@Composable
+internal fun clearOfFades(): BringIntoViewSpec {
+    val margin = with(LocalDensity.current) { EdgeFade.toPx() }
+    return remember(margin) {
+        object : BringIntoViewSpec {
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+                val m = minOf(margin, ((containerSize - size) / 2).coerceAtLeast(0f))
+                val leading = offset - m
+                val trailing = offset + size + m - containerSize
+                return when {
+                    leading >= 0 && trailing <= 0 -> 0f
+                    leading < 0 && trailing > 0 -> 0f
+                    abs(leading) < abs(trailing) -> leading
+                    else -> trailing
+                }
+            }
+        }
+    }
+}
 
 /**
  * 0–1: how much of a row is hidden past the top edge, relative to the fade
