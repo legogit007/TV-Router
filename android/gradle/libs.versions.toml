@@ -11,12 +11,10 @@
 agp = "9.5.3"
 # AGP 9 bundles KGP 2.2.10; the AGP 9.0 release notes ("Upgrade to a higher KGP
 # version") say to put a newer KGP on the buildscript classpath. This is KGP
-# 2.4.21 (Maven Central). The Compose compiler plugin version must match the
+# 2.5.0 (Maven Central). The Compose compiler plugin version must match the
 # Kotlin version (developer.android.com/develop/ui/compose/compiler), so both
-# use this one entry. Not 2.5.0 yet: CodeQL's Kotlin extractor rejects it
-# ("supports versions below 2.4.30"), so the app's CodeQL analysis would
-# fail until a CodeQL release supports it.
-kotlin = "2.4.21"
+# use this one entry.
+kotlin = "2.5.0"
 # Baseline Profile Gradle plugin and Macrobenchmark are released together:
 # 1.5.0, the newest stable (androidx benchmark releases page, 2026-09-09).
 benchmark = "1.5.0"
