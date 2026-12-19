@@ -1,6 +1,7 @@
 package io.github.legogit007.tvrouter
 
 import io.github.legogit007.tvrouter.ui.PrivacyUi
+import io.github.legogit007.tvrouter.ui.PskLine
 import io.github.legogit007.tvrouter.ui.Speed
 import io.github.legogit007.tvrouter.ui.countryName
 import io.github.legogit007.tvrouter.ui.formatBps
@@ -33,9 +34,10 @@ class PureLogicTest {
 
     @Test fun pskLineByCoverage() {
         assertNull(pskLine(0, 0))
-        assertEquals(R.string.country_pane_psk_all, pskLine(2, 2))
-        assertEquals(R.plurals.country_pane_psk_some, pskLine(1, 2))
-        assertEquals(R.plurals.country_pane_psk_some, pskLine(0, 1))
+        assertEquals(PskLine(true, 0, 2), pskLine(2, 2))
+        assertEquals(PskLine(false, 1, 2), pskLine(1, 2))
+        assertEquals(PskLine(false, 1, 1), pskLine(0, 1))
+        assertEquals(PskLine(false, 3, 3), pskLine(0, 3))
     }
 
     @Test fun countryCodes() {

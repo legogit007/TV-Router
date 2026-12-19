@@ -50,11 +50,11 @@
     </plurals>
 
     <string name="country_quantum_resistant">%1$s · quantum-resistant</string>
-    <string name="country_pane_psk_all">Quantum-resistant: every config has a preshared key.</string>
-    <plurals name="country_pane_psk_some">
-        <item quantity="one">Not quantum-resistant: %1$d of %2$d configs has no preshared key. Add one on your server with wg genpsk, and put the same PresharedKey in this config.</item>
-        <item quantity="other">Not quantum-resistant: %1$d of %2$d configs have no preshared key. Add one on your server with wg genpsk, and put the same PresharedKey in this config.</item>
+    <plurals name="country_psk_missing">
+        <item quantity="one">No preshared key on %1$d of %2$d configs.</item>
+        <item quantity="other">No preshared key on %1$d of %2$d configs.</item>
     </plurals>
+    <string name="country_psk_howto">Add a preshared key on your server with wg genpsk, and put the same PresharedKey in each config to make a country quantum-resistant.</string>
 
     <!-- Speed test -->
     <string name="speed_test">Test speed</string>

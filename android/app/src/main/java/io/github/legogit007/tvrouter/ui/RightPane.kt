@@ -635,7 +635,7 @@ internal fun RightPane(
                 }
                 val (withPsk, total) = state.psk[cc] ?: (0 to 0)
                 val quantumLine = pskLine(withPsk, total)
-                val withPskNote = if (quantumLine == R.string.country_pane_psk_all) {
+                val withPskNote = if (quantumLine?.resistant == true) {
                     stringResource(R.string.country_quantum_resistant, withSpares)
                 } else {
                     withSpares
@@ -655,11 +655,14 @@ internal fun RightPane(
                             style = MaterialTheme.typography.bodyMedium,
                             color = if (down) statusError(focusedRow) else Color.Unspecified
                         )
-                        when (quantumLine) {
-                            R.string.country_pane_psk_all -> Text(stringResource(quantumLine), style = MaterialTheme.typography.bodySmall)
-
-                            R.plurals.country_pane_psk_some -> Text(
-                                pluralStringResource(quantumLine, total - withPsk, total - withPsk, total),
+                        if (quantumLine != null && !quantumLine.resistant) {
+                            Text(
+                                pluralStringResource(
+                                    R.plurals.country_psk_missing,
+                                    quantumLine.missing,
+                                    quantumLine.missing,
+                                    quantumLine.total
+                                ),
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
@@ -670,6 +673,10 @@ internal fun RightPane(
             // The adb route is the empty state's how-to; once a country exists
             // it moves to Diagnostics › How it works.
             if (state.countries.isEmpty()) addCountryHowTo()
+            // Said once, not on every row that lacks a key.
+            if (state.countries.any { cc -> state.psk[cc]?.let { (with, total) -> total > 0 && with < total } == true }) {
+                item { PaneText(stringResource(R.string.country_psk_howto)) }
+            }
         }
 
         Dest.Privacy -> PrivacyPane(state, stats, actions, first, list, info)
@@ -749,21 +756,13 @@ internal fun RightPane(
     }
 }
 
-/**
- * What to say about a country's preshared keys: the "every config has one"
- * string, the plural for "some don't", or null when it has no configs.
- */
-internal fun pskLine(withPsk: Int, total: Int): Int? = when {
-    total <= 0 -> null
-    withPsk >= total -> R.string.country_pane_psk_all
-    else -> R.plurals.country_pane_psk_some
-}
+/** What a country's row says about preshared keys: all configs have one, or [missing] of [total] don't. */
+internal data class PskLine(val resistant: Boolean, val missing: Int, val total: Int)
 
-/**
- * A country's location check: where each service places the exit IP, in
- * words, with the ones that place it elsewhere or flag it as a VPN in the
- * warning colour (and said in words, not by colour alone).
- */
+/** Null when the country has no configs. */
+internal fun pskLine(withPsk: Int, total: Int): PskLine? =
+    if (total <= 0) null else PskLine(withPsk >= total, (total - withPsk).coerceAtLeast(0), total)
+
 @Composable
 private fun LocationLines(row: io.github.legogit007.tvrouter.LocationCheck.Row, focused: Boolean) {
     val style = MaterialTheme.typography.bodyMedium
