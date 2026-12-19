@@ -24,7 +24,14 @@ export PATH="$JAVA_HOME/bin:$PATH:$ANDROID_HOME/platform-tools:$(go env GOPATH)/
 ```
 
 That `JAVA_HOME` is the Temurin 21 Gradle downloads on its first run; any
-Temurin 21 works.
+JDK 21 works.
+
+Gradle downloads that JDK from the URLs stored in
+`android/gradle/gradle-daemon-jvm.properties`, so the build needs no toolchain
+resolver plugin. Writing new URLs with `./gradlew updateDaemonJvm` does: add
+`id("org.gradle.toolchains.foojay-resolver-convention")` to the `plugins`
+block of `android/settings.gradle.kts` for that one run, and don't commit it.
+F-Droid's source scanner refuses to build a project that applies it.
 
 ## 1. Checks
 
