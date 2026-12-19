@@ -220,6 +220,12 @@ ahead-of-time compilation and with the profile, 10 runs each.
   `BIND_NOTIFICATION_LISTENER_SERVICE`) and androidx's `ProfileInstallReceiver`
   (guarded by `android.permission.DUMP`).
 - `versionCode` and `versionName` in `android/app/build.gradle.kts` are raised.
+- `scripts/check-fastlane.sh <versionCode>` passes: the store listing F-Droid
+  reads (`fastlane/metadata/android/en-US`) is within F-Droid's limits, the
+  release has its notes in `changelogs/<versionCode>.txt` (at most 500
+  characters), and each TV screenshot is still its screenshot test's
+  reference image. When a reference changes on purpose, copy it again as the
+  check says. CI runs the check without a versionCode.
 
 ## 4. Sign
 
@@ -361,7 +367,9 @@ same commit has matched it byte for byte, so the key never goes to GitHub.
 
 1. Bump `versionCode` and `versionName` in `android/app/build.gradle.kts`, and
    move the changes under `[Unreleased]` in `CHANGELOG.md` to a new
-   `## [X.Y.Z] - YYYY-MM-DD` section with its link at the bottom.
+   `## [X.Y.Z] - YYYY-MM-DD` section with its link at the bottom. Add
+   `fastlane/metadata/android/en-US/changelogs/<versionCode>.txt`, a short
+   form of those notes (at most 500 characters) that F-Droid shows.
 2. Merge that to `main` and pull.
 3. Run the script:
 

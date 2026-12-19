@@ -112,6 +112,12 @@ NOTES_BODY=$(awk -v v="$VERSION" '
   on { print }' CHANGELOG.md)
 [ -n "$(printf '%s' "$NOTES_BODY" | tr -d '[:space:]')" ] ||
   die "CHANGELOG.md has no \"## [$VERSION]\" section."
+
+# --- F-Droid's store listing, with this version's changelog -------------------
+VERSION_CODE=$(sed -n 's/^ *versionCode *= *\([0-9]*\).*/\1/p' android/app/build.gradle.kts | head -1)
+[ -n "$VERSION_CODE" ] || die "Couldn't read versionCode from android/app/build.gradle.kts"
+scripts/check-fastlane.sh "$VERSION_CODE" ||
+  die "Fix the store listing above (fastlane/metadata/android/en-US/changelogs/$VERSION_CODE.txt is this release's notes in F-Droid, at most 500 characters)."
 [ "$DRY_RUN" = 1 ] || [ -f "$KEYSTORE" ] || die "No keystore at $KEYSTORE (docs/building.md, section 4)."
 
 OUT=$(mktemp -d)

@@ -1,0 +1,23 @@
+TV Router is one Android VPN that carries only the apps you choose. You give an app a country, and its traffic leaves through that country's WireGuard server. Every app you don't choose keeps your normal connection, untouched.
+
+TV Router brings no servers or accounts: each country is a WireGuard config you bring from your own VPN provider or server.
+
+* A country per app. Configs are stored encrypted with an Android Keystore key.
+* No silent fallback. If a country can't connect, its apps get no network rather than leaking onto your home connection.
+* Spares that take over. A country can hold up to four spare configs; if its server stops answering, its apps move to the next one by themselves.
+* Tracker and ad blocking. DNS, TLS and QUIC names are checked against the HaGeZi lists and TV Router's own TV lists, at a level you pick per app. Encrypted DNS and other ways around the filter are closed.
+* Allow a site in one step. Each app's pane lists what was blocked for it recently.
+* Ad jump for YouTube. Moves YouTube's player past ads using its media session. Needs notification access; no notification is ever read.
+* Checks you can run on the TV: a privacy check of how an app could still learn your real location, an exit-IP log, a speed test per country, a diagnostics log, and an optional location check.
+* Send from phone. Scan a QR code on the TV and send a config from your phone's browser over your home network, encrypted before it leaves the phone. Nothing is stored until you confirm on the TV.
+
+Built for the remote: two panes, large focus targets, everything reachable with the D-pad.
+
+One gap to know about: while TV Router itself isn't running (the TV is starting up, TV Router is being updated, or it was force-stopped), Android has no VPN to send routed apps to, so they use your normal connection until routing starts again. Android's Always-on VPN with Block connections without VPN closes the gap, where your TV offers it.
+
+What it isn't:
+* Not a VPN service. It routes through WireGuard servers you already have.
+* Not an anonymity tool. An app can still know who you are from your sign-in, payment details or device.
+* Not affiliated with any streaming service. Some services' terms forbid VPNs or ad blocking.
+
+Network services: the optional location check (off until you turn it on) asks country.is, ipapi.is and proxycheck.io where each country's exit appears to be. Update checks reach GitHub only when you ask, or once a day if you turn that on; automatic list downloads are off until you turn them on.

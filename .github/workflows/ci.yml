@@ -405,6 +405,9 @@ jobs:
           persist-credentials: false
       # shellcheck is part of the runner image (actions/runner-images).
       - run: shellcheck --version && shellcheck -x scripts/*.sh
+      # The store listing F-Droid reads, and its screenshots against the
+      # screenshot tests' references.
+      - run: scripts/check-fastlane.sh
 
   secrets:
     name: Secret scan
