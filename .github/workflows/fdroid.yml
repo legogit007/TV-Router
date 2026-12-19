@@ -79,13 +79,13 @@ jobs:
           update-alternatives --set java /usr/lib/jvm/java-21-openjdk-amd64/bin/java
           . /etc/profile.d/bsenv.sh
           echo "home_vagrant=$home_vagrant" >> "$GITHUB_ENV"
-          fdroidserver="$RUNNER_TEMP/fdroidserver"
+          fdroidserver=/opt/fdroidserver
           git init -q "$fdroidserver"
           git -C "$fdroidserver" config transfer.fsckObjects true
           git -C "$fdroidserver" fetch -q --depth 1 https://gitlab.com/fdroid/fdroidserver.git "$FDROIDSERVER_COMMIT"
           git -C "$fdroidserver" checkout -q FETCH_HEAD
           echo "fdroidserver=$fdroidserver" >> "$GITHUB_ENV"
-          data="$RUNNER_TEMP/fdroiddata"
+          data=/opt/fdroiddata
           git init -q "$data"
           git -C "$data" config transfer.fsckObjects true
           git -C "$data" sparse-checkout set --no-cone /config.yml /config/
@@ -118,16 +118,17 @@ jobs:
           open(dst, "w").write(s)
           PY
           cat "$home_vagrant/metadata/$APP_ID.yml"
-          chown -R vagrant "$home_vagrant" "$GITHUB_WORKSPACE/src" "$RUNNER_TEMP"
+          # Not $RUNNER_TEMP: the runner must keep access to its own files there.
+          chown -R vagrant "$home_vagrant" "$GITHUB_WORKSPACE/src" /opt/fdroidserver
       - name: fdroid lint and rewritemeta
         run: |
           cd "$home_vagrant"
           fdroid="sudo --preserve-env --user vagrant env PATH=$fdroidserver:$(sudo --user vagrant -i printenv PATH) PYTHONPATH=$fdroidserver:$fdroidserver/examples PYTHONUNBUFFERED=true HOME=$home_vagrant fdroid"
-          cp "metadata/$APP_ID.yml" "$RUNNER_TEMP/before.yml"
+          cp "metadata/$APP_ID.yml" /tmp/before.yml
           $fdroid readmeta
           $fdroid rewritemeta "$APP_ID"
           # The recipe must already be in the form fdroiddata keeps it in.
-          diff -u "$RUNNER_TEMP/before.yml" "metadata/$APP_ID.yml"
+          diff -u /tmp/before.yml "metadata/$APP_ID.yml"
           $fdroid lint "$APP_ID"
       - name: fdroid build
         run: |
@@ -135,11 +136,12 @@ jobs:
           fdroid="sudo --preserve-env --user vagrant env PATH=$fdroidserver:$(sudo --user vagrant -i printenv PATH) PYTHONPATH=$fdroidserver:$fdroidserver/examples PYTHONUNBUFFERED=true HOME=$home_vagrant fdroid"
           (unset CI; $fdroid build --verbose --test --refresh-scanner --on-server --no-tarball "$APP_ID:$VERSION_CODE")
           ls -l tmp
-          cp "tmp/${APP_ID}_$VERSION_CODE.apk" "$RUNNER_TEMP/fdroid.apk"
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp "tmp/${APP_ID}_$VERSION_CODE.apk" "$GITHUB_WORKSPACE/out/fdroid.apk"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fdroid-apk
-          path: ${{ runner.temp }}/fdroid.apk
+          path: out/fdroid.apk
           retention-days: 7
 
   compare:
