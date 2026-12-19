@@ -70,6 +70,8 @@ data class UpdateUi(
     val supported: Boolean = false,
     /** This version (versionName). */
     val current: String = "",
+    /** First installed from F-Droid, which offers each release too. */
+    val fromFDroid: Boolean = false,
     /** "Check daily" is on. */
     val daily: Boolean = false,
     /** TV Router may install apps ("Install unknown apps"). */

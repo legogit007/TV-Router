@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.storage.StorageManager
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -95,6 +96,7 @@ object Updater {
     internal val KEY_DAILY = booleanPreferencesKey("daily")
     internal val KEY_OK = longPreferencesKey("checkedOk")
     internal val KEY_TRY = longPreferencesKey("checkedTry")
+    private val KEY_STORE = stringPreferencesKey("firstStore")
     private const val DAY_MS = 24 * 60 * 60 * 1000L
     private const val RETRY_MS = 60 * 60 * 1000L
 
@@ -149,6 +151,27 @@ object Updater {
     fun dailyEnabled(ctx: Context) = settings(ctx)[KEY_DAILY] ?: false
 
     fun setDaily(ctx: Context, on: Boolean) = settings(ctx).edit { it[KEY_DAILY] = on }
+
+    /**
+     * TV Router was first installed from F-Droid, which also offers each
+     * release, so the Updates pane says that installing from GitHub skips
+     * F-Droid's own checks.
+     */
+    fun fromFDroid(ctx: Context): Boolean = try {
+        val store = UpdateLogic.firstStore(settings(ctx)[KEY_STORE], installer(ctx))
+        if (store != null && settings(ctx)[KEY_STORE] == null) settings(ctx).edit { it[KEY_STORE] = store }
+        store != null
+    } catch (_: Exception) {
+        false
+    }
+
+    /** The installer of record: the app that installed or last updated TV Router. */
+    private fun installer(ctx: Context): String? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        ctx.packageManager.getInstallSourceInfo(ctx.packageName).installingPackageName
+    } else {
+        @Suppress("DEPRECATION") // getInstallSourceInfo is API 30; minSdk is 29
+        ctx.packageManager.getInstallerPackageName(ctx.packageName)
+    }
 
     /** When the last check reached GitHub and read the release (0 = never). */
     fun lastChecked(ctx: Context) = settings(ctx)[KEY_OK] ?: 0L
