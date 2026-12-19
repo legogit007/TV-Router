@@ -546,3 +546,32 @@ What keeps the build reproducible, and must stay that way:
 - If the CI job fails, download its `unreproducible-apks` artifact and compare
   the two APKs with [diffoscope](https://diffoscope.org) to find the file that
   differs, then fix why it differs.
+
+### F-Droid
+
+F-Droid builds each release itself and publishes TV Router's own signed APK
+only if its build is byte-identical to the release's
+([Reproducible Builds](https://f-droid.org/docs/Reproducible_Builds/)). The
+[F-Droid build workflow](../.github/workflows/fdroid.yml) checks this on every
+pull request and push to `main`:
+
+- It builds the change with Temurin 21, as the Release build workflow does.
+- It builds the same commit with fdroidserver in F-Droid's build-server image
+  (`registry.gitlab.com/fdroid/fdroidserver:buildserver-trixie`, Debian with
+  its OpenJDK 21), from the recipe in
+  [`.github/fdroid/io.github.legogit007.tvrouter.yml`](../.github/fdroid/io.github.legogit007.tvrouter.yml).
+  First `fdroid rewritemeta` and `fdroid lint` must leave the recipe as it
+  is and report nothing, and F-Droid's source scanner must pass.
+- It fails if the two APKs differ, and prints each entry's CRC-32.
+
+The image, fdroidserver and fdroiddata (for its config) are pinned in the
+workflow; bump them on purpose. To run it on a branch:
+
+```bash
+gh workflow run fdroid.yml --ref "$(git branch --show-current)"
+```
+
+To submit a release to F-Droid, the recipe goes into a fork of
+[fdroiddata](https://gitlab.com/fdroid/fdroiddata) as
+`metadata/io.github.legogit007.tvrouter.yml`, with the release's version,
+version code and full commit hash in `Builds`.
