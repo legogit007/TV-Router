@@ -181,3 +181,30 @@ func TestUAPIResolvesAndChecksEndpoint(t *testing.T) {
 		}
 	}
 }
+
+func TestAllPeersHavePSK(t *testing.T) {
+	zero := strings.Repeat("0", 64)
+	real := strings.Repeat("ab", 32)
+	cases := []struct {
+		name string
+		psks []string
+		want bool
+	}{
+		{"no peers", nil, false},
+		{"one peer with psk", []string{real}, true},
+		{"one peer without", []string{""}, false},
+		{"all zeros", []string{zero}, false},
+		{"two peers, one missing", []string{real, ""}, false},
+		{"two peers, one zeros", []string{real, zero}, false},
+		{"two peers with psk", []string{real, real}, true},
+	}
+	for _, c := range cases {
+		cfg := &Config{}
+		for _, k := range c.psks {
+			cfg.Peers = append(cfg.Peers, Peer{PresharedKeyHex: k})
+		}
+		if got := cfg.AllPeersHavePSK(); got != c.want {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
+	}
+}

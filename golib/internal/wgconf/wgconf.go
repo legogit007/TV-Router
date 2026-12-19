@@ -34,6 +34,22 @@ type Peer struct {
 	Keepalive       int
 }
 
+// AllPeersHavePSK reports whether the config has at least one peer and every
+// peer carries a real preshared key. An all-zero key is what WireGuard treats
+// as "no key", so it does not count; one bare peer is enough to lose the
+// extra layer for that tunnel.
+func (c *Config) AllPeersHavePSK() bool {
+	if len(c.Peers) == 0 {
+		return false
+	}
+	for _, p := range c.Peers {
+		if p.PresharedKeyHex == "" || strings.Trim(p.PresharedKeyHex, "0") == "" {
+			return false
+		}
+	}
+	return true
+}
+
 // DefaultMTU is used when the config has no MTU line. wg-quick instead takes
 // the MTU of the route to the endpoint (falling back to 1500) and subtracts 80
 // for WireGuard overhead (wireguard-tools src/wg-quick/linux.bash,
