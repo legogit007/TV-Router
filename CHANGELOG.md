@@ -46,6 +46,12 @@ how things work.
 - The build runs on any JDK 21 instead of only Temurin 21, so F-Droid can
   build TV Router with Debian's JDK and get the same APK.
 
+### Fixed
+- An exit-IP or location check right after another one through the same
+  country could time out after 20 seconds: it could reuse the last check's
+  local port while the server still held that connection. Checks now take
+  their ports in turn.
+
 ## [0.21.1] - 2026-12-12
 
 The first release with the changes below. Version 0.21.0 was tagged but never
