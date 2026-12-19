@@ -51,7 +51,8 @@ how things work.
 - An exit-IP or location check right after another one through the same
   country could time out after 20 seconds: it could reuse the last check's
   local port while the server still held that connection. Checks now take
-  their ports in turn.
+  their ports in turn, and several location checks within a minute, which
+  come back to a port, are let in by the server too.
 
 ## [0.21.1] - 2026-12-12
 
