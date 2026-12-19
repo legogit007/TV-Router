@@ -11,12 +11,10 @@ import (
 // time and allowed by the Content-Security-Policy through their SHA-256
 // hashes only: no other script or style can run on the page.
 //
-// tweetnacl-1.0.3.min.js is tweetnacl-js 1.0.3 (public domain, see
-// tweetnacl-LICENSE) exactly as published on npm (tarball sha512
-// 6rt+RN7aOi1nGMyC4Xa5DdYiukl2UWCbcJft7YhxReBGQD7OAM8Pbxw6YMo4r2diNEA8FEmu32YOn9rhaiE5yw==,
-// checked 2026-12-01). The page needs it because WebCrypto (crypto.subtle)
-// only exists on https pages; crypto.getRandomValues, which tweetnacl
-// uses, works on http too.
+// phonecrypto.min.js is built from crypto/entry.js and the pinned noble
+// packages by scripts/build-phone-crypto.sh, byte for byte reproducibly. The
+// page needs it because WebCrypto (crypto.subtle) only exists on https
+// pages; crypto.getRandomValues, which it uses, works on http too.
 
 //go:embed page.css
 var pageCSS string
@@ -24,15 +22,15 @@ var pageCSS string
 //go:embed page.js
 var pageJS string
 
-//go:embed tweetnacl-1.0.3.min.js
-var naclJS string
+//go:embed phonecrypto.min.js
+var cryptoJS string
 
 func cspHash(s string) string {
 	sum := sha256.Sum256([]byte(s))
 	return "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
 }
 
-var csp = "default-src 'none'; style-src " + cspHash(pageCSS) + "; script-src " + cspHash(naclJS) + " " + cspHash(pageJS) +
+var csp = "default-src 'none'; style-src " + cspHash(pageCSS) + "; script-src " + cspHash(cryptoJS) + " " + cspHash(pageJS) +
 	"; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 
 // referrerPolicy: "same-origin", not "no-referrer". With no-referrer,
@@ -91,7 +89,7 @@ var page = template.Must(template.New("p").Parse(`<!doctype html>
 <a class="btn" id="download" hidden>Save the backup file</a>
 <button class="btn ghost" id="again" type="button">Back</button>
 </section>
-<script>{{.Nacl}}</script><script>{{.JS}}</script>{{end}}
+<script>{{.Crypto}}</script><script>{{.JS}}</script>{{end}}
 {{else}}<header class="top"><div class="logo">` + logo + `</div>
 <div><h1>Send to TV Router</h1><p class="sub">Add a country from this phone</p></div></header>
 {{if .Msg}}<p class="banner {{.Class}}" role="status">{{.Msg}}</p>{{end}}
@@ -121,12 +119,12 @@ var page = template.Must(template.New("p").Parse(`<!doctype html>
 <p id="res-text"></p><p id="res-more"></p>
 <button class="btn ghost" id="again" type="button">Send another country</button>
 </section>
-<script>{{.Nacl}}</script><script>{{.JS}}</script>{{end}}{{end}}
+<script>{{.Crypto}}</script><script>{{.JS}}</script>{{end}}{{end}}
 </main></body></html>`))
 
 type pageData struct {
 	CSS        template.CSS
-	JS, Nacl   template.JS
+	JS, Crypto template.JS
 	Known, Key string
 	Msg, Class string
 	Form       bool

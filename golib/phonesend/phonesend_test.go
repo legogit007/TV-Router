@@ -13,6 +13,9 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -765,5 +768,143 @@ func TestSummaryPSK(t *testing.T) {
 		if err := json.Unmarshal([]byte(raw), &sum); err != nil || sum.PSK == nil || *sum.PSK != tc.want {
 			t.Fatalf("summary %s, want psk %v", raw, tc.want)
 		}
+	}
+}
+
+// runPageScript runs testdata/seal.mjs (the page's scripts in Node) with req
+// on stdin and returns its JSON answer. Skips when Node isn't installed.
+func runPageScript(t *testing.T, req map[string]any) map[string]string {
+	t.Helper()
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not on PATH")
+	}
+	in, _ := json.Marshal(req)
+	cmd := exec.CommandContext(t.Context(), node, filepath.Join("testdata", "seal.mjs"))
+	cmd.Stdin = bytes.NewReader(in)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		msg := stderr.String()
+		if len(msg) > 2000 {
+			msg = msg[len(msg)-2000:]
+		}
+		t.Fatalf("node: %v\n%s", err, msg)
+	}
+	var res map[string]string
+	if err := json.Unmarshal(out, &res); err != nil {
+		t.Fatalf("node output %q: %v", out, err)
+	}
+	return res
+}
+
+func decodeSealed(t *testing.T, s string) []byte {
+	t.Helper()
+	b, err := base64.StdEncoding.DecodeString(s)
+	if err != nil || len(b) < encLen+tagLen {
+		t.Fatalf("sealed: %d bytes, %v", len(b), err)
+	}
+	return b
+}
+
+// TestPageBundleInterop: the TV opens what the phone page's crypto bundle
+// seals.
+func TestPageBundleInterop(t *testing.T) {
+	r, _, _, _ := startTest(t, 60)
+	bundle, err := os.ReadFile("phonecrypto.min.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conf := validConf(t)
+	msg, _ := json.Marshal(sealedPayload{Country: "GB", Config: conf})
+	res := runPageScript(t, map[string]any{
+		"mode":   "bundle",
+		"bundle": string(bundle),
+		"key":    base64.RawURLEncoding.EncodeToString(r.priv.PublicKey().Bytes()),
+		"info":   hpkeInfo,
+		"msg":    string(msg),
+	})
+	cc, text, err := unseal(decodeSealed(t, res["sealed"]), r.priv)
+	if err != nil || cc != "GB" || text != strings.TrimSpace(conf) {
+		t.Fatalf("unseal: %q, %v", cc, err)
+	}
+}
+
+// pageScripts fetches the page at u and returns its inline scripts and
+// data-key, exactly as a browser gets them.
+func pageScripts(t *testing.T, c *http.Client, u string) ([]string, string) {
+	t.Helper()
+	_, b, _ := get(t, c, u)
+	var scripts []string
+	for _, m := range regexp.MustCompile(`(?s)<script>(.*?)</script>`).FindAllSubmatch(b, -1) {
+		scripts = append(scripts, string(m[1]))
+	}
+	k := regexp.MustCompile(`data-key="([A-Za-z0-9_-]+)"`).FindSubmatch(b)
+	if len(scripts) == 0 || k == nil {
+		t.Fatal("page has no scripts or key")
+	}
+	return scripts, string(k[1])
+}
+
+// TestPageSealsForTV runs the served page (bundle and page.js) in Node,
+// fills in a config and sends it: from the QR code (#h=), from a typed
+// address (no #h=), with a key that doesn't match #h=, and in a browser
+// without crypto.getRandomValues.
+func TestPageSealsForTV(t *testing.T) {
+	r, _, info, c := startTest(t, 60)
+	scripts, key := pageScripts(t, c, info.URL)
+	sum := sha256.Sum256(r.priv.PublicKey().Bytes())
+	good := "#h=" + base64.RawURLEncoding.EncodeToString(sum[:])
+	other := sha256.Sum256([]byte("another key"))
+	conf := validConf(t)
+	for _, tc := range []struct {
+		name, hash string
+		crypto     bool
+		wantErr    string // empty: sent, and the TV opens it
+	}{
+		{"qr", good, true, ""},
+		{"typed address", "", true, ""},
+		{"key mismatch", "#h=" + base64.RawURLEncoding.EncodeToString(other[:]), true, "doesn\u2019t match the code on the TV"},
+		{"no crypto", good, false, "can\u2019t encrypt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := runPageScript(t, map[string]any{
+				"mode": "page", "scripts": scripts, "key": key, "hash": tc.hash,
+				"crypto": tc.crypto, "cc": "GB", "conf": conf,
+			})
+			if tc.wantErr != "" {
+				if res["sealed"] != "" || !strings.Contains(res["error"], tc.wantErr) {
+					t.Fatalf("sent %v, error %q", res["sealed"] != "", res["error"])
+				}
+				return
+			}
+			if res["error"] != "" {
+				t.Fatalf("page error %q", res["error"])
+			}
+			cc, text, err := unseal(decodeSealed(t, res["sealed"]), r.priv)
+			if err != nil || cc != "GB" || text != strings.TrimSpace(conf) {
+				t.Fatalf("unseal: %q, %v", cc, err)
+			}
+		})
+	}
+}
+
+// TestBackupPageCode: the backup page's sealed request opens on the TV, and
+// the code the phone shows is the TV's CompareCode of it.
+func TestBackupPageCode(t *testing.T) {
+	r, _, u, c := startBackupTest(t)
+	scripts, key := pageScripts(t, c, u)
+	sum := sha256.Sum256(r.priv.PublicKey().Bytes())
+	res := runPageScript(t, map[string]any{
+		"mode": "page", "scripts": scripts, "key": key, "backup": true, "crypto": true,
+		"hash": "#h=" + base64.RawURLEncoding.EncodeToString(sum[:]), "pass": testPass,
+	})
+	req, enc, err := openBackupRequest(decodeSealed(t, res["sealed"]), r.priv)
+	if err != nil || req.Action != "backup" || req.Passphrase != testPass {
+		t.Fatalf("open: %q, %v (page error %q)", req.Action, err, res["error"])
+	}
+	if want := CompareCode(enc); res["code"] != want {
+		t.Fatalf("phone shows %q, TV %q", res["code"], want)
 	}
 }

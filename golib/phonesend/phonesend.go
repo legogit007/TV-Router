@@ -313,9 +313,9 @@ func setPageHeaders(h http.Header) {
 }
 
 func (r *Receiver) render(w http.ResponseWriter, status int, d pageData) {
-	d.CSS = template.CSS(pageCSS) // #nosec G203 -- embedded file, never input
-	d.JS = template.JS(pageJS)    // #nosec G203 -- embedded file, never input
-	d.Nacl = template.JS(naclJS)  // #nosec G203 -- embedded file, never input
+	d.CSS = template.CSS(pageCSS)    // #nosec G203 -- embedded file, never input
+	d.JS = template.JS(pageJS)       // #nosec G203 -- embedded file, never input
+	d.Crypto = template.JS(cryptoJS) // #nosec G203 -- embedded file, never input
 	d.Known = r.knownCountries()
 	r.mu.Lock()
 	d.Backup = r.backup

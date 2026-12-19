@@ -34,6 +34,10 @@ jobs:
         with:
           go-version-file: golib/go.mod
           cache-dependency-path: golib/go.sum
+      # The phone page tests run the page's scripts in Node.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
       - name: Formatting
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - name: Vet

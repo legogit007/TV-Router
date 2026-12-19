@@ -9,8 +9,8 @@
   "scripts": {
     "lint": "eslint",
     "build:crypto": "scripts/build-phone-crypto.sh",
-    "format": "prettier --write golib/phonesend/page.js golib/phonesend/page.css golib/phonesend/crypto/",
-    "format:check": "prettier --check golib/phonesend/page.js golib/phonesend/page.css golib/phonesend/crypto/",
+    "format": "prettier --write golib/phonesend/page.js golib/phonesend/page.css golib/phonesend/crypto/ golib/phonesend/testdata/",
+    "format:check": "prettier --check golib/phonesend/page.js golib/phonesend/page.css golib/phonesend/crypto/ golib/phonesend/testdata/",
     "check": "npm run lint && npm run format:check"
   },
   "devDependencies": {

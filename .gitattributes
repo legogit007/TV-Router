@@ -5,4 +5,4 @@
 *.jar binary
 # Bundled third-party blocklists: generated data, kept out of language stats and diffs
 android/app/src/main/assets/blocklists/hagezi-*.txt linguist-generated=true -diff
-golib/phonesend/tweetnacl-*.min.js linguist-vendored=true
+golib/phonesend/phonecrypto.min.js linguist-generated=true

@@ -9,7 +9,6 @@ export default defineConfig([
   globalIgnores([
     '**/node_modules/',
     'android/',
-    'golib/phonesend/tweetnacl-*.min.js',
     'golib/phonesend/phonecrypto.min.js',
   ]),
   {
@@ -20,9 +19,9 @@ export default defineConfig([
       ecmaVersion: 5,
       sourceType: 'script',
       // Syntax stays ES5, but the page feature-checks and then uses newer
-      // built-ins (Uint8Array, Intl, fetch). nacl comes from the vendored
-      // tweetnacl script loaded just before page.js.
-      globals: { ...globals.builtin, ...globals.browser, nacl: 'readonly' },
+      // built-ins (Uint8Array, Intl, fetch). phoneCrypto comes from the
+      // crypto bundle loaded just before page.js.
+      globals: { ...globals.builtin, ...globals.browser, phoneCrypto: 'readonly' },
     },
     rules: {
       // ES5 has no optional catch binding, so unused catch parameters stay.
@@ -33,7 +32,8 @@ export default defineConfig([
   {
     // The crypto bundle's source: modern modules, since esbuild compiles it
     // for the browsers that can run noble (BigInt) and Node runs the tests.
-    files: ['golib/phonesend/crypto/*.js'],
+    // The Go tests' Node driver is a modern module too.
+    files: ['golib/phonesend/crypto/*.js', 'golib/phonesend/testdata/*.mjs'],
     extends: [js.configs.recommended],
     languageOptions: {
       sourceType: 'module',
