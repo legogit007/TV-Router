@@ -9,7 +9,7 @@ both, run the checks CI runs, then sign and install the app on a TV.
 | Tool | Version |
 |---|---|
 | Go | exactly the `toolchain` in `golib/go.mod`; `scripts/build-golib.sh` sets `GOTOOLCHAIN` to it, and Go downloads it if needed |
-| JDK | Eclipse Temurin 21 in `JAVA_HOME`. gomobile compiles the library's Java classes with its `javac`, and Gradle runs on Temurin 21 too, as set in `android/gradle/gradle-daemon-jvm.properties` (it downloads it into `~/.gradle/jdks` if it isn't installed) |
+| JDK | JDK 21 in `JAVA_HOME`: Eclipse Temurin 21 on macOS and in CI, Debian's OpenJDK 21 on F-Droid's build server. gomobile compiles the library's Java classes with its `javac`. Gradle runs on any JDK 21, as set in `android/gradle/gradle-daemon-jvm.properties`, preferring Temurin; with no JDK 21 installed it downloads Temurin 21 into `~/.gradle/jdks` |
 | Android SDK packages | `platform-tools`, `platforms;android-37.1`, `build-tools;36.0.0`, `ndk;30.0.16248370` |
 | gomobile and gobind | `scripts/build-golib.sh` installs them at the version `golib/go.mod` pins (its `tool` entries). Don't run `gomobile init`: it replaces gobind with the newest release |
 | Gradle | the wrapper in `android/` (version and checksum pinned) |
@@ -506,7 +506,7 @@ What keeps the build reproducible, and must stay that way:
 
 - The Go library is built only with `scripts/build-golib.sh`: the toolchain
   pinned in `golib/go.mod`, gomobile and gobind pinned in `go.mod`, the fixed
-  build folder, NDK 30.0.16248370 and Temurin 21's `javac`. Some things
+  build folder, NDK 30.0.16248370 and a JDK 21 `javac`. Some things
   differ between the macOS and Linux NDKs, and the script evens them out: it
   leaves out the linker's build ID (`--build-id=none`), which Go otherwise
   asks for only on Linux and which would cover the bytes that differ, leaves
@@ -514,10 +514,11 @@ What keeps the build reproducible, and must stay that way:
   compiler's version, and removes the `.comment` section, where the NDK's
   prebuilt start-up object records which compiler built it. A Mac and Linux
   give the same library.
-- Only the JDK's major version (21) is pinned. Temurin 21.0.13+2 (CI) and
-  21.0.13.1+2 (Mac) gave the same APK; `scripts/build-golib.sh` prints its
-  `javac` version, so if a Mac build stops matching CI's after a new Temurin
-  21 release, compare those first.
+- Only the JDK's major version (21) is pinned, not its vendor. Temurin
+  21.0.13+2 (CI) and 21.0.13.1+2 (Mac) gave the same APK, and so did Temurin
+  21.0.13.1+2 and Debian's OpenJDK 21.0.13.1+2, which F-Droid's build server
+  uses. `scripts/build-golib.sh` prints its `javac` version, so if two builds
+  stop matching after a new JDK 21 release, compare those first.
 - The release is built from a clean checkout of the tagged commit. The APK
   doesn't name the commit: AGP looks for git in `android/`, the Gradle root,
   finds none (git's folder is one level up) and writes

@@ -44,10 +44,11 @@ case "${1:-}" in
   *) echo "Usage: scripts/release.sh [--dry-run]" >&2; exit 2 ;;
 esac
 
-# gomobile compiles the Go library's Java classes with this JDK's javac, and
-# a javac other than Temurin 21 writes different class files, so the APK
-# would not match the workflow's. Use JAVA_HOME if it is Temurin 21,
-# otherwise the Temurin 21 Gradle downloads (docs/building.md, Toolchain).
+# gomobile compiles the Go library's Java classes with this JDK's javac. The
+# Release build workflow uses Temurin 21, and the Mac builds with the same
+# JDK so a difference between the two APKs points at the build, not the JDK.
+# Use JAVA_HOME if it is Temurin 21, otherwise the Temurin 21 Gradle
+# downloads (docs/building.md, Toolchain).
 is_temurin21() {
   grep -q '^IMPLEMENTOR="Eclipse Adoptium"' "$1/release" 2>/dev/null &&
     grep -q '^JAVA_VERSION="21\.' "$1/release"

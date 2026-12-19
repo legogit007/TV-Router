@@ -41,6 +41,8 @@ how things work.
   the list.
 - A focused row scrolled into view now stops clear of the list's faded
   edge, so the fade never dims the row you're on.
+- The build runs on any JDK 21 instead of only Temurin 21, so F-Droid can
+  build TV Router with Debian's JDK and get the same APK.
 
 ## [0.21.1] - 2026-12-12
 
