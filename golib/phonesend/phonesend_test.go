@@ -772,11 +772,15 @@ func TestSummaryPSK(t *testing.T) {
 }
 
 // runPageScript runs testdata/seal.mjs (the page's scripts in Node) with req
-// on stdin and returns its JSON answer. Skips when Node isn't installed.
+// on stdin and returns its JSON answer. Skips when Node isn't installed, except in CI.
 func runPageScript(t *testing.T, req map[string]any) map[string]string {
 	t.Helper()
 	node, err := exec.LookPath("node")
 	if err != nil {
+		// A CI run that silently skips would stop checking the page's crypto.
+		if os.Getenv("CI") != "" {
+			t.Fatal("node not on PATH in CI")
+		}
 		t.Skip("node not on PATH")
 	}
 	in, _ := json.Marshal(req)

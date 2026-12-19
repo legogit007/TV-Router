@@ -191,14 +191,17 @@ class ConfigStore(private val context: Context) {
         if (stamp == 0L) return 0 to 0
         pskCache[cc]?.let { if (it.first == stamp) return it.second }
         val names = listOf(cc) + spareNames(cc)
+        var failed = false
         val status = names.count { n ->
             try {
                 tvroute.Tvroute.configHasPSK(read(n))
             } catch (_: Exception) {
+                failed = true
                 false
             }
         } to names.size
-        pskCache[cc] = stamp to status
+        // A Keystore hiccup shows as no key for now, but isn't remembered.
+        if (!failed) pskCache[cc] = stamp to status
         return status
     }
 

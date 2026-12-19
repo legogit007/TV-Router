@@ -594,7 +594,7 @@ type Summary struct {
 	Addresses []string `json:"addresses"`
 	// PSK: every peer has a preshared key, which keeps the tunnel's traffic
 	// safe from a later quantum computer even though WireGuard's handshake
-	// alone is not.
+	// alone is not. It helps only if the key reached the user safely.
 	PSK bool `json:"psk"`
 }
 

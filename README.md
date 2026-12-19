@@ -152,8 +152,8 @@ Streamer.
    phone; it's encrypted on the phone before it's sent
    ([how it works](docs/send-from-phone.md)). You can also push a config over
    `adb`. A country whose configs all have a WireGuard `PresharedKey` shows
-   "quantum-resistant" in the list; for the others, the list says how many
-   configs lack one.
+   "quantum-resistant" in the list, which holds only if the key reached you
+   safely; for the others, the list says how many configs lack one.
 2. **Give apps a country.** Under *Your apps*, select an app and pick its
    country. Apps you leave alone stay on the normal connection.
 3. **Turn routing on.** Select *Routing*. Android asks once to allow the VPN.

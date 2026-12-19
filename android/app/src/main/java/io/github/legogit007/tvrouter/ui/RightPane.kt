@@ -657,12 +657,16 @@ internal fun RightPane(
                         )
                         if (quantumLine != null && !quantumLine.resistant) {
                             Text(
-                                pluralStringResource(
-                                    R.plurals.country_psk_missing,
-                                    quantumLine.missing,
-                                    quantumLine.missing,
-                                    quantumLine.total
-                                ),
+                                if (quantumLine.total == 1) {
+                                    stringResource(R.string.country_psk_missing_single)
+                                } else {
+                                    pluralStringResource(
+                                        R.plurals.country_psk_missing,
+                                        quantumLine.missing,
+                                        quantumLine.missing,
+                                        quantumLine.total
+                                    )
+                                },
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
@@ -673,7 +677,11 @@ internal fun RightPane(
             // The adb route is the empty state's how-to; once a country exists
             // it moves to Diagnostics › How it works.
             if (state.countries.isEmpty()) addCountryHowTo()
-            // Said once, not on every row that lacks a key.
+            // Both lines are said once, not on every row; the caveat comes first
+            // so the label is never read without it.
+            if (state.countries.any { cc -> state.psk[cc]?.let { (with, total) -> total > 0 && with >= total } == true }) {
+                item { PaneText(stringResource(R.string.country_quantum_caveat)) }
+            }
             if (state.countries.any { cc -> state.psk[cc]?.let { (with, total) -> total > 0 && with < total } == true }) {
                 item { PaneText(stringResource(R.string.country_psk_howto)) }
             }

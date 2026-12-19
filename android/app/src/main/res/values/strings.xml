@@ -54,7 +54,9 @@
         <item quantity="one">No preshared key on %1$d of %2$d configs.</item>
         <item quantity="other">No preshared key on %1$d of %2$d configs.</item>
     </plurals>
-    <string name="country_psk_howto">Add a preshared key on your server with wg genpsk, and put the same PresharedKey in each config to make a country quantum-resistant.</string>
+    <string name="country_psk_missing_single">No preshared key.</string>
+    <string name="country_psk_howto">To add one, make a key on your server with wg genpsk, and add it as PresharedKey to this TV’s peer there and to the matching config here. Use a different key for each server.</string>
+    <string name="country_quantum_caveat">Quantum-resistant here means every config has a preshared key. That holds only if the key reached you safely.</string>
 
     <!-- Speed test -->
     <string name="speed_test">Test speed</string>
