@@ -382,6 +382,9 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check
+      - name: Crypto bundle is rebuilt from source
+        run: npm run build:crypto && git diff --exit-code golib/phonesend/phonecrypto.min.js
+      - run: node --test golib/phonesend/crypto/
 
   shell:
     name: Shell scripts
