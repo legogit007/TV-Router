@@ -219,10 +219,15 @@ jobs:
           echo no | "$sdk/avdmanager" create avd -n tv -k "$image" -d tv_1080p
           emulator="$ANDROID_HOME/emulator/emulator"
           "$emulator" -list-avds | grep -qx tv || { echo "AVD tv was not created"; exit 1; }
+          # The emulator gives the TV this host's adb key as it boots. With no
+          # key yet it can't make one, the TV refuses adb ("unauthorized") and
+          # the boot check below never gets an answer, so make the key first.
+          adb="$ANDROID_HOME/platform-tools/adb"
+          mkdir -p "$HOME/.android"
+          [ -f "$HOME/.android/adbkey" ] || "$adb" keygen "$HOME/.android/adbkey"
           nohup "$emulator" -avd tv -no-window -no-audio -no-boot-anim -no-snapshot \
             -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
           pid=$!
-          adb="$ANDROID_HOME/platform-tools/adb"
           deadline=$((SECONDS + 600))
           until [ "$("$adb" shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ]; do
             kill -0 "$pid" 2> /dev/null || { echo "emulator exited"; exit 1; }
