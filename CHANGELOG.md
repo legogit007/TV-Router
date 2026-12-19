@@ -7,7 +7,22 @@ how things work.
 
 ## [Unreleased]
 
+### Security
+- Send from phone and Back up with phone now encrypt with hybrid post-quantum
+  HPKE (X-Wing: ML-KEM-768 + X25519), replacing the X25519 box. A recorded
+  upload can't be opened later by a quantum computer, and X25519 still
+  protects it if a flaw were found in ML-KEM. The phone page's crypto library
+  (noble-post-quantum) is not independently audited. The page needs a browser
+  from about 2020 or later. Backup files are unchanged.
+- The QR code now carries a hash of the TV's session key (`#h=`) instead of the
+  key, and the page refuses to send if its key doesn't match.
+
 ### Added
+- Countries show "quantum-resistant" when every config of a country has a
+  WireGuard preshared key, and otherwise say how many configs lack one. The
+  Send from phone confirmation shows whether the config has one. A preshared
+  key makes the tunnel itself quantum-resistant only if it reached you safely
+  and is also on the server.
 - With TalkBack on, pane titles, group headers and the app's name with its
   routing status take focus and are read as headings. The Send from phone and
   proxycheck.io key screens are announced by name when they open, and the key

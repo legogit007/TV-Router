@@ -34,6 +34,10 @@ The same checks run in CI on every pull request.
 cd golib && go vet ./... && go test -race -count=1 ./... && golangci-lint run
 ```
 
+The phone page's crypto bundle (`golib/phonesend/phonecrypto.min.js`) is built
+from `golib/phonesend/crypto/`: `npm ci && npm run build:crypto`. It is
+reproducible, and CI fails if the committed file differs from a fresh build.
+
 ```bash
 cd golib && go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 ```
