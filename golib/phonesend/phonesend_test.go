@@ -2,7 +2,9 @@ package phonesend
 
 import (
 	"bytes"
+	"crypto/hpke"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
@@ -18,13 +20,13 @@ import (
 	"time"
 
 	"golang.org/x/crypto/curve25519"
-	"golang.org/x/crypto/nacl/box"
 )
 
 type fakeEvents struct {
 	mu      sync.Mutex
 	offers  []string // country
 	texts   []string
+	sums    []string // offer summaries
 	busy    bool
 	opened  []string
 	stopped chan string
@@ -44,6 +46,7 @@ func (f *fakeEvents) Offer(cc, summary, text, from string) bool {
 	}
 	f.offers = append(f.offers, cc)
 	f.texts = append(f.texts, text)
+	f.sums = append(f.sums, summary)
 	return true
 }
 func (f *fakeEvents) Log(string) {}
@@ -101,42 +104,53 @@ func startTest(t *testing.T, ttl int) (*Receiver, *fakeEvents, Info, *http.Clien
 	if err := json.Unmarshal([]byte(out), &info); err != nil {
 		t.Fatal(err)
 	}
-	base, frag, ok := strings.Cut(info.URL, "#k=")
-	key, err := base64.RawURLEncoding.DecodeString(frag)
-	if !ok || err != nil || len(key) != 32 || !strings.HasPrefix(base, "http://") {
-		t.Fatalf("QR address %q", info.URL)
-	}
-	testKeys.Store(base, key)
+	base := checkKeyHash(t, r, info.URL)
+	testKeys.Store(base, r.priv.PublicKey().Bytes())
 	info.URL = base
 	client := &http.Client{Timeout: 5 * time.Second}
 	return r, ev, info, client
 }
 
-// testKeys: each test session's public key, by address (what the QR
-// code's #k= part gives the page).
+// checkKeyHash checks that the QR address ends in #h= and the SHA-256 of
+// the session's public key, and returns the address before "#".
+func checkKeyHash(t *testing.T, r *Receiver, u string) string {
+	t.Helper()
+	base, frag, ok := strings.Cut(u, "#h=")
+	sum := sha256.Sum256(r.priv.PublicKey().Bytes())
+	if !ok || frag != base64.RawURLEncoding.EncodeToString(sum[:]) || !strings.HasPrefix(base, "http://") {
+		t.Fatalf("QR address %q", u)
+	}
+	return base
+}
+
+// testKeys: each test session's public key, by address (what the page's
+// data-key gives the script).
 var testKeys sync.Map
 
-// seal does what page.js does: NaCl box of {"country","config"} with a
-// fresh key pair, for the session at u.
+// sealForTest does what page.js does: single-shot HPKE (X-Wing,
+// HKDF-SHA256, ChaCha20-Poly1305) of msg to pub; returns the "sealed" field.
+func sealForTest(t testing.TB, pub, msg []byte) string {
+	t.Helper()
+	pk, err := hpke.MLKEM768X25519().NewPublicKey(pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := hpke.Seal(pk, hpke.HKDFSHA256(), hpke.ChaCha20Poly1305(), []byte("tv-router phonesend v2"), msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return base64.StdEncoding.EncodeToString(out)
+}
+
+// seal seals {"country","config"} for the session at u.
 func seal(t testing.TB, u, cc, conf string) string {
 	t.Helper()
 	k, ok := testKeys.Load(u)
 	if !ok {
 		t.Fatalf("no key for %s", u)
 	}
-	var tvPub [32]byte
-	copy(tvPub[:], k.([]byte))
-	ephPub, ephPriv, err := box.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var nonce [24]byte
-	if _, err := rand.Read(nonce[:]); err != nil {
-		t.Fatal(err)
-	}
 	msg, _ := json.Marshal(sealedPayload{Country: cc, Config: conf})
-	out := append(append(ephPub[:], nonce[:]...), box.Seal(nil, msg, &nonce, &tvPub, ephPriv)...)
-	return base64.StdEncoding.EncodeToString(out)
+	return sealForTest(t, k.([]byte), msg)
 }
 
 // sealFields turns {"country", "file" or "text"} into the page's one
@@ -496,12 +510,12 @@ func TestMaxUploads(t *testing.T) {
 }
 
 func FuzzReadForm(f *testing.F) {
-	pub, priv, err := box.GenerateKey(rand.Reader)
+	priv, err := hpke.MLKEM768X25519().GenerateKey()
 	if err != nil {
 		f.Fatal(err)
 	}
 	k := "fuzz://key"
-	testKeys.Store(k, pub[:])
+	testKeys.Store(k, priv.PublicKey().Bytes())
 	ct, b := form(f, map[string]string{"sealed": seal(f, k, "IN", "[Interface]\nAddress = 10.0.0.1/32\n")})
 	f.Add(ct, b.Bytes())
 	f.Add("multipart/form-data; boundary=x", []byte("--x\r\nContent-Disposition: form-data; name=\"sealed\"\r\n\r\nAAAA\r\n--x--\r\n"))
@@ -521,11 +535,13 @@ func FuzzReadForm(f *testing.F) {
 
 // FuzzUnseal: random sealed blobs never panic or pass.
 func FuzzUnseal(f *testing.F) {
-	_, priv, err := box.GenerateKey(rand.Reader)
+	priv, err := hpke.MLKEM768X25519().GenerateKey()
 	if err != nil {
 		f.Fatal(err)
 	}
 	f.Add(make([]byte, 100))
+	f.Add(make([]byte, encLen+15))
+	f.Add(make([]byte, encLen+16))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		if _, _, err := unseal(b, priv); err == nil {
 			t.Fatal("random blob opened")
@@ -669,5 +685,85 @@ func TestStatusFollowsTheTV(t *testing.T) {
 	closeBody(t, resp)
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("other path: %d", resp.StatusCode)
+	}
+}
+
+// TestURLCarriesKeyHash: the QR address carries only the SHA-256 of the
+// key the page holds in data-key, which the page checks before sealing.
+func TestURLCarriesKeyHash(t *testing.T) {
+	ev := newFake()
+	r := NewReceiver(ev)
+	out, err := r.start("127.0.0.1", 60, true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Stop)
+	var info Info
+	if err := json.Unmarshal([]byte(out), &info); err != nil {
+		t.Fatal(err)
+	}
+	base, frag, ok := strings.Cut(info.URL, "#h=")
+	if !ok || len(frag) != 43 {
+		t.Fatalf("QR address %q", info.URL)
+	}
+	_, b, _ := get(t, &http.Client{Timeout: 5 * time.Second}, base)
+	m := regexp.MustCompile(`data-key="([A-Za-z0-9_-]+)"`).FindSubmatch(b)
+	if m == nil {
+		t.Fatal("no data-key")
+	}
+	key, err := base64.RawURLEncoding.DecodeString(string(m[1]))
+	if err != nil || len(key) != 1216 {
+		t.Fatalf("data-key: %d bytes, %v", len(key), err)
+	}
+	if _, err := hpke.MLKEM768X25519().NewPublicKey(key); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(key)
+	if frag != base64.RawURLEncoding.EncodeToString(sum[:]) {
+		t.Fatal("#h= is not the SHA-256 of data-key")
+	}
+}
+
+// TestShortSealedRefused: shorter than enc plus the AEAD tag is damaged;
+// one byte more is a whole blob that only fails to open.
+func TestShortSealedRefused(t *testing.T) {
+	_, ev, info, c := startTest(t, 60)
+	for _, tc := range []struct {
+		n    int
+		want string
+	}{{encLen + 15, "arrived damaged"}, {encLen + 16, "couldn't decrypt"}} {
+		code, j := postJSON(t, c, info.URL, map[string]string{"sealed": base64.StdEncoding.EncodeToString(make([]byte, tc.n))})
+		if msg, _ := j["message"].(string); code != http.StatusBadRequest || !strings.Contains(msg, tc.want) {
+			t.Fatalf("%d bytes: %d %q", tc.n, code, msg)
+		}
+	}
+	if ev.count() != 0 {
+		t.Fatal("offered")
+	}
+}
+
+// TestSummaryPSK: the summary says whether every peer has a preshared key.
+func TestSummaryPSK(t *testing.T) {
+	r, ev, info, c := startTest(t, 60)
+	conf := validConf(t)
+	psk := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
+	withPSK := strings.Replace(conf, "AllowedIPs", "PresharedKey = "+psk+"\nAllowedIPs", 1)
+	for i, tc := range []struct {
+		conf string
+		want bool
+	}{{withPSK, true}, {conf, false}} {
+		if code := post(t, c, info.URL, map[string]string{"country": "IN", "file": tc.conf}, nil); code != http.StatusAccepted {
+			t.Fatalf("status %d", code)
+		}
+		r.Answer(StateImported, "")
+		var sum struct {
+			PSK *bool `json:"psk"`
+		}
+		ev.mu.Lock()
+		raw := ev.sums[i]
+		ev.mu.Unlock()
+		if err := json.Unmarshal([]byte(raw), &sum); err != nil || sum.PSK == nil || *sum.PSK != tc.want {
+			t.Fatalf("summary %s, want psk %v", raw, tc.want)
+		}
 	}
 }

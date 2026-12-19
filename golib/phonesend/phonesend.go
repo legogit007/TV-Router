@@ -4,17 +4,20 @@
 // A Receiver runs a short-lived plain-http server on one private LAN address,
 // so phones show no certificate warning. The address carries a 128-bit random
 // token, and the address's fragment (never sent to the server) carries the
-// session's X25519 public key: the page seals the config to that key (NaCl box,
-// tweetnacl-js) before sending, so someone only listening on the network can't
-// read it. A valid upload is only *offered* to the app through Events; nothing
-// is stored until the user confirms on the TV.
+// SHA-256 of the session's public key, which the page holds in full. The page
+// seals the config to that key with hybrid post-quantum HPKE (X-Wing) before
+// sending, so someone only listening on the network can't read it, now or
+// with a quantum computer later. A valid upload is only *offered* to the app
+// through Events; nothing is stored until the user confirms on the TV.
 //
 // Exported for gomobile: only string/int/bool/error types and interfaces.
 package phonesend
 
 import (
 	"bytes"
+	"crypto/hpke"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
@@ -34,8 +37,6 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/crypto/nacl/box"
-
 	"github.com/legogit007/tv-router/golib/internal/wgconf"
 )
 
@@ -48,6 +49,17 @@ const (
 	maxUploads     = 10
 	maxBadRequests = 10
 	tokenBytes     = 16
+)
+
+// The HPKE suite both sides use, one message per context. A changed info
+// string makes an old page's uploads fail to open rather than be misread.
+const (
+	hpkeInfo = "tv-router phonesend v2"
+	// encLen is the X-Wing encapsulation that starts every sealed upload.
+	encLen = 1120
+	// tagLen is ChaCha20-Poly1305's tag; nothing shorter than encLen+tagLen
+	// can be a sealed message.
+	tagLen = 16
 )
 
 // lastAnswerGrace keeps the session open after the last allowed upload, so
@@ -109,8 +121,7 @@ type Receiver struct {
 	stopped  bool
 	stopOnce sync.Once
 	timer    *time.Timer
-	pub      *[32]byte // session key pair; the page seals uploads to pub
-	priv     *[32]byte
+	priv     hpke.PrivateKey // session key; the page seals uploads to its public key
 	// Offers and the TV's answers, by offer number (at most maxUploads).
 	answers map[int]answer
 	open    int // the offer the TV is asking about, 0 for none
@@ -136,8 +147,10 @@ func recoverTo(err *error) {
 }
 
 // Info is returned (as JSON) by Start. URL is what the QR code holds:
-// http://ip:port/<token>#k=<public key>; the part before "#" is the
-// address to type.
+// http://ip:port/<token>#h=<SHA-256 of the public key>; the part before
+// "#" is the address to type. The key itself (1216 bytes) is too long for a
+// QR code that a TV screen shows well, so the page carries it and checks it
+// against the hash.
 type Info struct {
 	URL        string `json:"url"`
 	ExpiresSec int    `json:"expiresSec"`
@@ -185,12 +198,13 @@ func (r *Receiver) start(lanIP string, ttlSec int, allowLoopback, backup bool) (
 	}
 	r.host = ln.Addr().String() // "ip:port" ("[ip]:port" for IPv6)
 
-	pub, priv, err := box.GenerateKey(rand.Reader)
+	priv, err := hpke.MLKEM768X25519().GenerateKey()
 	if err != nil {
 		_ = ln.Close() // the error that matters is err
 		return "", err
 	}
-	r.pub, r.priv = pub, priv
+	r.priv = priv
+	keyHash := sha256.Sum256(priv.PublicKey().Bytes())
 	r.ln = &limitListener{Listener: ln, sem: make(chan struct{}, maxConns)}
 	r.srv = &http.Server{
 		Handler:           http.HandlerFunc(r.serve),
@@ -206,7 +220,7 @@ func (r *Receiver) start(lanIP string, ttlSec int, allowLoopback, backup bool) (
 	r.timer = time.AfterFunc(time.Duration(ttlSec)*time.Second, func() { r.stop("Time is up.") })
 
 	b, _ := json.Marshal(Info{
-		URL:        "http://" + r.host + "/" + r.token + "#k=" + base64.RawURLEncoding.EncodeToString(pub[:]),
+		URL:        "http://" + r.host + "/" + r.token + "#h=" + base64.RawURLEncoding.EncodeToString(keyHash[:]),
 		ExpiresSec: ttlSec,
 	})
 	return string(b), nil
@@ -305,8 +319,8 @@ func (r *Receiver) render(w http.ResponseWriter, status int, d pageData) {
 	d.Known = r.knownCountries()
 	r.mu.Lock()
 	d.Backup = r.backup
-	if r.pub != nil {
-		d.Key = base64.RawURLEncoding.EncodeToString(r.pub[:])
+	if r.priv != nil {
+		d.Key = base64.RawURLEncoding.EncodeToString(r.priv.PublicKey().Bytes())
 	}
 	r.mu.Unlock()
 	h := w.Header()
@@ -578,6 +592,10 @@ type Summary struct {
 	Country   string   `json:"country"`
 	Endpoints []string `json:"endpoints"`
 	Addresses []string `json:"addresses"`
+	// PSK: every peer has a preshared key, which keeps the tunnel's traffic
+	// safe from a later quantum computer even though WireGuard's handshake
+	// alone is not.
+	PSK bool `json:"psk"`
 }
 
 func (r *Receiver) upload(w http.ResponseWriter, req *http.Request, from string) {
@@ -600,7 +618,7 @@ func (r *Receiver) upload(w http.ResponseWriter, req *http.Request, from string)
 		r.reply(w, req, http.StatusUnprocessableEntity, 0, msg, pageData{Msg: msg, Class: "err", Form: true})
 		return
 	}
-	sum := Summary{Country: cc}
+	sum := Summary{Country: cc, PSK: cfg.AllPeersHavePSK()}
 	for _, p := range cfg.Peers {
 		sum.Endpoints = append(sum.Endpoints, p.Endpoint)
 	}
@@ -696,10 +714,9 @@ type sealedPayload struct {
 	Config  string `json:"config"`
 }
 
-// unseal opens ephemeral public key (32) || nonce (24) || NaCl box, made
-// by the page with tweetnacl's nacl.box for this session's public key.
-func unseal(sealed []byte, priv *[32]byte) (cc, text string, err error) {
-	plain, err := openBox(sealed, priv)
+// unseal opens an upload the page sealed to this session's public key.
+func unseal(sealed []byte, priv hpke.PrivateKey) (cc, text string, err error) {
+	plain, err := openHPKE(sealed, priv)
 	if err != nil {
 		return "", "", err
 	}
@@ -724,17 +741,15 @@ func unseal(sealed []byte, priv *[32]byte) (cc, text string, err error) {
 	return cc, body, nil
 }
 
-// openBox opens ephemeral public key (32) || nonce (24) || NaCl box.
-func openBox(sealed []byte, priv *[32]byte) ([]byte, error) {
-	if priv == nil || len(sealed) < 32+24+box.Overhead {
+// openHPKE opens enc (encLen) || ciphertext, single-shot HPKE with empty
+// AAD. The length is checked first so a short blob is reported as damaged,
+// not as made for another session.
+func openHPKE(sealed []byte, priv hpke.PrivateKey) ([]byte, error) {
+	if priv == nil || len(sealed) < encLen+tagLen {
 		return nil, formError("The encrypted file arrived damaged. Try again.")
 	}
-	var peer [32]byte
-	var nonce [24]byte
-	copy(peer[:], sealed[:32])
-	copy(nonce[:], sealed[32:56])
-	plain, ok := box.Open(nil, sealed[56:], &nonce, &peer, priv)
-	if !ok {
+	plain, err := hpke.Open(priv, hpke.HKDFSHA256(), hpke.ChaCha20Poly1305(), []byte(hpkeInfo), sealed)
+	if err != nil {
 		return nil, formError("The TV couldn't decrypt the file: the page was made for another session. Scan the code on the TV again.")
 	}
 	return plain, nil
