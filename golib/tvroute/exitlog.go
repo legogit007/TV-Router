@@ -19,11 +19,13 @@ package tvroute
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	mrand "math/rand/v2"
 	"net"
 	"net/http"
 	"net/netip"
@@ -95,11 +97,53 @@ func (e *exitProbe) inject(b []byte) {
 	pk.DecRef()
 }
 
+// Every check gets a new stack, but a server may still hold the last
+// check's connection on the same ports in TIME-WAIT, and then takes a new
+// SYN only if its sequence number (and timestamp) is above the old one's.
+// gVisor derives both from a secret it draws when the stack is built plus
+// the stack's clock, so all check stacks share one clock and draw the same
+// secrets: to a server they are one host whose numbers keep rising.
+// Randomness drawn after the build (IP IDs, ports) stays fresh, and the
+// secrets never leave this process.
+var (
+	exitClock = tcpip.NewStdClock()
+	exitSeed  = func() (k [32]byte) {
+		_, _ = rand.Read(k[:]) // never fails
+		return k
+	}()
+)
+
+// exitRNG is a check stack's SecureRNG: ChaCha8 from exitSeed, the same
+// for every stack, until the stack is built, then crypto/rand.
+type exitRNG struct {
+	mu    sync.Mutex
+	build *mrand.ChaCha8 // nil once the stack is built
+}
+
+func (g *exitRNG) Read(p []byte) (int, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.build == nil {
+		return rand.Read(p)
+	}
+	return g.build.Read(p)
+}
+
+func (g *exitRNG) built() {
+	g.mu.Lock()
+	g.build = nil
+	g.mu.Unlock()
+}
+
 func newExitProbe(addr netip.Addr, mtu int) (*exitProbe, error) {
+	rng := &exitRNG{build: mrand.NewChaCha8(exitSeed)}
 	st := stack.New(stack.Options{
 		NetworkProtocols:   []stack.NetworkProtocolFactory{ipv4.NewProtocol},
 		TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol},
+		Clock:              exitClock,
+		SecureRNG:          rng,
 	})
+	rng.built()
 	ep := channel.New(64, uint32(mtu), "")
 	fail := func(what string, e tcpip.Error) (*exitProbe, error) {
 		st.Close()
@@ -174,11 +218,9 @@ func (r *Router) withExitStack(t *tunnel, timeout time.Duration, fn func(ctx con
 		if !ap.Addr().Is4() {
 			return nil, errors.New("the check reaches IPv4 addresses only")
 		}
-		// Every check gets a new stack, which knows nothing of the last
-		// check's connections; the server may still hold one in TIME-WAIT
-		// and silently drops a SYN on the same port whose (random) sequence
-		// number is below the old one. Taking the ports in turn keeps a
-		// port out of use until the other 23 have been used.
+		// Taking the ports in turn keeps a port out of use until the
+		// other 23 have been used, so a server rarely sees the same ports
+		// again while it still holds the old connection (newExitProbe).
 		n := t.checkPorts.Add(1) - 1
 		local := tcpip.FullAddress{NIC: 1, Addr: tcpip.AddrFromSlice(t.addr4.AsSlice()), Port: exitPortFirst + uint16(n%(exitPortLast-exitPortFirst+1))}
 		fa := tcpip.FullAddress{NIC: 1, Addr: tcpip.AddrFromSlice(ap.Addr().AsSlice()), Port: ap.Port()}

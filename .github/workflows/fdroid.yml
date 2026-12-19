@@ -27,8 +27,10 @@ on:
 permissions:
   contents: read
 
+# A newer change replaces a change's run. A release check runs on main too,
+# so it gets a group of its own: a push to main mustn't cancel it.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ (github.event_name == 'schedule' || inputs.tag) && format('release-{0}', github.run_id) || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -77,6 +79,8 @@ jobs:
           code=$(sed -n 's/^ *versionCode = \([0-9]*\)/\1/p' <<<"$gradle")
           commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
           [ "v$name" = "$TAG" ] || { echo "::error::$TAG has versionName $name"; exit 1; }
+          # Caught here rather than as a bare "fdroid build $APP_ID:" an hour on.
+          [[ $code =~ ^[1-9][0-9]*$ ]] || { echo "::error::$TAG has no positive versionCode in android/app/build.gradle.kts (read: '$code')"; exit 1; }
           { echo mode=release; echo "tag=$TAG"; echo "commit=$commit"; echo "name=$name"; echo "code=$code"; echo "build=$build"; } >> "$GITHUB_OUTPUT"
 
   signature:

@@ -128,11 +128,9 @@ func TestExitCheckUsesEachTunnelAndLeavesAppsAlone(t *testing.T) {
 	}
 }
 
-// Each check builds a new stack, so nothing there remembers the last
-// check's connection, which the server may still hold in TIME-WAIT: a new
-// SYN on that same port then goes unanswered when its random sequence
-// number is below the old one, and the check times out. Successive checks
-// through a tunnel must each start from a port the others haven't used.
+// Successive checks through a tunnel take the ports in turn, so a server
+// rarely sees the same ports again while it still holds the old connection
+// in TIME-WAIT.
 func TestExitChecksDoNotReuseALocalPort(t *testing.T) {
 	r := NewRouter(nil, fakeOwner{})
 	defer r.Stop()
@@ -161,6 +159,57 @@ func TestExitChecksDoNotReuseALocalPort(t *testing.T) {
 		})
 		if err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+// The server closes each HTTP connection first and holds it in TIME-WAIT,
+// where it takes a new SYN on the same ports only if its sequence number is
+// higher than the old connection's. Checks come back to a port once all of
+// them are used, which a location check (several connections per tunnel)
+// does within a minute; each check's new stack must still pick a higher
+// sequence number, or the check times out.
+func TestExitChecksReuseAPortTheServerHoldsInTimeWait(t *testing.T) {
+	r := NewRouter(nil, fakeOwner{})
+	defer r.Stop()
+	addFakeTunnel(t, r, "NZ", "203.0.113.7")
+	hostTun, _, err := netstack.CreateNetTUN([]netip.Addr{hostV4}, nil, r.MTU())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.startWithDevice(hostTun); err != nil {
+		t.Fatal(err)
+	}
+	tn := r.tuns["NZ"]
+	ports := exitPortLast - exitPortFirst + 1
+	for i := range 2 * ports {
+		var got string
+		err := r.withExitStack(tn, 3*time.Second, func(ctx context.Context, dial geocheck.DialIP) {
+			c, err := dial(ctx, netip.MustParseAddrPort("10.0.0.1:80"))
+			if err != nil {
+				got = err.Error()
+				return
+			}
+			_, _ = io.WriteString(c, "GET / HTTP/1.1\r\nHost: 10.0.0.1\r\nConnection: close\r\n\r\n")
+			b, err := io.ReadAll(c) // to the server's FIN: it closes first
+			_ = c.Close()
+			if err != nil {
+				got = err.Error()
+				return
+			}
+			got = string(b[strings.LastIndex(string(b), "\r\n")+2:])
+			// Until the server has our FIN, so it holds the connection in
+			// TIME-WAIT, before this check's stack goes.
+			conns := tn.probe.Load().st.Stats().TCP.CurrentConnected
+			for conns.Value() != 0 && ctx.Err() == nil {
+				time.Sleep(time.Millisecond)
+			}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != "203.0.113.7" {
+			t.Fatalf("check %d (port %d, used before: %v): %s", i, exitPortFirst+i%ports, i >= ports, got)
 		}
 	}
 }
