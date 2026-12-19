@@ -763,6 +763,11 @@ internal data class PskLine(val resistant: Boolean, val missing: Int, val total:
 internal fun pskLine(withPsk: Int, total: Int): PskLine? =
     if (total <= 0) null else PskLine(withPsk >= total, (total - withPsk).coerceAtLeast(0), total)
 
+/**
+ * A country's location check: where each service places the exit IP, in
+ * words, with the ones that place it elsewhere or flag it as a VPN in the
+ * warning colour (and said in words, not by colour alone).
+ */
 @Composable
 private fun LocationLines(row: io.github.legogit007.tvrouter.LocationCheck.Row, focused: Boolean) {
     val style = MaterialTheme.typography.bodyMedium
