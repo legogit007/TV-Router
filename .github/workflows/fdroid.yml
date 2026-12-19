@@ -1,0 +1,161 @@
+name: F-Droid build
+
+# Builds TV Router the way F-Droid will, with fdroidserver in F-Droid's own
+# build-server image and the recipe in .github/fdroid, and checks that the APK
+# is byte for byte the one CI builds with Temurin. F-Droid publishes a
+# release signed with TV Router's own key only when its build matches.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  APP_ID: io.github.legogit007.tvrouter
+  NDK_VERSION: 30.0.16248370
+
+jobs:
+  temurin:
+    name: Temurin build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: golib/go.mod
+          cache-dependency-path: golib/go.sum
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Android SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-37.1" "build-tools;36.0.0" "ndk;$NDK_VERSION" > /dev/null
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - name: Build
+        run: scripts/build-golib.sh && cd android && ../scripts/gradle-ci.sh --no-daemon assembleRelease
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: temurin-apk
+          path: android/app/build/outputs/apk/release/app-release-unsigned.apk
+          retention-days: 7
+
+  fdroid:
+    name: fdroidserver build
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    # The image fdroiddata's own CI builds apps in, pinned by digest.
+    container: registry.gitlab.com/fdroid/fdroidserver:buildserver-trixie@sha256:dee12d536b891127ee984a699ce6542486f652b740f9f8ed56a9fa5b9c8a2bf2
+    env:
+      # fdroidserver and the fdroiddata tree (its config) at fixed commits, so
+      # a change on their side shows up as a deliberate bump here.
+      FDROIDSERVER_COMMIT: 08c94c9e0062da004b841727164a55301127d07b
+      FDROIDDATA_COMMIT: 03853bb7fed6975a88570bece1eac02fc995615f
+      ANDROID_HOME: /opt/android-sdk
+    steps:
+      # fdroidserver clones the app itself. It clones this checkout, so a pull
+      # request's merge commit (and one from a fork) is there to build.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: src
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set up like fdroiddata's build job
+        run: |
+          apt-get update -q && apt-get install -yq sudo openjdk-21-jdk-headless > /dev/null
+          update-alternatives --set java /usr/lib/jvm/java-21-openjdk-amd64/bin/java
+          . /etc/profile.d/bsenv.sh
+          echo "home_vagrant=$home_vagrant" >> "$GITHUB_ENV"
+          fdroidserver="$RUNNER_TEMP/fdroidserver"
+          git init -q "$fdroidserver"
+          git -C "$fdroidserver" config transfer.fsckObjects true
+          git -C "$fdroidserver" fetch -q --depth 1 https://gitlab.com/fdroid/fdroidserver.git "$FDROIDSERVER_COMMIT"
+          git -C "$fdroidserver" checkout -q FETCH_HEAD
+          echo "fdroidserver=$fdroidserver" >> "$GITHUB_ENV"
+          data="$RUNNER_TEMP/fdroiddata"
+          git init -q "$data"
+          git -C "$data" config transfer.fsckObjects true
+          git -C "$data" sparse-checkout set --no-cone /config.yml /config/
+          git -C "$data" fetch -q --depth 1 --filter=blob:none https://gitlab.com/fdroid/fdroiddata.git "$FDROIDDATA_COMMIT"
+          git -C "$data" checkout -q FETCH_HEAD
+          for d in tmp metadata .android .gradle; do mkdir -p "$home_vagrant/$d"; done
+          cp "$data/config.yml" "$home_vagrant/"
+          cp -R "$data/config" "$home_vagrant/"
+      - name: Recipe for this commit
+        run: |
+          commit=$(git -C src rev-parse HEAD)
+          gradle=src/android/app/build.gradle.kts
+          name=$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' "$gradle")
+          code=$(sed -n 's/^ *versionCode = \([0-9]*\)/\1/p' "$gradle")
+          echo "VERSION_CODE=$code" >> "$GITHUB_ENV"
+          # Builds this checkout. Binaries is left out: a pull request has no
+          # release to compare with; the APK is compared with the Temurin one.
+          python3 -I - "src/.github/fdroid/$APP_ID.yml" "$home_vagrant/metadata/$APP_ID.yml" \
+            "$commit" "$name" "$code" "$GITHUB_WORKSPACE/src" <<'PY'
+          import re, sys
+          src, dst, commit, name, code, repo = sys.argv[1:]
+          s = open(src).read()
+          s = re.sub(r"(?m)^    versionName: .*$", f"    versionName: {name}", s)
+          s = re.sub(r"(?m)^    versionCode: .*$", f"    versionCode: {code}", s)
+          s = re.sub(r"(?m)^    commit: .*$", f"    commit: {commit}", s)
+          s = re.sub(r"(?m)^CurrentVersion: .*$", f"CurrentVersion: {name}", s)
+          s = re.sub(r"(?m)^CurrentVersionCode: .*$", f"CurrentVersionCode: {code}", s)
+          s = re.sub(r"(?m)^Repo: .*$", f"Repo: {repo}", s)
+          s = re.sub(r"(?m)^Binaries: .*\n", "", s)
+          open(dst, "w").write(s)
+          PY
+          cat "$home_vagrant/metadata/$APP_ID.yml"
+          chown -R vagrant "$home_vagrant" "$GITHUB_WORKSPACE/src" "$RUNNER_TEMP"
+      - name: fdroid lint and rewritemeta
+        run: |
+          cd "$home_vagrant"
+          fdroid="sudo --preserve-env --user vagrant env PATH=$fdroidserver:$(sudo --user vagrant -i printenv PATH) PYTHONPATH=$fdroidserver:$fdroidserver/examples PYTHONUNBUFFERED=true HOME=$home_vagrant fdroid"
+          cp "metadata/$APP_ID.yml" "$RUNNER_TEMP/before.yml"
+          $fdroid readmeta
+          $fdroid rewritemeta "$APP_ID"
+          # The recipe must already be in the form fdroiddata keeps it in.
+          diff -u "$RUNNER_TEMP/before.yml" "metadata/$APP_ID.yml"
+          $fdroid lint "$APP_ID"
+      - name: fdroid build
+        run: |
+          cd "$home_vagrant"
+          fdroid="sudo --preserve-env --user vagrant env PATH=$fdroidserver:$(sudo --user vagrant -i printenv PATH) PYTHONPATH=$fdroidserver:$fdroidserver/examples PYTHONUNBUFFERED=true HOME=$home_vagrant fdroid"
+          (unset CI; $fdroid build --verbose --test --refresh-scanner --on-server --no-tarball "$APP_ID:$VERSION_CODE")
+          ls -l tmp
+          cp "tmp/${APP_ID}_$VERSION_CODE.apk" "$RUNNER_TEMP/fdroid.apk"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fdroid-apk
+          path: ${{ runner.temp }}/fdroid.apk
+          retention-days: 7
+
+  compare:
+    name: Same APK
+    needs: [temurin, fdroid]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Compare
+        run: |
+          temurin=temurin-apk/app-release-unsigned.apk
+          fdroid=fdroid-apk/fdroid.apk
+          sha256sum "$temurin" "$fdroid"
+          if ! cmp "$temurin" "$fdroid"; then
+            diff <(unzip -v "$temurin") <(unzip -v "$fdroid") || true
+            echo "::error::F-Droid's build differs from the Temurin build, so F-Droid wouldn't publish this release."
+            exit 1
+          fi

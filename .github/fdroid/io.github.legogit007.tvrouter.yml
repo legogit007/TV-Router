@@ -1,0 +1,36 @@
+AntiFeatures:
+  NonFreeNet:
+    en-US: The optional location check, off until you turn it on, asks the IP-location services country.is, ipapi.is and proxycheck.io where each country's exit appears to be.
+Categories:
+  - VPN & Proxy
+License: GPL-3.0-only
+AuthorName: legogit007
+SourceCode: https://github.com/legogit007/tv-router
+IssueTracker: https://github.com/legogit007/tv-router/issues
+Changelog: https://github.com/legogit007/tv-router/blob/HEAD/CHANGELOG.md
+
+RepoType: git
+Repo: https://github.com/legogit007/tv-router.git
+Binaries: https://github.com/legogit007/tv-router/releases/download/v%v/tv-router-%v.apk
+
+Builds:
+  - versionName: 0.21.1
+    versionCode: 57
+    commit: 717e77acd0f3a2e7495e9d118c8bfe3d06b04e4c
+    subdir: android/app
+    sudo:
+      - apt-get update
+      - apt-get install -y golang-go
+      - sdkmanager 'platforms;android-37.1' 'build-tools;36.0.0'
+    gradle:
+      - yes
+    output: build/outputs/apk/release/app-release-unsigned.apk
+    build: cd ../.. && scripts/build-golib.sh
+    ndk: 30.0.16248370
+
+AllowedAPKSigningKeys: 06429726bc4c24beec2c38cf47051ebd98cd500de1f9875c0454a0a2f88d068d
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags
+CurrentVersion: 0.21.1
+CurrentVersionCode: 57
