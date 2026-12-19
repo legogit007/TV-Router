@@ -27,7 +27,7 @@ Builds:
     gradle:
       - yes
     output: build/outputs/apk/release/app-release-unsigned.apk
-    build: cd ../.. && scripts/build-golib.sh
+    build: ../../scripts/build-golib.sh
     ndk: 30.0.16248370
 
 AllowedAPKSigningKeys: 06429726bc4c24beec2c38cf47051ebd98cd500de1f9875c0454a0a2f88d068d

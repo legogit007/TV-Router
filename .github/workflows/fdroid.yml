@@ -108,20 +108,20 @@ jobs:
           # Builds this checkout. Binaries is left out: a pull request has no
           # release to compare with; the APK is compared with the Temurin one.
           python3 -I - "src/.github/fdroid/$APP_ID.yml" "$home_vagrant/metadata/$APP_ID.yml" \
-            "$commit" "$name" "$code" "$GITHUB_WORKSPACE/src" <<'PY'
+            "$commit" "$name" "$code" <<'PY'
           import re, sys
-          src, dst, commit, name, code, repo = sys.argv[1:]
+          src, dst, commit, name, code = sys.argv[1:]
           s = open(src).read()
           s = re.sub(r"(?m)^    versionName: .*$", f"    versionName: {name}", s)
           s = re.sub(r"(?m)^    versionCode: .*$", f"    versionCode: {code}", s)
           s = re.sub(r"(?m)^    commit: .*$", f"    commit: {commit}", s)
           s = re.sub(r"(?m)^CurrentVersion: .*$", f"CurrentVersion: {name}", s)
           s = re.sub(r"(?m)^CurrentVersionCode: .*$", f"CurrentVersionCode: {code}", s)
-          s = re.sub(r"(?m)^Repo: .*$", f"Repo: {repo}", s)
           s = re.sub(r"(?m)^Binaries: .*\n", "", s)
           open(dst, "w").write(s)
           PY
           cat "$home_vagrant/metadata/$APP_ID.yml"
+          echo "SRC_REPO=$GITHUB_WORKSPACE/src" >> "$GITHUB_ENV"
           # Not $RUNNER_TEMP: the runner must keep access to its own files there.
           chown -R vagrant "$home_vagrant" "$GITHUB_WORKSPACE/src" /opt/fdroidserver
       - name: fdroid lint and rewritemeta
@@ -134,6 +134,10 @@ jobs:
           # The recipe must already be in the form fdroiddata keeps it in.
           diff -u /tmp/before.yml "metadata/$APP_ID.yml"
           $fdroid lint "$APP_ID"
+          # Lint saw the recipe as it will be submitted. The build clones this
+          # checkout instead, which has the commit even when GitHub has it only
+          # as a pull request's merge ref.
+          sed -i "s|^Repo: .*|Repo: $SRC_REPO|" "metadata/$APP_ID.yml"
       - name: fdroid build
         run: |
           cd "$home_vagrant"
