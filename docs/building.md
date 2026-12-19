@@ -564,11 +564,23 @@ pull request and push to `main`:
   is and report nothing, and F-Droid's source scanner must pass.
 - It fails if the two APKs differ, and prints each entry's CRC-32.
 
-The image, fdroidserver and fdroiddata (for its config) are pinned in the
-workflow; bump them on purpose. To run it on a branch:
+For a change, the image, fdroidserver and fdroiddata (for its config) are
+pinned in the workflow; bump them on purpose. To run it on a branch:
 
 ```bash
 gh workflow run fdroid.yml --ref "$(git branch --show-current)"
+```
+
+Each week, and on demand for a tag, it checks the latest release the way
+F-Droid will build it later: in F-Droid's current image with fdroidserver's
+`master`. fdroidserver clones the tag, builds it and compares the result with
+the published APK (the recipe's `Binaries`), and the published APK's
+signature must copy onto the build (`apksigcopier compare`). Releases made
+before this setup (their Gradle files pin Temurin) get only the signature
+check. To check a release by hand:
+
+```bash
+gh workflow run fdroid.yml -f tag=v0.21.1
 ```
 
 To submit a release to F-Droid, the recipe goes into a fork of

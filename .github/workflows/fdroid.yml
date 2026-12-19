@@ -139,13 +139,16 @@ jobs:
     if: needs.target.outputs.build == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    # The image fdroiddata's own CI builds apps in, pinned by digest.
-    container: registry.gitlab.com/fdroid/fdroidserver:buildserver-trixie@sha256:dee12d536b891127ee984a699ce6542486f652b740f9f8ed56a9fa5b9c8a2bf2
+    # The image fdroiddata's own CI builds apps in. A change is built in it
+    # pinned by digest, so a change on F-Droid's side shows up as a deliberate
+    # bump here. A release is built in F-Droid's current image, as F-Droid
+    # will build it, so the weekly run notices when that moves.
+    container: ${{ needs.target.outputs.mode == 'release' && 'registry.gitlab.com/fdroid/fdroidserver:buildserver-trixie' || 'registry.gitlab.com/fdroid/fdroidserver:buildserver-trixie@sha256:dee12d536b891127ee984a699ce6542486f652b740f9f8ed56a9fa5b9c8a2bf2' }}
     env:
-      # fdroidserver and the fdroiddata tree (its config) at fixed commits, so
-      # a change on their side shows up as a deliberate bump here.
-      FDROIDSERVER_COMMIT: 08c94c9e0062da004b841727164a55301127d07b
-      FDROIDDATA_COMMIT: 03853bb7fed6975a88570bece1eac02fc995615f
+      # fdroidserver and the fdroiddata tree (its config): at fixed commits
+      # for a change, and as F-Droid has them now for a release.
+      FDROIDSERVER_REF: ${{ needs.target.outputs.mode == 'release' && 'master' || '08c94c9e0062da004b841727164a55301127d07b' }}
+      FDROIDDATA_REF: ${{ needs.target.outputs.mode == 'release' && 'master' || '03853bb7fed6975a88570bece1eac02fc995615f' }}
       ANDROID_HOME: /opt/android-sdk
       MODE: ${{ needs.target.outputs.mode }}
       TAG: ${{ needs.target.outputs.tag }}
@@ -173,15 +176,16 @@ jobs:
           fdroidserver=/opt/fdroidserver
           git init -q "$fdroidserver"
           git -C "$fdroidserver" config transfer.fsckObjects true
-          git -C "$fdroidserver" fetch -q --depth 1 https://gitlab.com/fdroid/fdroidserver.git "$FDROIDSERVER_COMMIT"
+          git -C "$fdroidserver" fetch -q --depth 1 https://gitlab.com/fdroid/fdroidserver.git "$FDROIDSERVER_REF"
           git -C "$fdroidserver" checkout -q FETCH_HEAD
           echo "fdroidserver=$fdroidserver" >> "$GITHUB_ENV"
           data=/opt/fdroiddata
           git init -q "$data"
           git -C "$data" config transfer.fsckObjects true
           git -C "$data" sparse-checkout set --no-cone /config.yml /config/
-          git -C "$data" fetch -q --depth 1 --filter=blob:none https://gitlab.com/fdroid/fdroiddata.git "$FDROIDDATA_COMMIT"
+          git -C "$data" fetch -q --depth 1 --filter=blob:none https://gitlab.com/fdroid/fdroiddata.git "$FDROIDDATA_REF"
           git -C "$data" checkout -q FETCH_HEAD
+          echo "fdroidserver $(git -C "$fdroidserver" rev-parse HEAD), fdroiddata $(git -C "$data" rev-parse HEAD)"
           for d in tmp metadata .android .gradle; do mkdir -p "$home_vagrant/$d"; done
           cp "$data/config.yml" "$home_vagrant/"
           cp -R "$data/config" "$home_vagrant/"
