@@ -39,8 +39,9 @@ internal fun updateBusyText(u: UpdateUi): String? = when (u.phase) {
 /**
  * Updates (Updater.kt): a note when TV Router came from F-Droid, this
  * version, Check for updates, the newer release with its notes and Install,
- * the "Install unknown apps" permission it needs, and the opt-in daily check. Entering lands on Install when there's
- * an update, else on Check for updates.
+ * the "Install unknown apps" permission it needs, and the opt-in daily
+ * check. Entering lands on Install when there's an update, else on Check
+ * for updates.
  */
 @Composable
 internal fun UpdatesPane(u: UpdateUi, actions: UiActions, first: FocusRequester, modifier: Modifier, info: PaneInfo) {
