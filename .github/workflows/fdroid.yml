@@ -27,8 +27,10 @@ on:
 permissions:
   contents: read
 
+# A newer change replaces a change's run. A release check runs on main too,
+# so it gets a group of its own: a push to main mustn't cancel it.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ (github.event_name == 'schedule' || inputs.tag) && format('release-{0}', github.run_id) || github.ref }}
   cancel-in-progress: true
 
 env:
