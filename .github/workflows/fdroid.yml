@@ -42,8 +42,10 @@ jobs:
     timeout-minutes: 5
     outputs:
       mode: ${{ steps.pick.outputs.mode }}
-      ref: ${{ steps.pick.outputs.ref }}
       tag: ${{ steps.pick.outputs.tag }}
+      commit: ${{ steps.pick.outputs.commit }}
+      name: ${{ steps.pick.outputs.name }}
+      code: ${{ steps.pick.outputs.code }}
       build: ${{ steps.pick.outputs.build }}
     steps:
       - id: pick
@@ -52,11 +54,14 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           if [ "$GITHUB_EVENT_NAME" != schedule ] && [ -z "$TAG" ]; then
-            { echo mode=change; echo "ref=$GITHUB_SHA"; echo build=true; } >> "$GITHUB_OUTPUT"
+            { echo mode=change; echo build=true; } >> "$GITHUB_OUTPUT"
             exit 0
           fi
           [ -n "$TAG" ] || TAG=$(gh release view -R "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
           [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Not a release tag: $TAG"; exit 1; }
+          # Only a published release, as F-Droid builds only those.
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft,isPrerelease --jq '.isDraft or .isPrerelease' | grep -qx false ||
+            { echo "::error::$TAG isn't a published release."; exit 1; }
           file() { gh api "repos/$GITHUB_REPOSITORY/contents/$1?ref=$TAG" --jq .content | base64 -d; }
           # Releases from before the F-Droid work pin Temurin and apply the
           # foojay plugin, which F-Droid's scanner refuses. Those are only
@@ -67,7 +72,12 @@ jobs:
             build=false
             echo "::notice::$TAG predates the F-Droid build setup: checking its signature only."
           fi
-          { echo mode=release; echo "ref=$TAG"; echo "tag=$TAG"; echo "build=$build"; } >> "$GITHUB_OUTPUT"
+          gradle=$(file android/app/build.gradle.kts)
+          name=$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' <<<"$gradle")
+          code=$(sed -n 's/^ *versionCode = \([0-9]*\)/\1/p' <<<"$gradle")
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+          [ "v$name" = "$TAG" ] || { echo "::error::$TAG has versionName $name"; exit 1; }
+          { echo mode=release; echo "tag=$TAG"; echo "commit=$commit"; echo "name=$name"; echo "code=$code"; echo "build=$build"; } >> "$GITHUB_OUTPUT"
 
   signature:
     name: Signature copies (release)
@@ -139,16 +149,19 @@ jobs:
       ANDROID_HOME: /opt/android-sdk
       MODE: ${{ needs.target.outputs.mode }}
       TAG: ${{ needs.target.outputs.tag }}
+      TAG_COMMIT: ${{ needs.target.outputs.commit }}
+      TAG_NAME: ${{ needs.target.outputs.name }}
+      TAG_CODE: ${{ needs.target.outputs.code }}
     defaults:
       run:
         shell: bash
     steps:
-      # fdroidserver clones the app itself. It clones this checkout, so a pull
-      # request's merge commit (and one from a fork) is there to build.
+      # The recipe, and for a change the code: fdroidserver clones this
+      # checkout, so a pull request's merge commit (and one from a fork) is
+      # there to build. A release is cloned from GitHub, as F-Droid does.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: src
-          ref: ${{ needs.target.outputs.ref }}
           fetch-depth: 0
           persist-credentials: false
       - name: Set up like fdroiddata's build job
@@ -175,10 +188,14 @@ jobs:
           chmod 0600 "$home_vagrant/config.yml"
       - name: Recipe for this commit
         run: |
-          commit=$(git -C src rev-parse HEAD)
-          gradle=src/android/app/build.gradle.kts
-          name=$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' "$gradle")
-          code=$(sed -n 's/^ *versionCode = \([0-9]*\)/\1/p' "$gradle")
+          if [ "$MODE" = release ]; then
+            commit=$TAG_COMMIT name=$TAG_NAME code=$TAG_CODE
+          else
+            commit=$(git -C src rev-parse HEAD)
+            gradle=src/android/app/build.gradle.kts
+            name=$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' "$gradle")
+            code=$(sed -n 's/^ *versionCode = \([0-9]*\)/\1/p' "$gradle")
+          fi
           echo "VERSION_CODE=$code" >> "$GITHUB_ENV"
           # A change has no release to compare with, so Binaries is left out
           # and the APK is compared with the Temurin one. A release keeps it,
@@ -211,10 +228,10 @@ jobs:
           # The recipe must already be in the form fdroiddata keeps it in.
           diff -u /tmp/before.yml "metadata/$APP_ID.yml"
           $fdroid lint "$APP_ID"
-          # Lint saw the recipe as it will be submitted. The build clones this
-          # checkout instead, which has the commit even when GitHub has it only
-          # as a pull request's merge ref.
-          sed -i "s|^Repo: .*|Repo: $SRC_REPO|" "metadata/$APP_ID.yml"
+          # Lint saw the recipe as it will be submitted. A change is built from
+          # this checkout, which has the commit even when GitHub has it only as
+          # a pull request's merge ref.
+          if [ "$MODE" = change ]; then sed -i "s|^Repo: .*|Repo: $SRC_REPO|" "metadata/$APP_ID.yml"; fi
       - name: fdroid build
         run: |
           cd "$home_vagrant"
