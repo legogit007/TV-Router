@@ -39,10 +39,11 @@
   var ENC_LEN = 1120;
   // The TV's key comes from the page. With the QR code's #h=… (an address
   // typed by hand has none) the key's SHA-256 must match it: a page whose
-  // key was swapped on the way is refused.
+  // key was swapped on the way is refused. Any h= counts, so a damaged one
+  // is refused too rather than skipping the check.
   var pageKey = app.getAttribute('data-key') || '';
-  var m = /(?:^#|&)h=([A-Za-z0-9_-]{43})(?:&|$)/.exec(location.hash);
-  var keyHash = m ? m[1] : '';
+  var m = /(?:^#|&)h=([^&]*)/.exec(location.hash);
+  var keyHash = m ? m[1] : null;
   var tvKey = null;
   var keyProblem = '';
   try {
@@ -53,7 +54,10 @@
       if (tvKey.length !== KEY_LEN) {
         tvKey = null;
         keyProblem = 'The address is incomplete. Scan the code on the TV again.';
-      } else if (keyHash && bytesToB64url(phoneCrypto.sha256(tvKey)) !== keyHash) {
+      } else if (
+        keyHash !== null &&
+        (!/^[A-Za-z0-9_-]{43}$/.test(keyHash) || bytesToB64url(phoneCrypto.sha256(tvKey)) !== keyHash)
+      ) {
         tvKey = null;
         keyProblem =
           'This page doesn\u2019t match the code on the TV, so it may have been changed on the way. Don\u2019t send anything; scan the code on the TV again.';

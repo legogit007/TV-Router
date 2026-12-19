@@ -866,6 +866,8 @@ func TestPageSealsForTV(t *testing.T) {
 		{"qr", good, true, ""},
 		{"typed address", "", true, ""},
 		{"key mismatch", "#h=" + base64.RawURLEncoding.EncodeToString(other[:]), true, "doesn\u2019t match the code on the TV"},
+		{"malformed hash", "#h=abc", true, "doesn\u2019t match the code on the TV"},
+		{"empty hash", "#h=", true, "doesn\u2019t match the code on the TV"},
 		{"no crypto", good, false, "can\u2019t encrypt"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
