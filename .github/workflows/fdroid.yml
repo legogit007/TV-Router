@@ -65,6 +65,9 @@ jobs:
       FDROIDSERVER_COMMIT: 08c94c9e0062da004b841727164a55301127d07b
       FDROIDDATA_COMMIT: 03853bb7fed6975a88570bece1eac02fc995615f
       ANDROID_HOME: /opt/android-sdk
+    defaults:
+      run:
+        shell: bash
     steps:
       # fdroidserver clones the app itself. It clones this checkout, so a pull
       # request's merge commit (and one from a fork) is there to build.
@@ -94,6 +97,7 @@ jobs:
           for d in tmp metadata .android .gradle; do mkdir -p "$home_vagrant/$d"; done
           cp "$data/config.yml" "$home_vagrant/"
           cp -R "$data/config" "$home_vagrant/"
+          chmod 0600 "$home_vagrant/config.yml"
       - name: Recipe for this commit
         run: |
           commit=$(git -C src rev-parse HEAD)

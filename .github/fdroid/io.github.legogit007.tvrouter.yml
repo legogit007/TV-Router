@@ -1,6 +1,8 @@
 AntiFeatures:
   NonFreeNet:
-    en-US: The optional location check, off until you turn it on, asks the IP-location services country.is, ipapi.is and proxycheck.io where each country's exit appears to be.
+    en-US: The optional location check, off until you turn it on, asks the IP-location
+      services country.is, ipapi.is and proxycheck.io where each country's exit appears
+      to be.
 Categories:
   - VPN & Proxy
 License: GPL-3.0-only
