@@ -37,6 +37,7 @@ cd golib && go test -race -coverprofile=coverage.out ./... && go vet ./... && go
 
 # Phone page (JS/CSS): ESLint and Prettier
 npm ci && npm run check
+# After changing golib/phonesend/crypto/: npm run build:crypto (CI fails if the bundle differs)
 
 # Android app: unit tests and lint (needs android/app/libs/golib.aar, see docs/building.md)
 cd android && ./gradlew testDebugUnitTest lintDebug lintRelease

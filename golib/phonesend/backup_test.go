@@ -2,7 +2,6 @@ package phonesend
 
 import (
 	"bytes"
-	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"io"
@@ -13,7 +12,6 @@ import (
 
 	"filippo.io/age"
 	"filippo.io/age/armor"
-	"golang.org/x/crypto/nacl/box"
 )
 
 const testPass = "correct horse battery staple"
@@ -42,33 +40,23 @@ func startBackupTest(t *testing.T) (*Receiver, *fakeEvents, string, *http.Client
 	if err := json.Unmarshal([]byte(out), &info); err != nil {
 		t.Fatal(err)
 	}
-	base, frag, _ := strings.Cut(info.URL, "#k=")
-	key, err := base64.RawURLEncoding.DecodeString(frag)
-	if err != nil || len(key) != 32 {
-		t.Fatalf("QR address %q", info.URL)
-	}
-	testKeys.Store(base, key)
+	base := checkKeyHash(t, r, info.URL)
+	testKeys.Store(base, r.priv.PublicKey().Bytes())
 	return r, ev, base, &http.Client{Timeout: 30 * time.Second}
 }
 
 // sealJSON does what page.js's backup page does; it returns the "sealed"
-// field and the one-time public key.
+// field and the HPKE encapsulation (enc), for CompareCode.
 func sealJSON(t *testing.T, u string, v any) (string, []byte) {
 	t.Helper()
 	k, _ := testKeys.Load(u)
-	var tvPub [32]byte
-	copy(tvPub[:], k.([]byte))
-	ephPub, ephPriv, err := box.GenerateKey(rand.Reader)
+	msg, _ := json.Marshal(v)
+	sealed := sealForTest(t, k.([]byte), msg)
+	raw, err := base64.StdEncoding.DecodeString(sealed)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var nonce [24]byte
-	if _, err := rand.Read(nonce[:]); err != nil {
-		t.Fatal(err)
-	}
-	msg, _ := json.Marshal(v)
-	out := append(append(ephPub[:], nonce[:]...), box.Seal(nil, msg, &nonce, &tvPub, ephPriv)...)
-	return base64.StdEncoding.EncodeToString(out), ephPub[:]
+	return sealed, raw[:encLen]
 }
 
 // postSealed posts a sealed request and returns the status and the JSON answer.
@@ -325,9 +313,10 @@ func TestConfigSessionHasNoBackup(t *testing.T) {
 }
 
 func TestCompareCode(t *testing.T) {
-	// Fixed vector shared with page.js's compareCode: SHA-512 of 32 zero
-	// bytes starts 5046adc1 → 1346809281 % 1000000 = 809281.
-	if got := CompareCode(make([]byte, 32)); got != "809 281" {
+	// Fixed vector shared with page.js's compareCode, fed an enc-sized
+	// input: SHA-512 of 1120 zero bytes starts 1f099c1e → 520723486 %
+	// 1000000 = 723486.
+	if got := CompareCode(make([]byte, encLen)); got != "723 486" {
 		t.Fatalf("CompareCode = %q", got)
 	}
 }

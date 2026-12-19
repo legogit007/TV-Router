@@ -24,6 +24,8 @@ class PendingConfig(
     val replaces: Boolean,
     /** Spares the country already has (ConfigStore.spareCount). */
     val spares: Int,
+    /** The config has a preshared key for every peer (the Go summary's "psk"). */
+    val psk: Boolean,
     /** Plaintext config. Never logged or shown; cleared from state after the decision. */
     val text: String
 )
@@ -96,7 +98,7 @@ class PhoneImport(
         }
     }
 
-    /** [url] is what the QR code holds, with the session key after "#k="; [address] is the part to type. */
+    /** [url] is what the QR code holds, with the hash of the TV's public key after "#h=" (the page carries the full key); [address] is the part to type. */
     class Session(val url: String) {
         val address: String get() = url.substringBefore('#')
     }
@@ -120,6 +122,7 @@ class PhoneImport(
                     fromIP,
                     replaces = replaces,
                     spares = if (replaces) store.spareCount(cc) else 0,
+                    psk = s.optBoolean("psk", false),
                     text = confText
                 )
                 pending = p

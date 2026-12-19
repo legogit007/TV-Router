@@ -1,11 +1,13 @@
 package io.github.legogit007.tvrouter
 
 import io.github.legogit007.tvrouter.ui.PrivacyUi
+import io.github.legogit007.tvrouter.ui.PskLine
 import io.github.legogit007.tvrouter.ui.Speed
 import io.github.legogit007.tvrouter.ui.countryName
 import io.github.legogit007.tvrouter.ui.formatBps
 import io.github.legogit007.tvrouter.ui.formatBytes
 import io.github.legogit007.tvrouter.ui.newestFirst
+import io.github.legogit007.tvrouter.ui.pskLine
 import io.github.legogit007.tvrouter.ui.shownDown
 import io.github.legogit007.tvrouter.ui.toReview
 import io.github.legogit007.tvrouter.ui.tzMismatch
@@ -28,6 +30,14 @@ class PureLogicTest {
 
     @After fun restoreLocale() {
         Locale.setDefault(saved)
+    }
+
+    @Test fun pskLineByCoverage() {
+        assertNull(pskLine(0, 0))
+        assertEquals(PskLine(true, 0, 2), pskLine(2, 2))
+        assertEquals(PskLine(false, 1, 2), pskLine(1, 2))
+        assertEquals(PskLine(false, 1, 1), pskLine(0, 1))
+        assertEquals(PskLine(false, 3, 3), pskLine(0, 3))
     }
 
     @Test fun countryCodes() {

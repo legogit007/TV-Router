@@ -151,7 +151,9 @@ Streamer.
    code with a phone on the same Wi-Fi. Pick a WireGuard `.conf` file on the
    phone; it's encrypted on the phone before it's sent
    ([how it works](docs/send-from-phone.md)). You can also push a config over
-   `adb`.
+   `adb`. A country whose configs all have a WireGuard `PresharedKey` shows
+   "quantum-resistant" in the list, which holds only if the key reached you
+   safely; for the others, the list says how many configs lack one.
 2. **Give apps a country.** Under *Your apps*, select an app and pick its
    country. Apps you leave alone stay on the normal connection.
 3. **Turn routing on.** Select *Routing*. Android asks once to allow the VPN.
@@ -236,6 +238,10 @@ instead of an official release, not as an update to it.
 
 - Configs are validated, then encrypted with AES-256-GCM under an Android
   Keystore key (StrongBox when the TV has it). Error messages never contain keys.
+- Send from phone and Back up with phone encrypt on the phone with hybrid
+  post-quantum HPKE (X-Wing: ML-KEM-768 + X25519, ChaCha20-Poly1305), so a
+  recorded upload can't be opened later by a quantum computer. The phone page's
+  crypto library, noble-post-quantum, is not independently audited.
 - Backups and device-to-device transfer are blocked.
 - Release builds aren't debuggable, are shrunk with R8, and log nothing below
   warning level.
@@ -261,7 +267,7 @@ TV Router builds on [wireguard-go](https://git.zx2c4.com/wireguard-go/),
 [gVisor](https://gvisor.dev/)'s network stack,
 [HaGeZi's DNS blocklists](https://github.com/hagezi/dns-blocklists),
 [Jetpack Compose for TV](https://developer.android.com/jetpack/androidx/releases/tv),
-[TweetNaCl-js](https://github.com/dchest/tweetnacl-js) and Google's Material icons.
+the [noble](https://github.com/paulmillr/noble-post-quantum) cryptography libraries (post-quantum, hashes, ciphers) and Google's Material icons.
 Every third-party licence is in
 [THIRD-PARTY-NOTICES.txt](android/app/src/main/assets/licenses/THIRD-PARTY-NOTICES.txt)
 and can be read in the app. The Obtainium badge

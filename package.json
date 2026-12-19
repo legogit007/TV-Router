@@ -1,21 +1,29 @@
 {
   "name": "tv-router-web-lint",
   "private": true,
-  "description": "ESLint and Prettier for the Send-from-phone page (golib/phonesend/page.js, page.css). Run: npm ci && npm run check",
+  "description": "ESLint, Prettier and the crypto bundle for the Send-from-phone page (golib/phonesend). Run: npm ci && npm run check",
   "type": "module",
   "engines": {
     "node": ">=24"
   },
   "scripts": {
     "lint": "eslint",
-    "format": "prettier --write golib/phonesend/page.js golib/phonesend/page.css",
-    "format:check": "prettier --check golib/phonesend/page.js golib/phonesend/page.css",
+    "build:crypto": "scripts/build-phone-crypto.sh",
+    "format": "prettier --write golib/phonesend/page.js golib/phonesend/page.css golib/phonesend/crypto/ golib/phonesend/testdata/",
+    "format:check": "prettier --check golib/phonesend/page.js golib/phonesend/page.css golib/phonesend/crypto/ golib/phonesend/testdata/",
     "check": "npm run lint && npm run format:check"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
+    "@noble/ciphers": "2.5.0",
+    "@noble/hashes": "2.5.1",
+    "@noble/post-quantum": "0.8.0",
+    "esbuild": "0.28.2",
     "eslint": "10.17.0",
     "globals": "17.15.0",
     "prettier": "3.10.2"
+  },
+  "overrides": {
+    "@noble/hashes": "2.5.1"
   }
 }

@@ -633,7 +633,14 @@ internal fun RightPane(
 
                     else -> base
                 }
-                val status = state.speedResults[cc]?.let { stringResource(R.string.country_last_test, withSpares, it) } ?: withSpares
+                val (withPsk, total) = state.psk[cc] ?: (0 to 0)
+                val quantumLine = pskLine(withPsk, total)
+                val withPskNote = if (quantumLine?.resistant == true) {
+                    stringResource(R.string.country_quantum_resistant, withSpares)
+                } else {
+                    withSpares
+                }
+                val status = state.speedResults[cc]?.let { stringResource(R.string.country_last_test, withPskNote, it) } ?: withPskNote
                 // Status only, nothing to press: a status row (see Readable),
                 // not a button that does nothing.
                 Readable {
@@ -648,6 +655,21 @@ internal fun RightPane(
                             style = MaterialTheme.typography.bodyMedium,
                             color = if (down) statusError(focusedRow) else Color.Unspecified
                         )
+                        if (quantumLine != null && !quantumLine.resistant) {
+                            Text(
+                                if (quantumLine.total == 1) {
+                                    stringResource(R.string.country_psk_missing_single)
+                                } else {
+                                    pluralStringResource(
+                                        R.plurals.country_psk_missing,
+                                        quantumLine.missing,
+                                        quantumLine.missing,
+                                        quantumLine.total
+                                    )
+                                },
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
                         if (state.locationOn) state.locations[cc]?.let { LocationLines(it, focusedRow) }
                     }
                 }
@@ -655,6 +677,14 @@ internal fun RightPane(
             // The adb route is the empty state's how-to; once a country exists
             // it moves to Diagnostics › How it works.
             if (state.countries.isEmpty()) addCountryHowTo()
+            // Both lines are said once, not on every row; the caveat comes first
+            // so the label is never read without it.
+            if (state.countries.any { cc -> state.psk[cc]?.let { (with, total) -> total > 0 && with >= total } == true }) {
+                item { PaneText(stringResource(R.string.country_quantum_caveat)) }
+            }
+            if (state.countries.any { cc -> state.psk[cc]?.let { (with, total) -> total > 0 && with < total } == true }) {
+                item { PaneText(stringResource(R.string.country_psk_howto)) }
+            }
         }
 
         Dest.Privacy -> PrivacyPane(state, stats, actions, first, list, info)
@@ -733,6 +763,13 @@ internal fun RightPane(
         }
     }
 }
+
+/** What a country's row says about preshared keys: all configs have one, or [missing] of [total] don't. */
+internal data class PskLine(val resistant: Boolean, val missing: Int, val total: Int)
+
+/** Null when the country has no configs. */
+internal fun pskLine(withPsk: Int, total: Int): PskLine? =
+    if (total <= 0) null else PskLine(withPsk >= total, (total - withPsk).coerceAtLeast(0), total)
 
 /**
  * A country's location check: where each service places the exit IP, in

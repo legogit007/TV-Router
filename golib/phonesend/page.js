@@ -1,7 +1,9 @@
 // Send to TV Router. The page is plain http, so
-// the config is sealed on this phone before it is sent: NaCl box
-// (tweetnacl-js, X25519 + XSalsa20-Poly1305) to the TV's session key from
-// the QR code's #k= part, which browsers never send over the network.
+// the config is sealed on this phone before it is sent: HPKE with X-Wing
+// (ML-KEM-768 + X25519), HKDF-SHA256 and ChaCha20-Poly1305 (phoneCrypto,
+// loaded just before this script) to the TV's session key. The key is in the
+// page; the QR code's #h= part, which browsers never send over the network,
+// holds its SHA-256, so a key swapped on the way is caught.
 // Only the sealed blob is posted; the inputs have no names, so the page
 // without this script posts nothing readable. Nothing here uses innerHTML;
 // text from files or the server is only ever set with textContent.
@@ -28,28 +30,49 @@
     for (var i = 0; i < b.length; i += 0x8000) bin += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
     return btoa(bin);
   }
-  // The TV's key: from the QR code (#k=…), else from the page (typed
-  // address). If both are there they must agree: a page whose key was
-  // swapped on the way is refused.
+  function bytesToB64url(b) {
+    return bytesToB64(b).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  // Seals go to the TV with this info, as the TV's Open expects.
+  var INFO = 'tv-router phonesend v2';
+  var KEY_LEN = 1216;
+  var ENC_LEN = 1120;
+  // The TV's key comes from the page. With the QR code's #h=… (an address
+  // typed by hand has none) the key's SHA-256 must match it: a page whose
+  // key was swapped on the way is refused. Any h= counts, so a damaged one
+  // is refused too rather than skipping the check.
   var pageKey = app.getAttribute('data-key') || '';
-  var m = /(?:^#|&)k=([A-Za-z0-9_-]{43})(?:&|$)/.exec(location.hash);
-  var hashKey = m ? m[1] : '';
+  var m = /(?:^#|&)h=([^&]*)/.exec(location.hash);
+  var keyHash = m ? m[1] : null;
   var tvKey = null;
   var keyProblem = '';
   try {
-    if (!window.nacl || !window.crypto || !crypto.getRandomValues)
+    if (!window.phoneCrypto || !window.crypto || !crypto.getRandomValues)
       keyProblem = 'This browser can\u2019t encrypt the file. Update it, or try another browser.';
-    else if (hashKey && pageKey && hashKey !== pageKey)
-      keyProblem =
-        'This page doesn\u2019t match the code on the TV, so it may have been changed on the way. Don\u2019t send anything; scan the code on the TV again.';
-    else tvKey = b64urlToBytes(hashKey || pageKey);
-    if (tvKey && tvKey.length !== 32) {
-      tvKey = null;
-      keyProblem = 'The address is incomplete. Scan the code on the TV again.';
+    else {
+      tvKey = b64urlToBytes(pageKey);
+      if (tvKey.length !== KEY_LEN) {
+        tvKey = null;
+        keyProblem = 'The address is incomplete. Scan the code on the TV again.';
+      } else if (
+        keyHash !== null &&
+        (!/^[A-Za-z0-9_-]{43}$/.test(keyHash) || bytesToB64url(phoneCrypto.sha256(tvKey)) !== keyHash)
+      ) {
+        tvKey = null;
+        keyProblem =
+          'This page doesn\u2019t match the code on the TV, so it may have been changed on the way. Don\u2019t send anything; scan the code on the TV again.';
+      }
     }
   } catch (e) {
     tvKey = null;
     keyProblem = 'The address is incomplete. Scan the code on the TV again.';
+  }
+
+  // Seals obj, as JSON, to the TV: the encapsulation (ENC_LEN bytes), then
+  // the ciphertext.
+  function seal(obj) {
+    var enc = new TextEncoder();
+    return phoneCrypto.seal(tvKey, enc.encode(INFO), enc.encode(JSON.stringify(obj)));
   }
 
   if (backupMode) {
@@ -320,15 +343,7 @@
     var country = sel.value;
     var body = new FormData();
     try {
-      var eph = nacl.box.keyPair();
-      var nonce = nacl.randomBytes(24);
-      var msg = new TextEncoder().encode(JSON.stringify({ country: country, config: configText }));
-      var boxed = nacl.box(msg, nonce, tvKey, eph.secretKey);
-      var sealed = new Uint8Array(32 + 24 + boxed.length);
-      sealed.set(eph.publicKey, 0);
-      sealed.set(nonce, 32);
-      sealed.set(boxed, 56);
-      body.append('sealed', bytesToB64(sealed));
+      body.append('sealed', bytesToB64(seal({ country: country, config: configText })));
     } catch (err) {
       busy(false);
       formError('This browser couldn\u2019t encrypt the file. Update it, or try another browser.');
@@ -518,10 +533,11 @@
       checkPass();
     });
 
-    // The code both screens show: SHA-512 of this request's one-time public
-    // key, as the TV computes it (phonesend.CompareCode).
-    function compareCode(pub) {
-      var h = nacl.hash(pub);
+    // The code both screens show: SHA-512 of this request's HPKE
+    // encapsulation, fresh for every request, as the TV computes it
+    // (phonesend.CompareCode).
+    function compareCode(enc) {
+      var h = phoneCrypto.sha512(enc);
       var n = (h[0] * 16777216 + h[1] * 65536 + h[2] * 256 + h[3]) % 1000000;
       var s = String(n);
       while (s.length < 6) s = '0' + s;
@@ -529,17 +545,10 @@
     }
     // Seals obj to the TV; returns the form body and this request's code.
     function sealed(obj) {
-      var eph = nacl.box.keyPair();
-      var nonce = nacl.randomBytes(24);
-      var msg = new TextEncoder().encode(JSON.stringify(obj));
-      var boxed = nacl.box(msg, nonce, tvKey, eph.secretKey);
-      var all = new Uint8Array(32 + 24 + boxed.length);
-      all.set(eph.publicKey, 0);
-      all.set(nonce, 32);
-      all.set(boxed, 56);
+      var all = seal(obj);
       var body = new FormData();
       body.append('sealed', bytesToB64(all));
-      return { body: body, code: compareCode(eph.publicKey) };
+      return { body: body, code: compareCode(all.subarray(0, ENC_LEN)) };
     }
     function send(body) {
       return fetch(location.pathname, {

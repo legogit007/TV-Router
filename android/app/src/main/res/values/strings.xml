@@ -49,6 +49,15 @@
         <item quantity="other">%1$s · %2$d spares</item>
     </plurals>
 
+    <string name="country_quantum_resistant">%1$s · quantum-resistant</string>
+    <plurals name="country_psk_missing">
+        <item quantity="one">No preshared key on %1$d of %2$d configs.</item>
+        <item quantity="other">No preshared key on %1$d of %2$d configs.</item>
+    </plurals>
+    <string name="country_psk_missing_single">No preshared key.</string>
+    <string name="country_psk_howto">To add one, make a key on your server with wg genpsk, and add it as PresharedKey to this TV’s peer there and to the matching config here. Use a different key for each server.</string>
+    <string name="country_quantum_caveat">Quantum-resistant here means every config has a preshared key. That holds only if the key reached you safely.</string>
+
     <!-- Speed test -->
     <string name="speed_test">Test speed</string>
     <string name="speed_test_hint">Routing must be off</string>
@@ -251,6 +260,8 @@
         <item quantity="one">This replaces the %1$s config you already have. It has %2$d spare, the most it can hold.</item>
         <item quantity="other">This replaces the %1$s config you already have. It has %2$d spares, the most it can hold.</item>
     </plurals>
+    <string name="phone_confirm_psk_yes">Preshared key: yes</string>
+    <string name="phone_confirm_psk_no">Preshared key: no</string>
     <string name="phone_replace">Replace it</string>
     <string name="phone_add_spare">Add as a spare</string>
     <plurals name="phone_spare_count">

@@ -9,6 +9,7 @@ package phonesend
 
 import (
 	"bytes"
+	"crypto/hpke"
 	"crypto/sha512"
 	"encoding/base64"
 	"encoding/binary"
@@ -32,7 +33,7 @@ import (
 
 const (
 	// MaxBackupBody: a sealed restore upload (base64 of a backup file of at
-	// most maxBackupFile bytes, plus the passphrase and the box).
+	// most maxBackupFile bytes, plus the passphrase and the HPKE enc and tag).
 	MaxBackupBody = 3 << 20
 	// maxBackupFile fits any backup of at most maxBackupPlain, also armoured
 	// (age -a: base64 adds a third, plus line ends and the header).
@@ -214,11 +215,12 @@ type backupRequest struct {
 }
 
 // CompareCode is the code the TV and the phone both show for a backup
-// request: from SHA-512 of the phone's one-time public key (the first 32
-// bytes of the sealed upload), so a request sent from another device shows
-// a different code. page.js computes the same with nacl.hash.
-func CompareCode(ephPub []byte) string {
-	h := sha512.Sum512(ephPub)
+// request: from SHA-512 of the upload's HPKE encapsulation (enc, the first
+// encLen bytes of the sealed upload), which is fresh for every upload, so a
+// request sent from another device shows a different code. page.js computes
+// the same.
+func CompareCode(enc []byte) string {
+	h := sha512.Sum512(enc)
 	n := binary.BigEndian.Uint32(h[:4]) % 1000000
 	s := fmt.Sprintf("%06d", n)
 	return s[:3] + " " + s[3:]
@@ -238,17 +240,17 @@ func checkPassphrase(p string) error {
 	return nil
 }
 
-// openBackupRequest unseals a backup page upload; ephPub is the phone's
-// one-time public key, for CompareCode.
-func openBackupRequest(sealed []byte, priv *[32]byte) (req backupRequest, ephPub []byte, err error) {
-	plain, err := openBox(sealed, priv)
+// openBackupRequest unseals a backup page upload; enc is its HPKE
+// encapsulation, for CompareCode.
+func openBackupRequest(sealed []byte, priv hpke.PrivateKey) (req backupRequest, enc []byte, err error) {
+	plain, err := openHPKE(sealed, priv)
 	if err != nil {
 		return req, nil, err
 	}
 	if err := json.Unmarshal(plain, &req); err != nil {
 		return req, nil, formError("The request arrived damaged. Try again.")
 	}
-	return req, sealed[:32], nil
+	return req, sealed[:encLen], nil
 }
 
 // backupUpload handles the backup page's POST: a backup request (offered to
@@ -258,12 +260,12 @@ func (r *Receiver) backupUpload(w http.ResponseWriter, req *http.Request, from s
 	req.Body = http.MaxBytesReader(w, req.Body, MaxBackupBody)
 	sealed, err := readForm(req, MaxBackupBody)
 	var br backupRequest
-	var ephPub []byte
+	var enc []byte
 	if err == nil {
 		r.mu.Lock()
 		priv := r.priv
 		r.mu.Unlock()
-		br, ephPub, err = openBackupRequest(sealed, priv)
+		br, enc, err = openBackupRequest(sealed, priv)
 	}
 	if err != nil {
 		r.uploadError(w, req, err, "That backup file is too large.")
@@ -271,7 +273,7 @@ func (r *Receiver) backupUpload(w http.ResponseWriter, req *http.Request, from s
 	}
 	switch br.Action {
 	case "backup":
-		r.backupRequested(w, req, br, ephPub, from)
+		r.backupRequested(w, req, br, enc, from)
 	case "restore":
 		r.restore(w, req, br, from)
 	default:
@@ -279,12 +281,12 @@ func (r *Receiver) backupUpload(w http.ResponseWriter, req *http.Request, from s
 	}
 }
 
-func (r *Receiver) backupRequested(w http.ResponseWriter, req *http.Request, br backupRequest, ephPub []byte, from string) {
+func (r *Receiver) backupRequested(w http.ResponseWriter, req *http.Request, br backupRequest, enc []byte, from string) {
 	if err := checkPassphrase(br.Passphrase); err != nil {
 		r.replyMsg(w, req, http.StatusUnprocessableEntity, 0, err.Error())
 		return
 	}
-	code := CompareCode(ephPub)
+	code := CompareCode(enc)
 	n, ok := r.reserve(w, req)
 	if !ok {
 		return

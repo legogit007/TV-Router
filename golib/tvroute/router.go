@@ -1058,3 +1058,14 @@ func ValidateConfig(text string) (err error) {
 	_, err = wgconf.Parse(text)
 	return err
 }
+
+// ConfigHasPSK reports whether every peer in the config carries a non-zero
+// preshared key. Errors never contain key material.
+func ConfigHasPSK(text string) (ok bool, err error) {
+	defer recoverTo(&err)
+	cfg, err := wgconf.Parse(text)
+	if err != nil {
+		return false, err
+	}
+	return cfg.AllPeersHavePSK(), nil
+}
