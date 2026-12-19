@@ -18,6 +18,9 @@ how things work.
   key, and the page refuses to send if its key doesn't match.
 
 ### Added
+- When TV Router was installed from F-Droid (with F-Droid, Droid-ify or Neo
+  Store), the Updates pane says so: installing from there downloads from
+  GitHub and skips F-Droid's own checks.
 - Countries show "quantum-resistant" when every config of a country has a
   WireGuard preshared key, and otherwise say how many configs lack one. The
   Send from phone confirmation shows whether the config has one. A preshared
@@ -41,6 +44,14 @@ how things work.
   the list.
 - A focused row scrolled into view now stops clear of the list's faded
   edge, so the fade never dims the row you're on.
+- The build runs on any JDK 21 instead of only Temurin 21, so F-Droid can
+  build TV Router with Debian's JDK and get the same APK.
+
+### Fixed
+- An exit-IP or location check right after another one through the same
+  country could time out after 20 seconds: it could reuse the last check's
+  local port while the server still held that connection. Checks now take
+  their ports in turn.
 
 ## [0.21.1] - 2026-12-12
 

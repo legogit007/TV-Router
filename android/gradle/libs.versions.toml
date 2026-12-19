@@ -2,8 +2,7 @@
 # Gradle reads this file on its own; build scripts use it through `libs`
 # (libs.plugins.*, libs.*, libs.versions.*). Dependabot updates it.
 #
-# Not here: the foojay toolchain resolver in settings.gradle.kts, because a
-# settings file can't use the catalog, and the Gradle wrapper version.
+# Not here: the Gradle wrapper version.
 
 [versions]
 # AGP 9.5.3 (developer.android.com/build/releases/gradle-plugin)

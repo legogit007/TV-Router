@@ -37,9 +37,9 @@ internal fun updateBusyText(u: UpdateUi): String? = when (u.phase) {
 }
 
 /**
- * Updates (Updater.kt): this version, Check for updates, the newer release
- * with its notes and Install, the "Install unknown apps" permission it
- * needs, and the opt-in daily check. Entering lands on Install when there's
+ * Updates (Updater.kt): a note when TV Router came from F-Droid, this
+ * version, Check for updates, the newer release with its notes and Install,
+ * the "Install unknown apps" permission it needs, and the opt-in daily check. Entering lands on Install when there's
  * an update, else on Check for updates.
  */
 @Composable
@@ -79,6 +79,7 @@ internal fun UpdatesPane(u: UpdateUi, actions: UiActions, first: FocusRequester,
             }
             return@PaneList
         }
+        if (u.fromFDroid) item(key = "fdroid") { PaneText(stringResource(R.string.update_from_fdroid)) }
         val offer = u.available
         if (offer != null) {
             item(key = "install") {

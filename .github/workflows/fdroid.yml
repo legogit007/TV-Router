@@ -1,0 +1,285 @@
+name: F-Droid build
+
+# Builds TV Router the way F-Droid will, with fdroidserver in F-Droid's own
+# build-server image and the recipe in .github/fdroid. F-Droid publishes a
+# release signed with TV Router's own key only when its build matches.
+#
+# A change (pull request, push to main): the APK must be byte for byte the one
+# CI builds with Temurin.
+# A release (weekly, or by hand with a tag): F-Droid's build of the tag must
+# match the published APK, and its signature must copy onto that build, which
+# is what F-Droid checks before publishing. Weekly, because F-Droid builds
+# later than the release, with whatever its image and Debian's JDK are by then.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to check as F-Droid would (empty: build this branch)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  APP_ID: io.github.legogit007.tvrouter
+  NDK_VERSION: 30.0.16248370
+
+jobs:
+  target:
+    name: What to build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.pick.outputs.mode }}
+      tag: ${{ steps.pick.outputs.tag }}
+      commit: ${{ steps.pick.outputs.commit }}
+      name: ${{ steps.pick.outputs.name }}
+      code: ${{ steps.pick.outputs.code }}
+      build: ${{ steps.pick.outputs.build }}
+    steps:
+      - id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != schedule ] && [ -z "$TAG" ]; then
+            { echo mode=change; echo build=true; } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [ -n "$TAG" ] || TAG=$(gh release view -R "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Not a release tag: $TAG"; exit 1; }
+          # Only a published release, as F-Droid builds only those.
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft,isPrerelease --jq '.isDraft or .isPrerelease' | grep -qx false ||
+            { echo "::error::$TAG isn't a published release."; exit 1; }
+          file() { gh api "repos/$GITHUB_REPOSITORY/contents/$1?ref=$TAG" --jq .content | base64 -d; }
+          # Releases from before the F-Droid work pin Temurin and apply the
+          # foojay plugin, which F-Droid's scanner refuses. Those are only
+          # checked for the signature.
+          build=true
+          if file android/gradle/gradle-daemon-jvm.properties | grep -q '^toolchainVendor=' ||
+            file android/settings.gradle.kts | grep -q foojay; then
+            build=false
+            echo "::notice::$TAG predates the F-Droid build setup: checking its signature only."
+          fi
+          gradle=$(file android/app/build.gradle.kts)
+          name=$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' <<<"$gradle")
+          code=$(sed -n 's/^ *versionCode = \([0-9]*\)/\1/p' <<<"$gradle")
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+          [ "v$name" = "$TAG" ] || { echo "::error::$TAG has versionName $name"; exit 1; }
+          { echo mode=release; echo "tag=$TAG"; echo "commit=$commit"; echo "name=$name"; echo "code=$code"; echo "build=$build"; } >> "$GITHUB_OUTPUT"
+
+  signature:
+    name: Signature copies (release)
+    needs: target
+    if: needs.target.outputs.mode == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container: registry.gitlab.com/fdroid/fdroidserver:buildserver-trixie@sha256:dee12d536b891127ee984a699ce6542486f652b740f9f8ed56a9fa5b9c8a2bf2
+    steps:
+      # The published APK's signature must copy onto its own unsigned build:
+      # F-Droid copies it onto F-Droid's build the same way.
+      - env:
+          TAG: ${{ needs.target.outputs.tag }}
+        run: |
+          apt-get update -q && apt-get install -yq apksigcopier curl > /dev/null
+          v=${TAG#v}
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          curl -fsSLO "$base/tv-router-$v.apk"
+          curl -fsSLO "$base/tv-router-$v-unsigned.apk"
+          apksigcopier --version
+          apksigcopier compare "tv-router-$v.apk" --unsigned "tv-router-$v-unsigned.apk"
+          echo "The signature of tv-router-$v.apk copies onto its unsigned build."
+
+  temurin:
+    name: Temurin build
+    needs: target
+    if: needs.target.outputs.mode == 'change'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: golib/go.mod
+          cache-dependency-path: golib/go.sum
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Android SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-37.1" "build-tools;36.0.0" "ndk;$NDK_VERSION" > /dev/null
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - name: Build
+        run: scripts/build-golib.sh && cd android && ../scripts/gradle-ci.sh --no-daemon assembleRelease
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: temurin-apk
+          path: android/app/build/outputs/apk/release/app-release-unsigned.apk
+          retention-days: 7
+
+  fdroid:
+    name: fdroidserver build
+    needs: target
+    if: needs.target.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    # The image fdroiddata's own CI builds apps in. A change is built in it
+    # pinned by digest, so a change on F-Droid's side shows up as a deliberate
+    # bump here. A release is built in F-Droid's current image, as F-Droid
+    # will build it, so the weekly run notices when that moves.
+    container: ${{ needs.target.outputs.mode == 'release' && 'registry.gitlab.com/fdroid/fdroidserver:buildserver-trixie' || 'registry.gitlab.com/fdroid/fdroidserver:buildserver-trixie@sha256:dee12d536b891127ee984a699ce6542486f652b740f9f8ed56a9fa5b9c8a2bf2' }}
+    env:
+      # fdroidserver and the fdroiddata tree (its config): at fixed commits
+      # for a change, and as F-Droid has them now for a release.
+      FDROIDSERVER_REF: ${{ needs.target.outputs.mode == 'release' && 'master' || '08c94c9e0062da004b841727164a55301127d07b' }}
+      FDROIDDATA_REF: ${{ needs.target.outputs.mode == 'release' && 'master' || '03853bb7fed6975a88570bece1eac02fc995615f' }}
+      ANDROID_HOME: /opt/android-sdk
+      MODE: ${{ needs.target.outputs.mode }}
+      TAG: ${{ needs.target.outputs.tag }}
+      TAG_COMMIT: ${{ needs.target.outputs.commit }}
+      TAG_NAME: ${{ needs.target.outputs.name }}
+      TAG_CODE: ${{ needs.target.outputs.code }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # The recipe, and for a change the code: fdroidserver clones this
+      # checkout, so a pull request's merge commit (and one from a fork) is
+      # there to build. A release is cloned from GitHub, as F-Droid does.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: src
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set up like fdroiddata's build job
+        run: |
+          apt-get update -q && apt-get install -yq sudo openjdk-21-jdk-headless apksigcopier curl > /dev/null
+          update-alternatives --set java /usr/lib/jvm/java-21-openjdk-amd64/bin/java
+          . /etc/profile.d/bsenv.sh
+          echo "home_vagrant=$home_vagrant" >> "$GITHUB_ENV"
+          fdroidserver=/opt/fdroidserver
+          git init -q "$fdroidserver"
+          git -C "$fdroidserver" config transfer.fsckObjects true
+          git -C "$fdroidserver" fetch -q --depth 1 https://gitlab.com/fdroid/fdroidserver.git "$FDROIDSERVER_REF"
+          git -C "$fdroidserver" checkout -q FETCH_HEAD
+          echo "fdroidserver=$fdroidserver" >> "$GITHUB_ENV"
+          data=/opt/fdroiddata
+          git init -q "$data"
+          git -C "$data" config transfer.fsckObjects true
+          git -C "$data" sparse-checkout set --no-cone /config.yml /config/
+          git -C "$data" fetch -q --depth 1 --filter=blob:none https://gitlab.com/fdroid/fdroiddata.git "$FDROIDDATA_REF"
+          git -C "$data" checkout -q FETCH_HEAD
+          echo "fdroidserver $(git -C "$fdroidserver" rev-parse HEAD), fdroiddata $(git -C "$data" rev-parse HEAD)"
+          for d in tmp metadata .android .gradle; do mkdir -p "$home_vagrant/$d"; done
+          cp "$data/config.yml" "$home_vagrant/"
+          cp -R "$data/config" "$home_vagrant/"
+          chmod 0600 "$home_vagrant/config.yml"
+      - name: Recipe for this commit
+        run: |
+          if [ "$MODE" = release ]; then
+            commit=$TAG_COMMIT name=$TAG_NAME code=$TAG_CODE
+          else
+            commit=$(git -C src rev-parse HEAD)
+            gradle=src/android/app/build.gradle.kts
+            name=$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' "$gradle")
+            code=$(sed -n 's/^ *versionCode = \([0-9]*\)/\1/p' "$gradle")
+          fi
+          echo "VERSION_CODE=$code" >> "$GITHUB_ENV"
+          # A change has no release to compare with, so Binaries is left out
+          # and the APK is compared with the Temurin one. A release keeps it,
+          # so fdroid build compares with the published APK as F-Droid does.
+          python3 -I - "src/.github/fdroid/$APP_ID.yml" "$home_vagrant/metadata/$APP_ID.yml" \
+            "$commit" "$name" "$code" "$MODE" <<'PY'
+          import re, sys
+          src, dst, commit, name, code, mode = sys.argv[1:]
+          s = open(src).read()
+          s = re.sub(r"(?m)^    versionName: .*$", f"    versionName: {name}", s)
+          s = re.sub(r"(?m)^    versionCode: .*$", f"    versionCode: {code}", s)
+          s = re.sub(r"(?m)^    commit: .*$", f"    commit: {commit}", s)
+          s = re.sub(r"(?m)^CurrentVersion: .*$", f"CurrentVersion: {name}", s)
+          s = re.sub(r"(?m)^CurrentVersionCode: .*$", f"CurrentVersionCode: {code}", s)
+          if mode != "release":
+              s = re.sub(r"(?m)^Binaries: .*\n", "", s)
+          open(dst, "w").write(s)
+          PY
+          cat "$home_vagrant/metadata/$APP_ID.yml"
+          echo "SRC_REPO=$GITHUB_WORKSPACE/src" >> "$GITHUB_ENV"
+          # Not $RUNNER_TEMP: the runner must keep access to its own files there.
+          chown -R vagrant "$home_vagrant" "$GITHUB_WORKSPACE/src" /opt/fdroidserver
+      - name: fdroid lint and rewritemeta
+        run: |
+          cd "$home_vagrant"
+          fdroid="sudo --preserve-env --user vagrant env PATH=$fdroidserver:$(sudo --user vagrant -i printenv PATH) PYTHONPATH=$fdroidserver:$fdroidserver/examples PYTHONUNBUFFERED=true HOME=$home_vagrant fdroid"
+          cp "metadata/$APP_ID.yml" /tmp/before.yml
+          $fdroid readmeta
+          $fdroid rewritemeta "$APP_ID"
+          # The recipe must already be in the form fdroiddata keeps it in.
+          diff -u /tmp/before.yml "metadata/$APP_ID.yml"
+          $fdroid lint "$APP_ID"
+          # Lint saw the recipe as it will be submitted. A change is built from
+          # this checkout, which has the commit even when GitHub has it only as
+          # a pull request's merge ref.
+          if [ "$MODE" = change ]; then sed -i "s|^Repo: .*|Repo: $SRC_REPO|" "metadata/$APP_ID.yml"; fi
+      - name: fdroid build
+        run: |
+          cd "$home_vagrant"
+          fdroid="sudo --preserve-env --user vagrant env PATH=$fdroidserver:$(sudo --user vagrant -i printenv PATH) PYTHONPATH=$fdroidserver:$fdroidserver/examples PYTHONUNBUFFERED=true HOME=$home_vagrant fdroid"
+          (unset CI; $fdroid build --verbose --test --refresh-scanner --on-server --no-tarball "$APP_ID:$VERSION_CODE")
+          ls -l tmp
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp "tmp/${APP_ID}_$VERSION_CODE.apk" "$GITHUB_WORKSPACE/out/fdroid.apk"
+      - name: Same as the published release
+        if: env.MODE == 'release'
+        run: |
+          v=${TAG#v}
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          cd "$GITHUB_WORKSPACE/out"
+          curl -fsSLO "$base/tv-router-$v.apk"
+          curl -fsSLO "$base/tv-router-$v-unsigned.apk"
+          sha256sum fdroid.apk "tv-router-$v-unsigned.apk"
+          if ! cmp fdroid.apk "tv-router-$v-unsigned.apk"; then
+            diff <(unzip -v "tv-router-$v-unsigned.apk") <(unzip -v fdroid.apk) || true
+            echo "::error::F-Droid's build of $TAG differs from the published APK, so F-Droid wouldn't publish it."
+            exit 1
+          fi
+          apksigcopier compare "tv-router-$v.apk" --unsigned fdroid.apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fdroid-apk
+          path: out/fdroid.apk
+          retention-days: 7
+
+  compare:
+    name: Same APK
+    needs: [target, temurin, fdroid]
+    if: needs.target.outputs.mode == 'change'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Compare
+        run: |
+          temurin=temurin-apk/app-release-unsigned.apk
+          fdroid=fdroid-apk/fdroid.apk
+          sha256sum "$temurin" "$fdroid"
+          if ! cmp "$temurin" "$fdroid"; then
+            diff <(unzip -v "$temurin") <(unzip -v "$fdroid") || true
+            echo "::error::F-Droid's build differs from the Temurin build, so F-Droid wouldn't publish this release."
+            exit 1
+          fi

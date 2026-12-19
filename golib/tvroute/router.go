@@ -80,6 +80,9 @@ type tunnel struct {
 	inFilter atomic.Int64              // tunnel packets dropped by the filter (DNS answers, DNS over TCP)
 	probe    atomic.Pointer[exitProbe] // exit-IP check in progress (exitlog.go), or nil
 	checkMu  sync.Mutex                // one check stack at a time: the exit-IP log and the location check take turns
+	// checkPorts counts the check's connections; each takes the next port
+	// in turn (exitlog.go).
+	checkPorts atomic.Uint32
 	// notResponding: sending with no handshake reply (tunnelwatch.go).
 	notResponding atomic.Bool
 	// confs are the country's configs (main first, then spares) and confIdx

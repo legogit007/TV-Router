@@ -253,6 +253,7 @@ class RouterViewModel(private val context: Application) : ViewModel() {
             val updateBase = UpdateUi(
                 supported = Updater.supported(ctx),
                 current = BuildConfig.VERSION_NAME,
+                fromFDroid = Updater.fromFDroid(ctx),
                 daily = Updater.dailyEnabled(ctx),
                 canInstall = Updater.canInstall(ctx),
                 checkedAt = Updater.lastChecked(ctx)

@@ -44,10 +44,11 @@ case "${1:-}" in
   *) echo "Usage: scripts/release.sh [--dry-run]" >&2; exit 2 ;;
 esac
 
-# gomobile compiles the Go library's Java classes with this JDK's javac, and
-# a javac other than Temurin 21 writes different class files, so the APK
-# would not match the workflow's. Use JAVA_HOME if it is Temurin 21,
-# otherwise the Temurin 21 Gradle downloads (docs/building.md, Toolchain).
+# gomobile compiles the Go library's Java classes with this JDK's javac. The
+# Release build workflow uses Temurin 21, and the Mac builds with the same
+# JDK so a difference between the two APKs points at the build, not the JDK.
+# Use JAVA_HOME if it is Temurin 21, otherwise the Temurin 21 Gradle
+# downloads (docs/building.md, Toolchain).
 is_temurin21() {
   grep -q '^IMPLEMENTOR="Eclipse Adoptium"' "$1/release" 2>/dev/null &&
     grep -q '^JAVA_VERSION="21\.' "$1/release"
@@ -111,6 +112,12 @@ NOTES_BODY=$(awk -v v="$VERSION" '
   on { print }' CHANGELOG.md)
 [ -n "$(printf '%s' "$NOTES_BODY" | tr -d '[:space:]')" ] ||
   die "CHANGELOG.md has no \"## [$VERSION]\" section."
+
+# --- F-Droid's store listing, with this version's changelog -------------------
+VERSION_CODE=$(sed -n 's/^ *versionCode *= *\([0-9]*\).*/\1/p' android/app/build.gradle.kts | head -1)
+[ -n "$VERSION_CODE" ] || die "Couldn't read versionCode from android/app/build.gradle.kts"
+scripts/check-fastlane.sh "$VERSION_CODE" ||
+  die "Fix the store listing above (fastlane/metadata/android/en-US/changelogs/$VERSION_CODE.txt is this release's notes in F-Droid, at most 500 characters)."
 [ "$DRY_RUN" = 1 ] || [ -f "$KEYSTORE" ] || die "No keystore at $KEYSTORE (docs/building.md, section 4)."
 
 OUT=$(mktemp -d)

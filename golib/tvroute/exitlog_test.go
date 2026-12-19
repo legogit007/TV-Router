@@ -1,6 +1,7 @@
 package tvroute
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/legogit007/tv-router/golib/internal/geocheck"
 	"golang.zx2c4.com/wireguard/tun/netstack"
 )
 
@@ -122,6 +124,43 @@ func TestExitCheckUsesEachTunnelAndLeavesAppsAlone(t *testing.T) {
 	for _, tn := range r.tuns {
 		if tn.probe.Load() != nil {
 			t.Errorf("%s: probe still attached after the check", tn.country)
+		}
+	}
+}
+
+// Each check builds a new stack, so nothing there remembers the last
+// check's connection, which the server may still hold in TIME-WAIT: a new
+// SYN on that same port then goes unanswered when its random sequence
+// number is below the old one, and the check times out. Successive checks
+// through a tunnel must each start from a port the others haven't used.
+func TestExitChecksDoNotReuseALocalPort(t *testing.T) {
+	r := NewRouter(nil, fakeOwner{})
+	defer r.Stop()
+	addFakeTunnel(t, r, "NZ", "203.0.113.7")
+	hostTun, _, err := netstack.CreateNetTUN([]netip.Addr{hostV4}, nil, r.MTU())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.startWithDevice(hostTun); err != nil {
+		t.Fatal(err)
+	}
+	tn := r.tuns["NZ"]
+	seen := map[string]bool{}
+	for i := range exitPortLast - exitPortFirst + 1 {
+		err := r.withExitStack(tn, exitTimeout, func(ctx context.Context, dial geocheck.DialIP) {
+			c, err := dial(ctx, netip.MustParseAddrPort("10.0.0.1:80"))
+			if err != nil {
+				t.Fatalf("check %d: %v", i, err)
+			}
+			local := c.LocalAddr().String()
+			_ = c.Close()
+			if seen[local] {
+				t.Errorf("check %d reused %s", i, local)
+			}
+			seen[local] = true
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
 	}
 }

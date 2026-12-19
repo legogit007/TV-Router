@@ -83,4 +83,29 @@ class UpdateLogicTest {
     @Test fun hex() {
         assertEquals("00ff10", UpdateLogic.hex(byteArrayOf(0, -1, 16)))
     }
+
+    @Test fun firstStore_recordsFDroid() {
+        assertEquals("org.fdroid.fdroid", UpdateLogic.firstStore(null, "org.fdroid.fdroid"))
+        assertEquals("org.fdroid.basic", UpdateLogic.firstStore(null, "org.fdroid.basic"))
+    }
+
+    // Other apps that install from F-Droid's repository, and F-Droid's
+    // privileged extension, which installs as itself.
+    @Test fun firstStore_recordsOtherFDroidClients() {
+        for (installer in listOf("com.looker.droidify", "com.machiav3lli.fdroid", "org.fdroid.fdroid.privileged")) {
+            assertEquals(installer, UpdateLogic.firstStore(null, installer))
+        }
+    }
+
+    // After one update from GitHub, TV Router is the installer of record.
+    @Test fun firstStore_keepsRecorded() {
+        assertEquals("org.fdroid.fdroid", UpdateLogic.firstStore("org.fdroid.fdroid", "io.github.legogit007.tvrouter"))
+    }
+
+    // adb (no installer, or the shell), TV Router itself, or a file manager.
+    @Test fun firstStore_ignoresNonStores() {
+        for (installer in listOf(null, "", "com.android.shell", "io.github.legogit007.tvrouter", "com.example.files")) {
+            assertNull(installer, UpdateLogic.firstStore(null, installer))
+        }
+    }
 }

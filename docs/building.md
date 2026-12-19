@@ -9,7 +9,7 @@ both, run the checks CI runs, then sign and install the app on a TV.
 | Tool | Version |
 |---|---|
 | Go | exactly the `toolchain` in `golib/go.mod`; `scripts/build-golib.sh` sets `GOTOOLCHAIN` to it, and Go downloads it if needed |
-| JDK | Eclipse Temurin 21 in `JAVA_HOME`. gomobile compiles the library's Java classes with its `javac`, and Gradle runs on Temurin 21 too, as set in `android/gradle/gradle-daemon-jvm.properties` (it downloads it into `~/.gradle/jdks` if it isn't installed) |
+| JDK | JDK 21 in `JAVA_HOME`: Eclipse Temurin 21 on macOS and in CI, Debian's OpenJDK 21 on F-Droid's build server. gomobile compiles the library's Java classes with its `javac`. Gradle runs on any JDK 21, as set in `android/gradle/gradle-daemon-jvm.properties`, preferring Temurin; with no JDK 21 installed it downloads Temurin 21 into `~/.gradle/jdks` |
 | Android SDK packages | `platform-tools`, `platforms;android-37.1`, `build-tools;36.0.0`, `ndk;30.0.16248370` |
 | gomobile and gobind | `scripts/build-golib.sh` installs them at the version `golib/go.mod` pins (its `tool` entries). Don't run `gomobile init`: it replaces gobind with the newest release |
 | Gradle | the wrapper in `android/` (version and checksum pinned) |
@@ -24,7 +24,14 @@ export PATH="$JAVA_HOME/bin:$PATH:$ANDROID_HOME/platform-tools:$(go env GOPATH)/
 ```
 
 That `JAVA_HOME` is the Temurin 21 Gradle downloads on its first run; any
-Temurin 21 works.
+JDK 21 works.
+
+Gradle downloads that JDK from the URLs stored in
+`android/gradle/gradle-daemon-jvm.properties`, so the build needs no toolchain
+resolver plugin. Writing new URLs with `./gradlew updateDaemonJvm` does: add
+`id("org.gradle.toolchains.foojay-resolver-convention")` to the `plugins`
+block of `android/settings.gradle.kts` for that one run, and don't commit it.
+F-Droid's source scanner refuses to build a project that applies it.
 
 ## 1. Checks
 
@@ -220,6 +227,12 @@ ahead-of-time compilation and with the profile, 10 runs each.
   `BIND_NOTIFICATION_LISTENER_SERVICE`) and androidx's `ProfileInstallReceiver`
   (guarded by `android.permission.DUMP`).
 - `versionCode` and `versionName` in `android/app/build.gradle.kts` are raised.
+- `scripts/check-fastlane.sh <versionCode>` passes: the store listing F-Droid
+  reads (`fastlane/metadata/android/en-US`) is within F-Droid's limits, the
+  release has its notes in `changelogs/<versionCode>.txt` (at most 500
+  characters), and each TV screenshot is still its screenshot test's
+  reference image. When a reference changes on purpose, copy it again as the
+  check says. CI runs the check without a versionCode.
 
 ## 4. Sign
 
@@ -361,7 +374,9 @@ same commit has matched it byte for byte, so the key never goes to GitHub.
 
 1. Bump `versionCode` and `versionName` in `android/app/build.gradle.kts`, and
    move the changes under `[Unreleased]` in `CHANGELOG.md` to a new
-   `## [X.Y.Z] - YYYY-MM-DD` section with its link at the bottom.
+   `## [X.Y.Z] - YYYY-MM-DD` section with its link at the bottom. Add
+   `fastlane/metadata/android/en-US/changelogs/<versionCode>.txt`, a short
+   form of those notes (at most 500 characters) that F-Droid shows.
 2. Merge that to `main` and pull.
 3. Run the script:
 
@@ -506,7 +521,7 @@ What keeps the build reproducible, and must stay that way:
 
 - The Go library is built only with `scripts/build-golib.sh`: the toolchain
   pinned in `golib/go.mod`, gomobile and gobind pinned in `go.mod`, the fixed
-  build folder, NDK 30.0.16248370 and Temurin 21's `javac`. Some things
+  build folder, NDK 30.0.16248370 and a JDK 21 `javac`. Some things
   differ between the macOS and Linux NDKs, and the script evens them out: it
   leaves out the linker's build ID (`--build-id=none`), which Go otherwise
   asks for only on Linux and which would cover the bytes that differ, leaves
@@ -514,10 +529,11 @@ What keeps the build reproducible, and must stay that way:
   compiler's version, and removes the `.comment` section, where the NDK's
   prebuilt start-up object records which compiler built it. A Mac and Linux
   give the same library.
-- Only the JDK's major version (21) is pinned. Temurin 21.0.13+2 (CI) and
-  21.0.13.1+2 (Mac) gave the same APK; `scripts/build-golib.sh` prints its
-  `javac` version, so if a Mac build stops matching CI's after a new Temurin
-  21 release, compare those first.
+- Only the JDK's major version (21) is pinned, not its vendor. Temurin
+  21.0.13+2 (CI) and 21.0.13.1+2 (Mac) gave the same APK, and so did Temurin
+  21.0.13.1+2 and Debian's OpenJDK 21.0.13.1+2, which F-Droid's build server
+  uses. `scripts/build-golib.sh` prints its `javac` version, so if two builds
+  stop matching after a new JDK 21 release, compare those first.
 - The release is built from a clean checkout of the tagged commit. The APK
   doesn't name the commit: AGP looks for git in `android/`, the Gradle root,
   finds none (git's folder is one level up) and writes
@@ -530,3 +546,44 @@ What keeps the build reproducible, and must stay that way:
 - If the CI job fails, download its `unreproducible-apks` artifact and compare
   the two APKs with [diffoscope](https://diffoscope.org) to find the file that
   differs, then fix why it differs.
+
+### F-Droid
+
+F-Droid builds each release itself and publishes TV Router's own signed APK
+only if its build is byte-identical to the release's
+([Reproducible Builds](https://f-droid.org/docs/Reproducible_Builds/)). The
+[F-Droid build workflow](../.github/workflows/fdroid.yml) checks this on every
+pull request and push to `main`:
+
+- It builds the change with Temurin 21, as the Release build workflow does.
+- It builds the same commit with fdroidserver in F-Droid's build-server image
+  (`registry.gitlab.com/fdroid/fdroidserver:buildserver-trixie`, Debian with
+  its OpenJDK 21), from the recipe in
+  [`.github/fdroid/io.github.legogit007.tvrouter.yml`](../.github/fdroid/io.github.legogit007.tvrouter.yml).
+  First `fdroid rewritemeta` and `fdroid lint` must leave the recipe as it
+  is and report nothing, and F-Droid's source scanner must pass.
+- It fails if the two APKs differ, and prints each entry's CRC-32.
+
+For a change, the image, fdroidserver and fdroiddata (for its config) are
+pinned in the workflow; bump them on purpose. To run it on a branch:
+
+```bash
+gh workflow run fdroid.yml --ref "$(git branch --show-current)"
+```
+
+Each week, and on demand for a tag, it checks the latest release the way
+F-Droid will build it later: in F-Droid's current image with fdroidserver's
+`master`. fdroidserver clones the tag, builds it and compares the result with
+the published APK (the recipe's `Binaries`), and the published APK's
+signature must copy onto the build (`apksigcopier compare`). Releases made
+before this setup (their Gradle files pin Temurin) get only the signature
+check. To check a release by hand:
+
+```bash
+gh workflow run fdroid.yml -f tag=v0.21.1
+```
+
+To submit a release to F-Droid, the recipe goes into a fork of
+[fdroiddata](https://gitlab.com/fdroid/fdroiddata) as
+`metadata/io.github.legogit007.tvrouter.yml`, with the release's version,
+version code and full commit hash in `Builds`.

@@ -1,0 +1,7 @@
+# gitleaks' default rules, plus values that look like keys but are public.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "SHA-256 fingerprint of TV Router's release certificate, published in README.md"
+regexes = ['''06429726bc4c24beec2c38cf47051ebd98cd500de1f9875c0454a0a2f88d068d''']

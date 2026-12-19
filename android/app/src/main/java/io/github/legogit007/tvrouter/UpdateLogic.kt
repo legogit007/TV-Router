@@ -105,6 +105,29 @@ object UpdateLogic {
     /** Lower-case hex of [bytes]. */
     fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
 
+    /**
+     * Apps that install from F-Droid's repository: F-Droid's own clients, its
+     * privileged extension (which installs as itself), Droid-ify and Neo
+     * Store. TV Router is in no other repository they use, so installed by
+     * one of them, the app is also updated by F-Droid.
+     */
+    val F_DROID_CLIENTS =
+        setOf(
+            "org.fdroid.fdroid",
+            "org.fdroid.basic",
+            "org.fdroid.fdroid.privileged",
+            "com.looker.droidify",
+            "com.machiav3lli.fdroid"
+        )
+
+    /**
+     * The F-Droid client TV Router was first installed with: [recorded] once
+     * known, else [installer] if it is one. Once TV Router installs an update
+     * itself it becomes the installer of record, so the first store has to be
+     * remembered rather than read again.
+     */
+    fun firstStore(recorded: String?, installer: String?): String? = recorded ?: installer?.takeIf { it in F_DROID_CLIENTS }
+
     private val VERSION = Regex("""(\d{1,6})\.(\d{1,6})\.(\d{1,6})""")
     private val SUMS_LINE = Regex("""([0-9a-fA-F]{64}) [ *](\S+)""")
     private val HEX64 = Regex("[0-9a-f]{64}")

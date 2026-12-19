@@ -174,8 +174,15 @@ func (r *Router) withExitStack(t *tunnel, timeout time.Duration, fn func(ctx con
 		if !ap.Addr().Is4() {
 			return nil, errors.New("the check reaches IPv4 addresses only")
 		}
+		// Every check gets a new stack, which knows nothing of the last
+		// check's connections; the server may still hold one in TIME-WAIT
+		// and silently drops a SYN on the same port whose (random) sequence
+		// number is below the old one. Taking the ports in turn keeps a
+		// port out of use until the other 23 have been used.
+		n := t.checkPorts.Add(1) - 1
+		local := tcpip.FullAddress{NIC: 1, Addr: tcpip.AddrFromSlice(t.addr4.AsSlice()), Port: exitPortFirst + uint16(n%(exitPortLast-exitPortFirst+1))}
 		fa := tcpip.FullAddress{NIC: 1, Addr: tcpip.AddrFromSlice(ap.Addr().AsSlice()), Port: ap.Port()}
-		return gonet.DialContextTCP(ctx, pr.st, fa, ipv4.ProtocolNumber)
+		return gonet.DialTCPWithBind(ctx, pr.st, local, fa, ipv4.ProtocolNumber)
 	})
 	return nil
 }
