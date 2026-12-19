@@ -29,6 +29,13 @@ import io.github.legogit007.tvrouter.PhoneImport
 @Preview(name = "TV 1080p", device = "spec:width=1920px,height=1080px,dpi=320", showBackground = true, backgroundColor = 0xFF101415)
 annotation class TvPreview
 
+/**
+ * The same TV, but tall enough that a pane's whole list fits: the country
+ * rows sit below a 540 dp screen, so a normal preview never draws them.
+ */
+@Preview(name = "TV 1080p, tall", device = "spec:width=1920px,height=2400px,dpi=320", showBackground = true, backgroundColor = 0xFF101415)
+annotation class TallTvPreview
+
 @PreviewTest
 @TvPreview
 @Composable
@@ -92,12 +99,12 @@ fun SendFromPhone() {
 }
 
 @PreviewTest
-@TvPreview
+@TallTvPreview
 @Composable
 fun CountriesQuantumResistant() = Screen(running().copy(psk = mapOf("NZ" to (2 to 2), "GB" to (1 to 1))), start = Dest.Countries)
 
 @PreviewTest
-@TvPreview
+@TallTvPreview
 @Composable
 fun CountriesSomeWithoutPsk() = Screen(running().copy(psk = mapOf("NZ" to (1 to 2), "GB" to (1 to 1))), start = Dest.Countries)
 
