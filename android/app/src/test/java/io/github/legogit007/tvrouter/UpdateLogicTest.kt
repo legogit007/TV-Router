@@ -89,6 +89,14 @@ class UpdateLogicTest {
         assertEquals("org.fdroid.basic", UpdateLogic.firstStore(null, "org.fdroid.basic"))
     }
 
+    // Other apps that install from F-Droid's repository, and F-Droid's
+    // privileged extension, which installs as itself.
+    @Test fun firstStore_recordsOtherFDroidClients() {
+        for (installer in listOf("com.looker.droidify", "com.machiav3lli.fdroid", "org.fdroid.fdroid.privileged")) {
+            assertEquals(installer, UpdateLogic.firstStore(null, installer))
+        }
+    }
+
     // After one update from GitHub, TV Router is the installer of record.
     @Test fun firstStore_keepsRecorded() {
         assertEquals("org.fdroid.fdroid", UpdateLogic.firstStore("org.fdroid.fdroid", "io.github.legogit007.tvrouter"))

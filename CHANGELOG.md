@@ -18,8 +18,9 @@ how things work.
   key, and the page refuses to send if its key doesn't match.
 
 ### Added
-- When TV Router was installed from F-Droid, the Updates pane says so:
-  installing from there downloads from GitHub and skips F-Droid's own checks.
+- When TV Router was installed from F-Droid (with F-Droid, Droid-ify or Neo
+  Store), the Updates pane says so: installing from there downloads from
+  GitHub and skips F-Droid's own checks.
 - Countries show "quantum-resistant" when every config of a country has a
   WireGuard preshared key, and otherwise say how many configs lack one. The
   Send from phone confirmation shows whether the config has one. A preshared
