@@ -23,7 +23,8 @@ chars() { python3 -I -c 'import sys; print(len(open(sys.argv[1], encoding="utf-8
 # file, the most characters it may have
 check_text() {
   local f="$DIR/$1" n
-  [ -s "$f" ] || { fail "Missing or empty: ${f#"$ROOT"/}"; return; }
+  # A file of only spaces and newlines says nothing, so it counts as empty.
+  grep -qs '[^[:space:]]' "$f" || { fail "Missing or empty: ${f#"$ROOT"/}"; return; }
   n=$(chars "$f")
   [ "$n" -le "$2" ] || fail "${f#"$ROOT"/} has $n characters; F-Droid allows $2."
 }
