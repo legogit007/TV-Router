@@ -41,6 +41,9 @@ class ConfigStore(private val context: Context) {
         private const val TAG_BITS = 128
         private val COUNTRY = Regex("^[A-Z]{2}$")
 
+        /** Country → (stamp when checked, [pskStatus]); shared because stores are made per call. */
+        private val pskCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Pair<Int, Int>>>()
+
         /** Spares a country can have besides its main config (golib tvroute.MaxSpares). */
         val MAX_SPARES = tvroute.Tvroute.MaxSpares.toInt()
 
@@ -174,6 +177,29 @@ class ConfigStore(private val context: Context) {
         if (main == 0L) return 0L
         val spares = spareNames(cc)
         return spares.fold(main * 31 + spares.size) { acc, n -> acc * 31 + n.hashCode() * 7 + file(n).lastModified() }
+    }
+
+    /**
+     * How many of [country]'s configs (main and spares) carry a preshared key,
+     * and how many it has. A config that can't be read or parsed counts as
+     * having none. Cached per [stamp] so the list doesn't decrypt every config
+     * each time it loads.
+     */
+    fun pskStatus(country: String): Pair<Int, Int> {
+        val cc = checkCountry(country)
+        val stamp = stamp(cc)
+        if (stamp == 0L) return 0 to 0
+        pskCache[cc]?.let { if (it.first == stamp) return it.second }
+        val names = listOf(cc) + spareNames(cc)
+        val status = names.count { n ->
+            try {
+                tvroute.Tvroute.configHasPSK(read(n))
+            } catch (_: Exception) {
+                false
+            }
+        } to names.size
+        pskCache[cc] = stamp to status
+        return status
     }
 
     /**

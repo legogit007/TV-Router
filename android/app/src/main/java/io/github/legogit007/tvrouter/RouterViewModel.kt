@@ -235,6 +235,7 @@ class RouterViewModel(private val context: Application) : ViewModel() {
             }
             val countries = store.countries()
             val spares = countries.associateWith { store.spareCount(it) }.filterValues { it > 0 }
+            val psk = countries.associateWith { store.pskStatus(it) }
             val phase = when (RoutingState.phase) {
                 RoutingState.Phase.OFF -> RoutingPhase.OFF
                 RoutingState.Phase.STARTING -> RoutingPhase.STARTING
@@ -282,6 +283,7 @@ class RouterViewModel(private val context: Application) : ViewModel() {
                         allowed = allowed,
                         // The demo puts its first country on spare 1, so it needs one to show.
                         spares = if (demoStats && countries.isEmpty()) DEMO_COUNTRIES.take(1).associateWith { 1 } else spares,
+                        psk = if (demoStats && countries.isEmpty()) DEMO_COUNTRIES.associateWith { 1 to 1 } else psk,
                         // "Check daily" as the screen has it: a toggle made while this
                         // refresh ran is newer than what it read.
                         update = updateUi(updateBase.copy(daily = s.update.daily.takeIf { dailyTouched } ?: updateBase.daily))
@@ -1028,7 +1030,7 @@ class RouterViewModel(private val context: Application) : ViewModel() {
     private fun showPending(p: PendingConfig) {
         pendingConfig = p
         updatePhone {
-            it.copy(pending = PendingUi(p.country, p.endpoints, p.addresses, p.fromIp, p.replaces, p.spares), message = null)
+            it.copy(pending = PendingUi(p.country, p.endpoints, p.addresses, p.fromIp, p.replaces, p.spares, p.psk), message = null)
         }
     }
 

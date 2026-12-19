@@ -94,6 +94,16 @@ fun SendFromPhone() {
 @PreviewTest
 @TvPreview
 @Composable
+fun CountriesQuantumResistant() = Screen(running().copy(psk = mapOf("NZ" to (2 to 2), "GB" to (1 to 1))), start = Dest.Countries)
+
+@PreviewTest
+@TvPreview
+@Composable
+fun CountriesSomeWithoutPsk() = Screen(running().copy(psk = mapOf("NZ" to (1 to 2), "GB" to (1 to 1))), start = Dest.Countries)
+
+@PreviewTest
+@TvPreview
+@Composable
 fun ProxycheckKey() = Screen(running().copy(editingKey = true))
 
 @Composable

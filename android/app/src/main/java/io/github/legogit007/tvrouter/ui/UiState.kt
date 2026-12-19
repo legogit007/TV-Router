@@ -134,6 +134,8 @@ data class UiState(
     val allowed: List<String> = emptyList(),
     /** Country → spare configs it has (ConfigStore.spareCount); countries with none are left out. */
     val spares: Map<String, Int> = emptyMap(),
+    /** Country → (configs with a preshared key, configs it has), spares included (ConfigStore.pskStatus). */
+    val psk: Map<String, Pair<Int, Int>> = emptyMap(),
     val update: UpdateUi = UpdateUi(),
     /** Location check (LocationCheck.kt): wanted, running, last results by country. */
     val locationOn: Boolean = false,
@@ -210,7 +212,9 @@ data class PendingUi(
     val fromIp: String,
     val replaces: Boolean,
     /** Spares the country already has; a new one can be added below ConfigStore.MAX_SPARES. */
-    val spares: Int = 0
+    val spares: Int = 0,
+    /** The config carries a preshared key for every peer. */
+    val psk: Boolean = false
 )
 
 interface UiActions {

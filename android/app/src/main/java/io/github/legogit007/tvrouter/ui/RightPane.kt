@@ -633,7 +633,14 @@ internal fun RightPane(
 
                     else -> base
                 }
-                val status = state.speedResults[cc]?.let { stringResource(R.string.country_last_test, withSpares, it) } ?: withSpares
+                val (withPsk, total) = state.psk[cc] ?: (0 to 0)
+                val quantumLine = pskLine(withPsk, total)
+                val withPskNote = if (quantumLine == R.string.country_pane_psk_all) {
+                    stringResource(R.string.country_quantum_resistant, withSpares)
+                } else {
+                    withSpares
+                }
+                val status = state.speedResults[cc]?.let { stringResource(R.string.country_last_test, withPskNote, it) } ?: withPskNote
                 // Status only, nothing to press: a status row (see Readable),
                 // not a button that does nothing.
                 Readable {
@@ -648,6 +655,14 @@ internal fun RightPane(
                             style = MaterialTheme.typography.bodyMedium,
                             color = if (down) statusError(focusedRow) else Color.Unspecified
                         )
+                        when (quantumLine) {
+                            R.string.country_pane_psk_all -> Text(stringResource(quantumLine), style = MaterialTheme.typography.bodySmall)
+
+                            R.plurals.country_pane_psk_some -> Text(
+                                pluralStringResource(quantumLine, total - withPsk, total - withPsk, total),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
                         if (state.locationOn) state.locations[cc]?.let { LocationLines(it, focusedRow) }
                     }
                 }
@@ -732,6 +747,16 @@ internal fun RightPane(
             }
         }
     }
+}
+
+/**
+ * What to say about a country's preshared keys: the "every config has one"
+ * string, the plural for "some don't", or null when it has no configs.
+ */
+internal fun pskLine(withPsk: Int, total: Int): Int? = when {
+    total <= 0 -> null
+    withPsk >= total -> R.string.country_pane_psk_all
+    else -> R.plurals.country_pane_psk_some
 }
 
 /**

@@ -143,6 +143,7 @@ internal fun PhoneScreen(phone: PhoneUi, actions: UiActions) {
                     PaneText(stringResource(R.string.phone_confirm_from, pending.fromIp))
                     PaneText(stringResource(R.string.phone_confirm_server, pending.endpoints.joinToString(", ")))
                     PaneText(stringResource(R.string.phone_confirm_address, pending.addresses.joinToString(", ")))
+                    PaneText(stringResource(if (pending.psk) R.string.phone_confirm_psk_yes else R.string.phone_confirm_psk_no))
                     val canSpareText = pending.spares < ConfigStore.MAX_SPARES
                     if (pending.replaces) {
                         PaneText(
