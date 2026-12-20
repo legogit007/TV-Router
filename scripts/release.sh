@@ -92,6 +92,7 @@ TAG="v$VERSION"
 APK_NAME="tv-router-$VERSION.apk"
 UNSIGNED_NAME="tv-router-$VERSION-unsigned.apk"
 SBOM_NAME="tv-router-$VERSION.cdx.json"
+LATEST_NAME="tv-router.apk"
 
 # --- The checkout is exactly what's on GitHub --------------------------------
 BRANCH=$(git rev-parse --abbrev-ref HEAD)
@@ -239,7 +240,13 @@ grep -q "Android Debug" <<<"$CERTS" && die "Signed with a debug key."
 "$BUILD_TOOLS/zipalign" -c -P 16 4 "$APK" || die "zipalign check failed (16 KB pages)."
 
 cp "$CI_APK" "$SBOM" "$PROVENANCE" "$SBOM_ATT" "$OUT/"
-ASSETS=("$APK_NAME" "$UNSIGNED_NAME" "$SBOM_NAME" "$(basename "$PROVENANCE")" "$(basename "$SBOM_ATT")")
+# The same signed APK under a name without the version, so
+# releases/latest/download/tv-router.apk always fetches the newest one: a
+# Downloader short code can't be edited, and Downloader's browser runs no
+# JavaScript by default, so it needs a link that never changes and is the
+# file itself.
+cp "$APK" "$OUT/$LATEST_NAME"
+ASSETS=("$APK_NAME" "$LATEST_NAME" "$UNSIGNED_NAME" "$SBOM_NAME" "$(basename "$PROVENANCE")" "$(basename "$SBOM_ATT")")
 (cd "$OUT" && shasum -a 256 "${ASSETS[@]}" > SHA256SUMS)
 APK_SHA=$(shasum -a 256 "$APK" | cut -d' ' -f1)
 
@@ -259,6 +266,7 @@ ${NOTES_BODY}
 
 Download \`$APK_NAME\` and sideload it with \`adb install $APK_NAME\` or a file
 manager on the TV. Needs Android TV or Google TV on Android 10 or later.
+\`$LATEST_NAME\` is the same file as \`$APK_NAME\`.
 
 ### Verify
 

@@ -5,6 +5,12 @@
 <p><strong>Give each app on your Android TV its own WireGuard connection, and block the trackers that ride along.</strong></p>
 
 <p>
+  <a href="https://github.com/legogit007/tv-router/releases/latest"><img src="https://img.shields.io/github/v/release/legogit007/tv-router?label=Download%20APK&logo=android&logoColor=white&color=0E3B43&style=for-the-badge" height="60" alt="Download the latest APK"></a>
+  &nbsp;
+  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22io.github.legogit007.tvrouter%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Flegogit007%2Ftv-router%22%2C%22author%22%3A%22legogit007%22%2C%22name%22%3A%22TV%20Router%22%2C%22additionalSettings%22%3A%22%7B%5C%22apkFilterRegEx%5C%22%3A%5C%22%5Etv-router-%5B0-9.%5D%2B%5C%5C%5C%5C.apk%24%5C%22%7D%22%7D"><img src="branding/badge-obtainium.png" height="60" alt="Get it on Obtainium"></a>
+</p>
+
+<p>
   <a href="https://github.com/legogit007/tv-router/releases/latest">Download</a>
   &nbsp;&nbsp;|&nbsp;&nbsp;
   <a href="#set-it-up">Set it up</a>
@@ -20,6 +26,19 @@
   <a href="https://scorecard.dev/viewer/?uri=github.com/legogit007/tv-router"><img src="https://img.shields.io/ossf-scorecard/github.com/legogit007/tv-router?label=OpenSSF%20Scorecard&style=flat-square" alt="OpenSSF Scorecard"></a>
   <img src="https://img.shields.io/badge/Android%20TV-10%2B-0E3B43?style=flat-square" alt="Android TV 10 or later">
 </p>
+
+<table>
+  <tr>
+    <td width="33%"><a href="fastlane/metadata/android/en-US/images/tvScreenshots/1.png"><img src="fastlane/metadata/android/en-US/images/tvScreenshots/1.png" alt="TV Router's main screen: routing is on, with three apps listed, two of them on a country, and the tracker blocking settings on the right."></a></td>
+    <td width="33%"><a href="fastlane/metadata/android/en-US/images/tvScreenshots/2.png"><img src="fastlane/metadata/android/en-US/images/tvScreenshots/2.png" alt="An app's pane: its speed, data used and trackers blocked, the country it connects through, and its blocking level."></a></td>
+    <td width="33%"><a href="fastlane/metadata/android/en-US/images/tvScreenshots/5.png"><img src="fastlane/metadata/android/en-US/images/tvScreenshots/5.png" alt="Send from phone: a QR code to scan with a phone on the same Wi-Fi, which sends a WireGuard config to the TV."></a></td>
+  </tr>
+  <tr>
+    <td align="center">Choose apps and turn routing on</td>
+    <td align="center">A country and blocking level per app</td>
+    <td align="center">Send a config from your phone</td>
+  </tr>
+</table>
 
 </div>
 
@@ -73,47 +92,46 @@ the D-pad. Designed around Google's TV design guidelines.
 
 ## Install
 
-Download the APK from the [latest release](https://github.com/legogit007/tv-router/releases/latest),
-then put it on the TV in whichever way suits you. Or
-[build it from source](docs/building.md).
+Needs Android TV or Google TV on Android 10 or later. Tested on a Google TV
+Streamer. Pick whichever way suits you; the first two need only the remote.
 
-- **With a USB stick.** Copy the APK to a USB stick, plug it into the TV and
-  open the APK with a file manager app from the TV's Play Store.
-- **On the TV itself.** Open the latest release page in an app on the TV that
-  can download files, and download the APK straight to the TV.
-- **From a computer.** Turn on USB or wireless debugging on the TV and run
-  `adb install tv-router-X.Y.Z.apk`.
+### With Downloader, on the TV
 
-The first time you install an APK from a file manager or downloader app,
-Android asks you to allow that app to install unknown apps. Allow it for that
-app only. Google Play Protect may also offer to
-[scan the app](https://support.google.com/androidtv/answer/12188351).
+1. Install *Downloader by AFTVnews* from the Play Store on the TV.
+2. Open it and enter this address in its *Home* box:
 
-### Get updates
+   ```
+   https://github.com/legogit007/tv-router/releases/latest/download/tv-router.apk
+   ```
 
-TV Router can update itself, with the remote. Open *Updates* and
-choose *Check for updates*; if there's a newer release, choose *Install*. The
-first time, Android asks you to let TV Router install apps (*Install unknown
-apps*); TV Router opens that screen for you. *Check daily* (off by default)
-looks for a new release once a day.
+   <!-- TODO: once a release carries tv-router.apk, make a code for the address above at go.aftvnews.com and add it here as "Or enter the code NNNNN." A code can't be edited later. -->
 
-Before installing, TV Router checks that the release is published and
-immutable, that the APK's SHA-256 matches GitHub's and the release's
-`SHA256SUMS`, and that it's signed with the release certificate below. Android
-then checks the signature again. TV Router closes while Android replaces it,
-and routing starts again by itself. Only official releases update this way; a
-build you signed yourself doesn't.
+3. Downloader downloads the newest release and offers to install it.
 
-You can also track this repository with
-[Obtainium](https://github.com/ImranR98/Obtainium), a free app that checks
-GitHub releases and installs updates. Install Obtainium on the TV, choose *Add
-app* and enter `https://github.com/legogit007/tv-router`. Obtainium is made
-for touch screens, so a few of its screens can be awkward with a remote.
+### With Obtainium, on the TV
+
+[Obtainium](https://github.com/ImranR98/Obtainium) is a free app that installs
+apps from their GitHub releases and keeps them updated. Install Obtainium on
+the TV, choose *Add app* and enter `https://github.com/legogit007/tv-router`.
+Obtainium is made for touch screens, so a few of its screens can be awkward
+with a remote.
 
 <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22io.github.legogit007.tvrouter%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Flegogit007%2Ftv-router%22%2C%22author%22%3A%22legogit007%22%2C%22name%22%3A%22TV%20Router%22%2C%22additionalSettings%22%3A%22%7B%5C%22apkFilterRegEx%5C%22%3A%5C%22%5Etv-router-%5B0-9.%5D%2B%5C%5C%5C%5C.apk%24%5C%22%7D%22%7D"><img src="branding/badge-obtainium.png" height="60" alt="Get it on Obtainium"></a>
 
-You can also watch this repository on GitHub (*Watch*, then *Custom*, then
-*Releases*) to get an email for each release.
+### With a USB stick or a computer
+
+Download the APK from the [latest release](https://github.com/legogit007/tv-router/releases/latest).
+Or [build it from source](docs/building.md).
+
+- **USB stick.** Copy the APK to a USB stick, plug it into the TV and open the
+  APK with a file manager app from the TV's Play Store.
+- **adb.** Turn on USB or wireless debugging on the TV and run
+  `adb install tv-router-X.Y.Z.apk`.
+
+The first time you install an APK from Downloader, Obtainium or a file
+manager, Android asks you to allow that app to install unknown apps. Allow it
+for that app only. Google Play Protect may also offer to
+[scan the app](https://support.google.com/androidtv/answer/12188351).
 
 > [!IMPORTANT]
 > Only install TV Router from this repository's Releases. Builds from APK mirror
@@ -121,6 +139,9 @@ You can also watch this repository on GitHub (*Watch*, then *Custom*, then
 > same key, whose certificate SHA-256 is:
 >
 > `06429726bc4c24beec2c38cf47051ebd98cd500de1f9875c0454a0a2f88d068d`
+
+<details>
+<summary><strong>Check a download</strong></summary>
 
 To check a download, compare the certificate with `apksigner` (Android SDK
 build-tools), and check the file against the release with the
@@ -142,8 +163,26 @@ byte-identical APK. [Verify a release](docs/building.md#verify-a-release)
 shows how to check the attestation and that the signed APK is that APK plus
 the signature.
 
-Needs Android TV or Google TV on Android 10 or later. Tested on a Google TV
-Streamer.
+</details>
+
+### Get updates
+
+TV Router can update itself, with the remote. Open *Updates* and
+choose *Check for updates*; if there's a newer release, choose *Install*. The
+first time, Android asks you to let TV Router install apps (*Install unknown
+apps*); TV Router opens that screen for you. *Check daily* (off by default)
+looks for a new release once a day.
+
+Before installing, TV Router checks that the release is published and
+immutable, that the APK's SHA-256 matches GitHub's and the release's
+`SHA256SUMS`, and that it's signed with the release certificate above. Android
+then checks the signature again. TV Router closes while Android replaces it,
+and routing starts again by itself. Only official releases update this way; a
+build you signed yourself doesn't.
+
+Obtainium, if you installed with it, also checks for new releases. You can
+also watch this repository on GitHub (*Watch*, then *Custom*, then
+*Releases*) to get an email for each release.
 
 ## Set it up
 
