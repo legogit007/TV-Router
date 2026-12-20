@@ -7,6 +7,8 @@ how things work.
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-20
+
 ### Security
 - Send from phone and Back up with phone now encrypt with hybrid post-quantum
   HPKE (X-Wing: ML-KEM-768 + X25519), replacing the X25519 box. A recorded
@@ -224,7 +226,8 @@ The first versions were a prototype: a Go router bound to Android with
 gomobile, one VPN carrying only chosen apps, one WireGuard tunnel per country,
 and the leak rule (an app whose country can't connect gets no network).
 
-[Unreleased]: https://github.com/legogit007/tv-router/compare/v0.21.1...HEAD
+[Unreleased]: https://github.com/legogit007/tv-router/compare/v0.22.0...HEAD
+[0.22.0]: https://github.com/legogit007/tv-router/compare/v0.21.1...v0.22.0
 [0.21.1]: https://github.com/legogit007/tv-router/compare/v0.20.0...v0.21.1
 [0.20.0]: https://github.com/legogit007/tv-router/compare/v0.19.1...v0.20.0
 [0.19.1]: https://github.com/legogit007/tv-router/compare/v0.19.0...v0.19.1
