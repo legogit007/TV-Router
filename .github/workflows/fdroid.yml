@@ -213,11 +213,15 @@ jobs:
           import re, sys
           src, dst, commit, name, code, mode = sys.argv[1:]
           s = open(src).read()
-          s = re.sub(r"(?m)^    versionName: .*$", f"    versionName: {name}", s)
-          s = re.sub(r"(?m)^    versionCode: .*$", f"    versionCode: {code}", s)
-          s = re.sub(r"(?m)^    commit: .*$", f"    commit: {commit}", s)
-          s = re.sub(r"(?m)^CurrentVersion: .*$", f"CurrentVersion: {name}", s)
-          s = re.sub(r"(?m)^CurrentVersionCode: .*$", f"CurrentVersionCode: {code}", s)
+          # Each field once, or the build would quietly use the recipe's own
+          # value: versionName names the release APK that Binaries downloads.
+          # It starts the Builds entry, so its line begins with "- ".
+          for key, value in [(r"  - versionName", name), (r"    versionCode", code),
+                             (r"    commit", commit), ("CurrentVersion", name),
+                             ("CurrentVersionCode", code)]:
+              s, n = re.subn(rf"(?m)^({key}): .*$", rf"\g<1>: {value}", s)
+              if n != 1:
+                  sys.exit(f"The recipe has {n} lines for {key.strip()}, not one.")
           if mode != "release":
               s = re.sub(r"(?m)^Binaries: .*\n", "", s)
           open(dst, "w").write(s)
