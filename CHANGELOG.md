@@ -48,6 +48,10 @@ how things work.
   edge, so the fade never dims the row you're on.
 - The build runs on any JDK 21 instead of only Temurin 21, so F-Droid can
   build TV Router with Debian's JDK and get the same APK.
+- The repository is now `legogit007/TV-Router`. Releases from 0.22.0 on are
+  attested by `legogit007/TV-Router/.github/workflows/release.yml`, so the
+  commands in docs/building.md (Verify a release) name it that way; 0.21.1 and
+  earlier keep `legogit007/tv-router`.
 
 ### Fixed
 - An exit-IP or location check right after another one through the same

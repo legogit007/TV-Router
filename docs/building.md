@@ -439,14 +439,18 @@ files, then:
    release notes, or `git rev-parse vX.Y.Z^{commit}` in a clone:
 
    ```bash
-   gh attestation verify tv-router-X.Y.Z-unsigned.apk --repo legogit007/tv-router --signer-workflow legogit007/tv-router/.github/workflows/release.yml --source-ref refs/heads/main --source-digest COMMIT --deny-self-hosted-runners
+   gh attestation verify tv-router-X.Y.Z-unsigned.apk --repo legogit007/TV-Router --signer-workflow legogit007/TV-Router/.github/workflows/release.yml --source-ref refs/heads/main --source-digest COMMIT --deny-self-hosted-runners
    ```
 
    The SBOM is the one attested for that APK:
 
    ```bash
-   gh attestation verify tv-router-X.Y.Z-unsigned.apk --repo legogit007/tv-router --signer-workflow legogit007/tv-router/.github/workflows/release.yml --predicate-type https://cyclonedx.org/bom --format json --jq '.[].verificationResult.statement.predicate.components | length'
+   gh attestation verify tv-router-X.Y.Z-unsigned.apk --repo legogit007/TV-Router --signer-workflow legogit007/TV-Router/.github/workflows/release.yml --predicate-type https://cyclonedx.org/bom --format json --jq '.[].verificationResult.statement.predicate.components | length'
    ```
+
+   The workflow name must match the repository's name as it was spelled when
+   the release was built: `legogit007/TV-Router` from 0.22.0 on, and
+   `legogit007/tv-router` for 0.21.1 and earlier.
 
    Without network access to GitHub, add `--bundle tv-router-X.Y.Z.provenance.sigstore.json`
    (or the `.sbom.` bundle with `--predicate-type https://cyclonedx.org/bom`).

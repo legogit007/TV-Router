@@ -67,7 +67,6 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 cd "$ROOT"
 
 # The attestation must come from this repository's own release workflow.
-REPO=legogit007/tv-router
 WORKFLOW=.github/workflows/release.yml
 
 KEYSTORE="${TVROUTER_KEYSTORE:-$HOME/.tvrouter/release.jks}"
@@ -79,6 +78,12 @@ ask() { read -r -p "$1 [y/N] " a; [ "$a" = y ] || [ "$a" = Y ]; }
 
 command -v gh >/dev/null || die "Needs the GitHub CLI (gh): https://cli.github.com"
 gh api user --jq .login >/dev/null 2>&1 || die "gh isn't logged in. Run: gh auth login"
+# GitHub writes the repository's name into the attestation as spelled when
+# the release builds, and gh compares the workflow case-sensitively, so take
+# the current spelling from GitHub: a rename (tv-router became TV-Router)
+# can't break it.
+REPO=$(gh api repos/legogit007/tv-router --jq .full_name) ||
+  die "Couldn't read the repository's name from GitHub."
 
 VERSION=$(sed -n 's/^ *versionName *= *"\([^"]*\)".*/\1/p' android/app/build.gradle.kts | head -1)
 [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
