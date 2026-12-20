@@ -110,7 +110,7 @@ GitHub releases and installs updates. Install Obtainium on the TV, choose *Add
 app* and enter `https://github.com/legogit007/tv-router`. Obtainium is made
 for touch screens, so a few of its screens can be awkward with a remote.
 
-<a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22io.github.legogit007.tvrouter%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Flegogit007%2Ftv-router%22%2C%22author%22%3A%22legogit007%22%2C%22name%22%3A%22TV%20Router%22%7D"><img src="branding/badge-obtainium.png" height="60" alt="Get it on Obtainium"></a>
+<a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22io.github.legogit007.tvrouter%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Flegogit007%2Ftv-router%22%2C%22author%22%3A%22legogit007%22%2C%22name%22%3A%22TV%20Router%22%2C%22additionalSettings%22%3A%22%7B%5C%22apkFilterRegEx%5C%22%3A%5C%22%5Etv-router-%5B0-9.%5D%2B%5C%5C%5C%5C.apk%24%5C%22%7D%22%7D"><img src="branding/badge-obtainium.png" height="60" alt="Get it on Obtainium"></a>
 
 You can also watch this repository on GitHub (*Watch*, then *Custom*, then
 *Releases*) to get an email for each release.

@@ -53,6 +53,9 @@ how things work.
   local port while the server still held that connection. Checks now take
   their ports in turn, and several location checks within a minute, which
   come back to a port, are let in by the server too.
+- The README's Obtainium badge added TV Router with the release's unsigned
+  APK, which Android won't install. The badge now tells Obtainium to take
+  only the signed `tv-router-<version>.apk`.
 
 ## [0.21.1] - 2026-12-12
 
