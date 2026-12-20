@@ -356,6 +356,7 @@ Releases go on GitHub Releases: a `vX.Y.Z` tag on `main` and these files:
 | File | What it is |
 |---|---|
 | `tv-router-X.Y.Z.apk` | the APK to install, signed with the release key |
+| `tv-router.apk` | the same signed APK under a fixed name, so `releases/latest/download/tv-router.apk` is always the newest release (the Downloader code in the README points there) |
 | `tv-router-X.Y.Z-unsigned.apk` | the same APK without the signature, built by GitHub Actions |
 | `tv-router-X.Y.Z.cdx.json` | its SBOM (CycloneDX): the Maven libraries and Go modules in the APK |
 | `tv-router-X.Y.Z.provenance.sigstore.json` | GitHub's signed SLSA build provenance for the unsigned APK and the SBOM |

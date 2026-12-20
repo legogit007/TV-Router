@@ -7,6 +7,12 @@ how things work.
 
 ## [Unreleased]
 
+### Added
+- Each release also carries `tv-router.apk`, the same signed APK under a name
+  without the version, so
+  `https://github.com/legogit007/tv-router/releases/latest/download/tv-router.apk`
+  always downloads the newest release. The README's Downloader steps use it.
+
 ## [0.22.0] - 2026-12-20
 
 ### Security
