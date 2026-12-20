@@ -14,8 +14,34 @@ on:
 permissions: read-all
 
 jobs:
+  # Binary-Artifacts accepts the committed gradle-wrapper.jar only if the
+  # Gradle wrapper workflow has already succeeded on this commit. A push starts
+  # both workflows at once, and the scan can reach that check first, so this
+  # waits for the run. The scan job may only use approved actions, so the wait
+  # is a job of its own.
+  wrapper:
+    name: Wait for wrapper validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for _ in $(seq 60); do
+            status=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/gradle-wrapper-validation.yml/runs?head_sha=$GITHUB_SHA" \
+              --jq '[.workflow_runs[].status] | if length == 0 then "none" elif all(. == "completed") then "completed" else "running" end') || status=error
+            [ "$status" = completed ] && { echo "Wrapper validation has finished on $GITHUB_SHA."; exit 0; }
+            sleep 10
+          done
+          echo "::warning::Wrapper validation hadn't finished on $GITHUB_SHA after 10 minutes (last seen: $status); scanning anyway."
+
   analysis:
     name: Scorecard analysis
+    needs: wrapper
+    # Scan even if the wait itself failed: a late result beats none.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
