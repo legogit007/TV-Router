@@ -16,9 +16,9 @@ Repo: https://github.com/legogit007/tv-router.git
 Binaries: https://github.com/legogit007/tv-router/releases/download/v%v/tv-router-%v.apk
 
 Builds:
-  - versionName: 0.23.0
-    versionCode: 59
-    commit: 9cadc5c52e16fe6d7c711724ad652c5085b0a690
+  - versionName: 0.23.1
+    versionCode: 60
+    commit: 771615a365e9779a529d95b03fe5c9d355684794
     subdir: android/app
     sudo:
       - apt-get update
@@ -34,5 +34,5 @@ AllowedAPKSigningKeys: 06429726bc4c24beec2c38cf47051ebd98cd500de1f9875c0454a0a2f
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
-CurrentVersion: 0.23.0
-CurrentVersionCode: 59
+CurrentVersion: 0.23.1
+CurrentVersionCode: 60
