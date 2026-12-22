@@ -1,5 +1,5 @@
-// Renders the README banner and GitHub's social preview from one drawing.
-// It uses the app's own colours and route line: solid cyan to a country, thin
+// Renders the README banner, GitHub's social preview (one drawing) and the
+// README's download button. The banner uses the app's own colours and route line: solid cyan to a country, thin
 // grey for the normal connection, and a branch that ends where trackers are
 // blocked. No third-party names or logos.
 //
@@ -197,6 +197,23 @@ func hero(_ k: CGFloat, height: CGFloat, corner: CGFloat, brand: String) -> CGIm
     return c.makeImage()!
 }
 
+// The README's main button, the same size and margins as badge-obtainium.png
+// so the two line up side by side.
+func downloadBadge() -> CGImage {
+    let c = context(646, 250)
+    c.translateBy(x: 0, y: 250); c.scaleBy(x: 1, y: -1)
+    let ink = Logo.color("#00363E")
+    fill(c, Logo.rrect(42, 42, 562, 166, 20), ROUTE)
+    let arrow = CGMutablePath()
+    arrow.move(to: CGPoint(x: 125, y: 80)); arrow.addLine(to: CGPoint(x: 125, y: 138))
+    arrow.move(to: CGPoint(x: 100, y: 114)); arrow.addLine(to: CGPoint(x: 125, y: 139)); arrow.addLine(to: CGPoint(x: 150, y: 114))
+    arrow.move(to: CGPoint(x: 90, y: 146)); arrow.addLine(to: CGPoint(x: 90, y: 170)); arrow.addLine(to: CGPoint(x: 160, y: 170)); arrow.addLine(to: CGPoint(x: 160, y: 146))
+    stroke(c, arrow, ink, 11)
+    text(c, "Download for", font(34, 500), ink, x: 202, baseline: 97)
+    text(c, "Android TV", font(72, 600), ink, x: 199, baseline: 172)
+    return c.makeImage()!
+}
+
 func save(_ image: CGImage, _ path: String) {
     let d = CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL, UTType.png.identifier as CFString, 1, nil)!
     CGImageDestinationAddImage(d, image, nil)
@@ -210,5 +227,6 @@ func save(_ image: CGImage, _ path: String) {
         save(hero(2, height: 460, corner: 28, brand: dir), "\(dir)/readme-hero.png")
         // GitHub Settings › Social preview: 1280 x 640, under 1 MB, solid to the edges.
         save(hero(1, height: 640, corner: 0, brand: dir), "\(dir)/social-preview.png")
+        save(downloadBadge(), "\(dir)/badge-download.png")
     }
 }

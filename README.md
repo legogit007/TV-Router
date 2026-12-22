@@ -5,9 +5,8 @@
 <p>A free, open-source app for Android TV and Google TV.<br>No account, no analytics, no root.</p>
 
 <p>
-  <a href="https://github.com/legogit007/tv-router/releases/latest"><img src="https://img.shields.io/github/v/release/legogit007/tv-router?label=Download%20APK&logo=android&logoColor=white&color=006877&style=for-the-badge" height="56" alt="Download the latest APK"></a>
-  &nbsp;
-  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22io.github.legogit007.tvrouter%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Flegogit007%2Ftv-router%22%2C%22author%22%3A%22legogit007%22%2C%22name%22%3A%22TV%20Router%22%2C%22additionalSettings%22%3A%22%7B%5C%22apkFilterRegEx%5C%22%3A%5C%22%5Etv-router-%5B0-9.%5D%2B%5C%5C%5C%5C.apk%24%5C%22%7D%22%7D"><img src="branding/badge-obtainium.png" height="56" alt="Get it on Obtainium"></a>
+  <a href="https://github.com/legogit007/tv-router/releases/latest"><img src="branding/badge-download.png" height="64" alt="Download the latest APK for Android TV"></a>
+  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22io.github.legogit007.tvrouter%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Flegogit007%2Ftv-router%22%2C%22author%22%3A%22legogit007%22%2C%22name%22%3A%22TV%20Router%22%2C%22additionalSettings%22%3A%22%7B%5C%22apkFilterRegEx%5C%22%3A%5C%22%5Etv-router-%5B0-9.%5D%2B%5C%5C%5C%5C.apk%24%5C%22%7D%22%7D"><img src="branding/badge-obtainium.png" height="64" alt="Get it on Obtainium"></a>
 </p>
 
 <p>
