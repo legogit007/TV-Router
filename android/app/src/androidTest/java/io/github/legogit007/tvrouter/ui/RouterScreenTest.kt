@@ -1,10 +1,12 @@
 package io.github.legogit007.tvrouter.ui
 
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
@@ -14,6 +16,7 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -24,6 +27,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.legogit007.tvrouter.R
 import org.junit.Assert.assertEquals
@@ -46,10 +51,12 @@ class RouterScreenTest {
     private var state by mutableStateOf(UiState())
     private var stats = LiveStats()
 
-    private fun show(initial: UiState) {
+    private fun show(initial: UiState, fontScale: Float = 1f) {
         state = initial
         rule.setContent {
-            TvRouterTheme { RouterScreen(state, { stats }, { emptyList() }, actions) }
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                TvRouterTheme { RouterScreen(state, { stats }, { emptyList() }, actions) }
+            }
         }
     }
 
@@ -422,6 +429,102 @@ class RouterScreenTest {
         assertFocusOn(countryName("FR"))
         press(Key.DirectionDown)
         assertFocusOn("Back up with phone")
+    }
+
+    @Test
+    fun notesUnderCountriesScrollIntoView() {
+        show(running().copy(psk = mapOf("NZ" to (1 to 2), "GB" to (1 to 1))))
+        downTo("Countries")
+        press(Key.DirectionRight)
+        downTo("Location check")
+        // The last control: its explanation takes half the pane, so the notes under it start out of view.
+        for (note in listOf(R.string.country_quantum_caveat, R.string.country_psk_howto)) {
+            press(Key.DirectionDown)
+            val row = assertFocusOn(rule.activity.getString(note))
+            assertEquals("cut off", row.getUnclippedBoundsInRoot(), row.getBoundsInRoot())
+        }
+        press(Key.DirectionUp)
+        press(Key.DirectionUp)
+        assertFocusOn("Location check")
+    }
+
+    /**
+     * Down through the focused [text], which is taller than its space, to its
+     * end without skipping any of it; then Up to its start. Both ends come
+     * clear of the list's faded edges, unless the list ends there ([last]).
+     */
+    private fun assertReadsToBothEnds(text: String, last: Boolean = false) {
+        val row = rule.onNode(hasText(text))
+        fun all() = row.getUnclippedBoundsInRoot()
+        fun seen() = row.getBoundsInRoot()
+        val bottomEdge = seen().bottom
+        val start = all().top
+        assertTrue("fits, so nothing is tested", all().bottom > bottomEdge + 1.dp)
+        var topEdge = 0.dp
+        for ((key, atEnd) in listOf<Pair<Key, () -> Boolean>>(
+            Key.DirectionDown to { all().bottom <= seen().bottom + 1.dp },
+            Key.DirectionUp to { all().top >= seen().top - 1.dp }
+        )) {
+            var presses = 0
+            if (key == Key.DirectionUp) {
+                topEdge = seen().top
+                assertTrue("start still in view, so nothing is tested", all().top < topEdge - 1.dp)
+            }
+            while (!atEnd()) {
+                assertTrue("never reached the end", presses++ < 60)
+                val top = all().top
+                val space = seen().bottom - seen().top
+                press(key)
+                assertFocusOn(text)
+                val moved = if (all().top > top) all().top - top else top - all().top
+                assertTrue("skipped some: moved $moved of $space", moved < space)
+            }
+            if (key == Key.DirectionUp) {
+                assertTrue("start under the fade", all().top >= topEdge + 23.dp)
+                assertTrue("start under the fade on arrival", start >= topEdge + 23.dp)
+            } else if (!last) {
+                assertTrue("end under the fade", all().bottom <= bottomEdge - 23.dp)
+            }
+        }
+    }
+
+    @Test
+    fun noteTallerThanItsSpaceScrolls() {
+        show(running().copy(psk = mapOf("NZ" to (1 to 2))), fontScale = 2f)
+        downTo("Countries")
+        press(Key.DirectionRight)
+        downTo("Location check")
+        press(Key.DirectionDown)
+        val note = rule.activity.getString(R.string.country_psk_howto)
+        assertFocusOn(note)
+        assertReadsToBothEnds(note, last = true)
+    }
+
+    /** With a message showing, the last note starts above the rail's top row, which is then below it for a focus search. */
+    @Test
+    fun downAtTheEndOfAPaneStaysInIt() {
+        show(running().copy(psk = mapOf("NZ" to (1 to 2)), notice = "Something happened"), fontScale = 2f)
+        downTo("Countries")
+        press(Key.DirectionRight)
+        val note = rule.activity.getString(R.string.country_psk_howto)
+        downTo(note)
+        repeat(8) {
+            press(Key.DirectionDown)
+            assertFocusOn(note)
+        }
+    }
+
+    @Test
+    fun longReleaseNotesScroll() {
+        val notes = (1..46).joinToString("\n") { "Change $it in this release, and what it means for you." }
+        show(running().let { it.copy(update = it.update.copy(available = "9.9.9", canInstall = true, notes = notes)) })
+        downTo("Diagnostics")
+        press(Key.DirectionRight)
+        downTo(notes)
+        assertReadsToBothEnds(notes)
+        // At the end, Down moves on.
+        repeat(20) { press(Key.DirectionDown) }
+        rule.onNode(isFocused()).assert(!hasText(notes))
     }
 
     @Test

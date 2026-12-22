@@ -3,8 +3,6 @@ package io.github.legogit007.tvrouter.ui
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
-import androidx.compose.foundation.gestures.animateScrollBy
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -114,11 +112,7 @@ internal fun LicencePane(licence: Licence, first: Landing, requester: FocusReque
         if (split) licence.paragraphs.flatMap { sentences(it, 250) } else licence.paragraphs
     }
 
-    /** Scrolls [direction] by half the text's height; less per repeat while the key is held, so it runs smoothly. */
-    fun scroll(direction: Int, held: Boolean) = scope.launch {
-        val half = direction * list.layoutInfo.viewportSize.height / 2f
-        if (held) list.scrollBy(half / 4) else list.animateScrollBy(half)
-    }
+    fun scroll(direction: Int, held: Boolean) = scope.launch { list.scrollText(direction, held) }
     Column(Modifier.fillMaxSize()) {
         PaneTitle(licence.shortTitle)
         Box(

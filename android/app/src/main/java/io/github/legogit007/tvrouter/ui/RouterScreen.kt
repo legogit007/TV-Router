@@ -43,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -565,7 +566,12 @@ internal fun RouterScreenContent(state: UiState, stats: () -> LiveStats, log: ()
                                 if (it.hasFocus) lastRight = true
                             }
                             .focusRequester(panel)
-                            .focusProperties { canFocus = parking }
+                            .focusProperties {
+                                canFocus = parking
+                                // Down past a pane's end stays there. With a tall last row
+                                // it could find the rail, whose lower rows are further down.
+                                onExit = { if (requestedFocusDirection == FocusDirection.Down) cancelFocusChange() }
+                            }
                             .focusTarget()
                     ) {
                         // Empty while Up/Down is held, as Leanback's browse screen is
