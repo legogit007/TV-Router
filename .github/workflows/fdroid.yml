@@ -129,6 +129,21 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
             "platforms;android-37.1" "build-tools;36.0.0" "ndk;$NDK_VERSION" > /dev/null
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          # Downloaded dependencies come from the next step instead.
+          gradle-home-cache-excludes: caches/modules-2
+      # The CI android job's downloaded dependencies, read but never written
+      # here: that job builds assembleRelease too, so its entry has every file
+      # this build needs, and Maven Central, which limits how much it serves
+      # to shared runners, isn't asked for them again.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            !~/.gradle/caches/modules-2/*.lock
+            !~/.gradle/caches/modules-2/gc.properties
+          key: gradle-modules-${{ runner.os }}-android-${{ hashFiles('android/gradle/verification-metadata.xml', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-modules-${{ runner.os }}-android-
       - name: Build
         run: scripts/build-golib.sh && cd android && ../scripts/gradle-ci.sh --no-daemon assembleRelease
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

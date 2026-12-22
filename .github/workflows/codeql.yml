@@ -14,8 +14,10 @@ on:
 
 permissions: {}
 
+# A newer change replaces a change's run. The weekly run is on main too, so it
+# gets a group of its own: it mustn't cancel the scan of a push to main.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'schedule' && 'schedule' || github.ref }}
   cancel-in-progress: true
 
 jobs:
