@@ -121,7 +121,12 @@ fun PrivacyCheck() = Screen(running(), start = Dest.Privacy)
 @PreviewTest
 @TvPreview
 @Composable
-fun Permissions() = Screen(running(), start = Dest.Permissions)
+fun Permissions() = Screen(running().copy(adJumpAccess = true, permissions = onePermissionOff), start = Dest.Permissions)
+
+private val onePermissionOff = listOf(
+    UiPermission("android.permission.POST_NOTIFICATIONS", granted = false, asksUser = true, onThisAndroid = true),
+    UiPermission("android.permission.INTERNET", granted = true, asksUser = false, onThisAndroid = true)
+)
 
 @PreviewTest
 @TvPreview
@@ -178,12 +183,13 @@ private fun running(): UiState {
         routingOn = true,
         phase = RoutingPhase.ON,
         vpnAllowed = true,
-        countries = listOf("NZ", "GB"),
+        countries = listOf("NZ", "GB", "JP"),
         spares = mapOf("NZ" to 1),
         apps = listOf(
             UiApp("com.example.news", "News Player", icon, country = "GB", blocked = false),
             UiApp("com.example.sport", "Sport Live", icon, country = "NZ", blocked = false, blockLevel = 2),
-            UiApp("com.example.music", "Music", icon, country = null, blocked = false, filteredHome = true)
+            UiApp("com.example.music", "Music", icon, country = null, blocked = false, filteredHome = true),
+            UiApp("com.example.anime", "Anime Now", icon, country = "JP", blocked = false)
         ),
         candidates = listOf(UiApp("com.example.films", "Films", icon, country = null, blocked = false)),
         speedResults = mapOf("GB" to "48 Mbit/s down, 12 Mbit/s up"),
@@ -234,7 +240,7 @@ private fun everyState(): UiState = running().let { s ->
 }
 
 private val sampleStats = LiveStats(
-    tunnels = mapOf("NZ" to 12L, "GB" to 30L),
+    tunnels = mapOf("NZ" to 12L, "GB" to 30L, "JP" to 20L),
     appSpeeds = mapOf("com.example.news" to Speed(4_200_000, 120_000, 52_000_000, 1_400_000)),
     countrySpeeds = mapOf("GB" to Speed(4_200_000, 120_000, 52_000_000, 1_400_000), "NZ" to Speed(1_900_000, 40_000, 9_000_000, 300_000)),
     blockedByPkg = mapOf("com.example.news" to 37L, "com.example.sport" to 12L),
@@ -245,7 +251,7 @@ private val sampleStats = LiveStats(
     dropped = 0
 )
 
-private val sampleLog = listOf("Routing on: 2 countries, 3 apps.", "GB: handshake 30 s ago.")
+private val sampleLog = listOf("Routing on: 3 countries, 4 apps.", "GB: handshake 30 s ago.")
 
 private object NoActions : UiActions {
     override fun toggleRouting() = Unit

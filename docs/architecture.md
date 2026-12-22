@@ -114,7 +114,7 @@ Inside `tvroute`:
 | Class                                     | Role                                                                                                                                                       |
 | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `RouterVpnService`                        | Builds the VPN interface, starts the Go router, and swaps the interface on route changes. The only writer of `RoutingState`                                |
-| `RoutingState`                            | A process-wide snapshot of what routing is doing, read by the screen, the adb provider, blocking, ad jump and the updater                                  |
+| `RoutingState`                            | A process-wide snapshot of what routing is doing, read by the screen, the adb provider, blocking and the updater                                           |
 | `MainActivity`, `RouterViewModel`, `ui/`  | The two-pane TV screen. The view model holds state and actions. The activity keeps only what needs an Activity: system dialogs, Settings and the lifecycle |
 | `ConfigStore`                             | Configs and spares, encrypted with AES-256-GCM under a Keystore key. The country code is bound in as associated data                                       |
 | `RouteStore`, `Settings`                  | App-to-country map (`routes.conf`) and switches (Preferences DataStore)                                                                                    |
@@ -122,7 +122,6 @@ Inside `tvroute`:
 | `PhoneImport`, `Backup`                   | Wrap `phonesend`. Nothing is stored until the user confirms on the TV                                                                                      |
 | `Blocking`                                | Blocking levels, lists, the allow list, signed and downloaded list updates                                                                                 |
 | `AutoStart`, `GuardService`               | Bring routing back after a reboot, an update or the process being killed                                                                                   |
-| `AdJump`                                  | Seeks past ads through YouTube's media session. Needs no VPN                                                                                               |
 | `LocalNetwork`, `Privacy`, `Permissions`  | Home-network exclusions, location-leak checks and the permissions pane                                                                                     |
 | `Updater`, `UpdateLogic`                  | In-app updates from immutable GitHub releases, checked before install                                                                                      |
 
