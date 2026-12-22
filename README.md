@@ -68,13 +68,13 @@
 ### On the TV, with Downloader
 
 1. Install *Downloader by AFTVnews* from the Play Store on the TV.
-2. Open it and enter this address in its *Home* box:
+2. Open it and enter the code **`3683030`** in its *Home* box. After a short
+   countdown it downloads the newest release. The code stands for this address,
+   which you can enter instead:
 
    ```
    https://github.com/legogit007/tv-router/releases/latest/download/tv-router.apk
    ```
-
-   <!-- TODO: once a release carries tv-router.apk, make a code for the address above at go.aftvnews.com and add it here as "Or enter the code NNNNN." A code can't be edited later. -->
 
 3. When Android asks, allow Downloader to install unknown apps, then choose
    *Install*.
