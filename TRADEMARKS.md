@@ -65,5 +65,6 @@ limited in time or scope, and applies only to the person or project named in it.
 
 TV Router isn't affiliated with, endorsed by or sponsored by Google, YouTube, any
 streaming service, any VPN provider, or the WireGuard project. Their names are
-used only to say what TV Router works with. "WireGuard" is a registered trademark
-of Jason A. Donenfeld.
+used only to say what TV Router works with. "WireGuard" and the "WireGuard" logo are
+registered trademarks of [Jason A. Donenfeld](https://www.wireguard.com/). Android is
+a trademark of Google LLC.

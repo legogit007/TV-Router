@@ -1,20 +1,34 @@
 package io.github.legogit007.tvrouter.ui
 
 import androidx.activity.ComponentActivity
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.legogit007.tvrouter.R
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -29,21 +43,44 @@ class RouterScreenTest {
     val rule = createAndroidComposeRule<ComponentActivity>()
 
     private val actions = RecordingActions()
+    private var state by mutableStateOf(UiState())
+    private var stats = LiveStats()
 
-    private fun show(state: UiState, content: @Composable () -> Unit = {}) = rule.setContent {
-        TvRouterTheme {
-            RouterScreen(state, { LiveStats() }, { emptyList() }, actions)
-            content()
+    private fun show(initial: UiState) {
+        state = initial
+        rule.setContent {
+            TvRouterTheme { RouterScreen(state, { stats }, { emptyList() }, actions) }
         }
+    }
+
+    private fun change(new: UiState) {
+        rule.runOnUiThread { state = new }
+        rule.waitForIdle()
     }
 
     /** Fails unless the focused control shows [text] (a row's title or its second line). */
     private fun assertFocusOn(text: String): SemanticsNodeInteraction = rule.onNode(isFocused()).assert(hasText(text)).assertIsDisplayed()
 
+    private fun assertPane(title: String) = rule.onNode(isHeading() and hasText(title)).assertIsDisplayed()
+
     @OptIn(ExperimentalTestApi::class)
     private fun press(key: Key) {
         rule.onRoot().performKeyInput { pressKey(key) }
         rule.waitForIdle()
+    }
+
+    private fun back() {
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        rule.waitForIdle()
+    }
+
+    /** Down until [text] has focus. */
+    private fun downTo(text: String) {
+        repeat(40) {
+            if (rule.onAllNodes(isFocused() and hasText(text)).fetchSemanticsNodes().isNotEmpty()) return
+            press(Key.DirectionDown)
+        }
+        fail("never reached $text")
     }
 
     @Test
@@ -53,25 +90,41 @@ class RouterScreenTest {
     }
 
     @Test
-    fun setUpTvStartsOnFirstApp() {
+    fun setUpTvStartsOnYourApps() {
         show(running())
-        assertFocusOn("News Player")
+        assertFocusOn("Your apps")
     }
 
     @Test
-    fun rightEntersPaneOnChosenCountryAndBackReturns() {
+    fun okOnAppOpensDetailAndBackReturnsToRow() {
         show(running())
         press(Key.DirectionRight)
-        assertFocusOn(countryName("GB"))
-        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
-        rule.waitForIdle()
         assertFocusOn("News Player")
+        press(Key.DirectionDown)
+        assertFocusOn("Sport Live")
+        press(Key.DirectionCenter)
+        assertPane("Sport Live")
+        assertFocusOn(countryName("NZ"))
+        back()
+        assertFocusOn("Sport Live")
+        back()
+        assertFocusOn("Your apps")
+        press(Key.DirectionRight)
+        assertFocusOn("Sport Live")
+    }
+
+    @Test
+    fun leftFromDetailReturnsToRail() {
+        show(running())
+        listOf(Key.DirectionRight, Key.DirectionCenter, Key.DirectionLeft).forEach(::press)
+        assertFocusOn("Your apps")
     }
 
     @Test
     fun selectInPanePicksCountry() {
         show(running())
-        press(Key.DirectionRight)
+        listOf(Key.DirectionRight, Key.DirectionCenter).forEach(::press)
+        assertFocusOn(countryName("GB"))
         // Options in order: Normal connection, then each country (NZ, GB).
         press(Key.DirectionUp)
         assertFocusOn(countryName("NZ"))
@@ -79,6 +132,239 @@ class RouterScreenTest {
         assertFocusOn("Normal connection")
         press(Key.DirectionCenter)
         assertEquals(listOf("setCountry com.example.news null"), actions.calls)
+    }
+
+    @Test
+    fun yourAppsWithNoAppsLandsOnAdd() {
+        show(running().copy(apps = emptyList()))
+        downTo("Your apps")
+        press(Key.DirectionRight)
+        assertFocusOn("Add an app")
+    }
+
+    @Test
+    fun addingAppLandsOnItsCountryList() {
+        show(running())
+        listOf(Key.DirectionRight, Key.DirectionUp).forEach(::press)
+        assertFocusOn("Add an app")
+        press(Key.DirectionCenter)
+        assertPane("Add an app")
+        assertFocusOn("Films")
+        press(Key.DirectionCenter)
+        assertEquals(listOf("addApp com.example.films"), actions.calls)
+        change(state.copy(apps = state.apps + state.candidates, candidates = emptyList()))
+        assertPane("Films")
+        assertFocusOn("Normal connection")
+        back()
+        assertFocusOn("Films")
+    }
+
+    @Test
+    fun removingAppLandsOnTheNextOne() {
+        show(running())
+        listOf(Key.DirectionRight, Key.DirectionCenter).forEach(::press)
+        downTo(rule.activity.getString(R.string.remove_from_list))
+        press(Key.DirectionCenter)
+        assertEquals(listOf("removeApp com.example.news"), actions.calls)
+        change(state.copy(apps = state.apps.drop(1)))
+        assertPane("Your apps")
+        assertFocusOn("Sport Live")
+    }
+
+    @Test
+    fun openAppThatDisappearsReturnsToList() {
+        show(running())
+        listOf(Key.DirectionRight, Key.DirectionDown, Key.DirectionCenter).forEach(::press)
+        assertPane("Sport Live")
+        change(state.copy(apps = state.apps.filter { it.label != "Sport Live" }))
+        assertPane("Your apps")
+        assertFocusOn("Music")
+    }
+
+    @Test
+    fun getStartedStepOpensItsPaneAndBackReturnsToItsRow() {
+        show(UiState(loaded = true))
+        listOf(Key.DirectionRight, Key.DirectionDown, Key.DirectionCenter).forEach(::press)
+        assertPane("Add an app")
+        back()
+        assertFocusOn("Add an app")
+        back()
+        assertFocusOn("Your apps")
+    }
+
+    /** Six countries: the chosen one starts below the bottom of the pane. */
+    @Test
+    fun openingAnAppLandsOnItsCountryHoweverFarDown() {
+        val s = running()
+        show(
+            s.copy(
+                countries = listOf("AU", "CA", "FR", "JP", "NZ", "US"),
+                apps = s.apps.map { it.copy(country = "US") }
+            )
+        )
+        listOf(Key.DirectionRight, Key.DirectionCenter).forEach(::press)
+        assertFocusOn(countryName("US"))
+    }
+
+    /** The message about a country that failed says to choose another one: that must not land on Normal connection. */
+    @Test
+    fun openingABlockedAppBelowAMessageLandsOnItsCountry() {
+        val s = running()
+        stats = LiveStats(blockedByPkg = s.apps.associate { it.pkg to 12L })
+        show(
+            s.copy(
+                apps = s.apps.map { if (it.country == "GB") it.copy(blocked = true) else it },
+                notice = rule.activity.getString(R.string.notice_countries_failed, "United Kingdom")
+            )
+        )
+        listOf(Key.DirectionRight, Key.DirectionCenter).forEach(::press)
+        assertPane("News Player")
+        assertFocusOn(countryName("GB"))
+    }
+
+    @Test
+    fun downFromAMessageStaysInTheAppsPane() {
+        show(running().copy(notice = "Something happened"))
+        listOf(Key.DirectionRight, Key.DirectionCenter).forEach(::press)
+        repeat(4) { press(Key.DirectionUp) }
+        assertFocusOn("Something happened")
+        press(Key.DirectionDown)
+        assertPane("News Player")
+        assertFocusOn("Normal connection")
+    }
+
+    @Test
+    fun backFromAddLandsOnAdd() {
+        show(running())
+        listOf(Key.DirectionRight, Key.DirectionUp, Key.DirectionCenter).forEach(::press)
+        assertFocusOn("Films")
+        back()
+        assertPane("Your apps")
+        assertFocusOn("Add an app")
+    }
+
+    @Test
+    fun backLandsOnAnAppAddedFarDownTheList() {
+        val s = running()
+        show(s.copy(apps = List(9) { s.apps[0].copy(pkg = "com.example.app$it", label = "App $it") }))
+        listOf(Key.DirectionRight, Key.DirectionUp, Key.DirectionCenter, Key.DirectionCenter).forEach(::press)
+        change(state.copy(apps = state.apps + s.candidates, candidates = emptyList()))
+        assertPane("Films")
+        back()
+        assertFocusOn("Films")
+    }
+
+    @Test
+    fun removingTheOnlyAppLandsOnAdd() {
+        val s = running()
+        show(s.copy(apps = s.apps.take(1)))
+        listOf(Key.DirectionRight, Key.DirectionCenter).forEach(::press)
+        downTo(rule.activity.getString(R.string.remove_from_list))
+        press(Key.DirectionCenter)
+        change(state.copy(apps = emptyList()))
+        assertPane("Your apps")
+        assertFocusOn("Add an app")
+    }
+
+    @Test
+    fun dismissingANoticeReturnsToTheAppsPane() {
+        show(running().copy(notice = "Something happened"))
+        listOf(Key.DirectionRight, Key.DirectionCenter).forEach(::press)
+        assertPane("News Player")
+        repeat(4) { press(Key.DirectionUp) }
+        assertFocusOn("Something happened")
+        press(Key.DirectionCenter)
+        change(state.copy(notice = null))
+        assertPane("News Player")
+        // The last row focus was on, on the way up.
+        assertFocusOn("Normal connection")
+    }
+
+    /** The second Back comes before the list it returns to is laid out. */
+    @Test
+    fun twoQuickBacksEndOnTheRail() {
+        show(running())
+        listOf(Key.DirectionRight, Key.DirectionCenter).forEach(::press)
+        rule.mainClock.autoAdvance = false
+        repeat(2) {
+            rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+            rule.mainClock.advanceTimeByFrame()
+        }
+        rule.mainClock.advanceTimeBy(1000)
+        rule.mainClock.autoAdvance = true
+        rule.waitForIdle()
+        assertFocusOn("Your apps")
+    }
+
+    /** Until routing has been turned on once, the last step stays in sight. */
+    @Test
+    fun getStartedStaysUntilRoutingHasBeenOn() {
+        show(running().copy(routingOn = false, phase = RoutingPhase.OFF, vpnAllowed = false))
+        assertFocusOn("Get started")
+        change(state.copy(routingOn = true, phase = RoutingPhase.ON, vpnAllowed = true))
+        rule.onAllNodesWithText("Get started").assertCountEquals(0)
+        assertFocusOn("Routing")
+    }
+
+    @Test
+    fun switchesAndChoicesSayTheirState() {
+        show(running())
+        press(Key.DirectionUp)
+        assertFocusOn("Routing").assertIsOn().assertIsSelected()
+        press(Key.DirectionRight)
+        assertFocusOn("Block ads and trackers").assertIsOn().assertIsSelected()
+        back()
+        listOf(Key.DirectionDown, Key.DirectionRight, Key.DirectionCenter).forEach(::press)
+        assertFocusOn(countryName("GB")).assertIsSelected()
+        press(Key.DirectionUp)
+        assertFocusOn(countryName("NZ")).assertIsNotSelected()
+    }
+
+    /** The server stopped answering: the app has no network, whatever routing says. */
+    @Test
+    fun appOnASilentServerDoesNotLookConnected() {
+        stats = LiveStats(notResponding = listOf("GB"))
+        show(running())
+        rule.onNode(hasContentDescription("News Player, routed via United Kingdom")).assertDoesNotExist()
+        rule.onNode(hasContentDescription("Sport Live, routed via New Zealand")).assertExists()
+        assertEquals("Routing on · 1 app without network", pillText(state, rule.activity.resources, listOf("GB")))
+    }
+
+    /** The line at the top of an app's pane follows the choice that has focus, and returns to the real one. */
+    @Test
+    fun routeIsAimedAtTheFocusedChoice() {
+        show(running())
+        listOf(Key.DirectionRight, Key.DirectionCenter).forEach(::press)
+        val gb = countryName("GB")
+        val nz = countryName("NZ")
+        rule.onAllNodesWithText(gb).assertCountEquals(2) // the line and its row
+        press(Key.DirectionUp)
+        rule.onAllNodesWithText(gb).assertCountEquals(1)
+        rule.onAllNodesWithText(nz).assertCountEquals(2)
+        assertEquals(emptyList<String>(), actions.calls)
+        press(Key.DirectionDown)
+        rule.onAllNodesWithText(gb).assertCountEquals(2)
+    }
+
+    /** A country whose tunnel never started isn't "Not in use" while an app is set to it. */
+    @Test
+    fun failedCountrySaysSo() {
+        val s = running()
+        stats = LiveStats(tunnels = mapOf("GB" to 5L))
+        show(s.copy(apps = s.apps.map { if (it.country == "NZ") it.copy(blocked = true) else it }))
+        press(Key.DirectionDown)
+        rule.onAllNodesWithText(rule.activity.getString(R.string.country_failed), substring = true).assertCountEquals(1)
+        rule.onAllNodesWithText(rule.activity.getString(R.string.country_unused), substring = true).assertCountEquals(0)
+    }
+
+    /** One app stopped by strict mode doesn't break the country's line while others on it still connect. */
+    @Test
+    fun countryLineBreaksOnlyWhenEveryAppOnItIsBlocked() {
+        val app = running().apps[0]
+        val private = app.copy(pkg = "com.example.other", blockedPrivacy = true)
+        fun group(vararg apps: UiApp) = routeGroups(apps.toList(), true, RoutingPhase.ON, emptyList()).single().state
+        assertEquals(RouteState.CONNECTED, group(private, app))
+        assertEquals(RouteState.BLOCKED_PRIVACY, group(private))
     }
 
     @Test
@@ -91,11 +377,84 @@ class RouterScreenTest {
     }
 
     @Test
-    fun downReachesEveryLeftRow() {
+    fun downReachesEveryRailRow() {
         show(running())
-        for (row in listOf("Sport Live", "Music", "Add an app", "Countries", "Privacy check", "Permissions", "Updates", "Diagnostics")) {
+        for (row in listOf("Countries", "Privacy check", "Permissions", "Diagnostics")) {
             press(Key.DirectionDown)
             assertFocusOn(row)
         }
+    }
+
+    /** Get started and a second line on every row that can have one: the most the rail ever holds. */
+    @Test
+    fun railFitsWithoutScrolling() {
+        val s = running()
+        show(
+            s.copy(
+                apps = s.apps.map { it.copy(country = null) },
+                update = s.update.copy(available = "0.22.0")
+            )
+        )
+        val bottom = rule.onRoot().getBoundsInRoot().bottom
+        for (row in listOf("Get started", "Routing", "Your apps", "Countries", "Privacy check", "Permissions", "Diagnostics")) {
+            val box = rule.onNode(hasClickAction() and hasText(row)).assertIsDisplayed().getBoundsInRoot()
+            assertTrue("$row ends at ${box.bottom} of $bottom", box.bottom <= bottom)
+        }
+    }
+
+    @Test
+    fun appRowReadsAsOnePhrase() {
+        show(running().copy(apps = listOf(running().apps[0], running().apps[1].copy(blocked = true))))
+        rule.onNode(hasContentDescription("News Player, routed via United Kingdom")).assertExists()
+        rule.onNode(hasContentDescription("Sport Live, Blocked · New Zealand isn’t connected")).assertExists()
+    }
+
+    @Test
+    fun countriesInUseComeFirstAndNameTheirApps() {
+        show(running().copy(countries = listOf("FR", "NZ", "GB")))
+        listOf(Key.DirectionDown, Key.DirectionRight).forEach(::press)
+        assertFocusOn(countryName("NZ"))
+        assertFocusOn("Used by Sport Live")
+        rule.onAllNodesWithText("In use").assertCountEquals(1)
+        press(Key.DirectionDown)
+        assertFocusOn(countryName("GB"))
+        press(Key.DirectionDown)
+        assertFocusOn(countryName("FR"))
+        press(Key.DirectionDown)
+        assertFocusOn("Back up with phone")
+    }
+
+    @Test
+    fun pillSaysWhatNeedsYou() {
+        val res = rule.activity.resources
+        val s = running()
+        val review = s.copy(privacy = s.privacy.copy(locationOn = true))
+        val blocked = s.apps.map { it.copy(blocked = true) }
+        assertEquals("Routing on", pillText(s, res))
+        assertEquals("Routing on · 1 to review", pillText(review, res))
+        assertEquals("2 apps without network · 1 to review", pillText(review.copy(apps = blocked), res))
+        assertEquals("Routing off", pillText(review.copy(routingOn = false, phase = RoutingPhase.OFF), res))
+    }
+
+    /** Lines draw when routing turns on, are whole at the end however fast it's toggled, and are whole at launch. */
+    @Test
+    fun linesDrawWhenRoutingTurnsOn() {
+        var phase by mutableStateOf(RoutingPhase.ON)
+        lateinit var reveal: RouteReveal
+        rule.setContent { reveal = rememberRouteReveal(true, phase) }
+        rule.waitForIdle()
+        assertEquals(1f, reveal.progress(0), 0f)
+        rule.mainClock.autoAdvance = false
+        fun to(p: RoutingPhase, ms: Long) {
+            rule.runOnUiThread { phase = p }
+            rule.mainClock.advanceTimeBy(ms)
+        }
+        to(RoutingPhase.OFF, 100)
+        to(RoutingPhase.ON, 150)
+        assertTrue(reveal.progress(0) in 0.01f..0.99f)
+        assertEquals(0f, reveal.progress(8), 0f)
+        to(RoutingPhase.OFF, 50)
+        to(RoutingPhase.ON, 1000)
+        assertEquals(1f, reveal.progress(8), 0f)
     }
 }

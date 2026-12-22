@@ -154,7 +154,7 @@ object Updater {
 
     /**
      * TV Router was first installed from F-Droid, which also offers each
-     * release, so the Updates pane says that installing from GitHub skips
+     * release, so the Updates group says that installing from GitHub skips
      * F-Droid's own checks.
      */
     fun fromFDroid(ctx: Context): Boolean = try {
@@ -505,7 +505,7 @@ object Updater {
                 c.responseCode
             } catch (e: IOException) {
                 c.disconnect()
-                throw IOException("couldn't reach GitHub (${e.javaClass.simpleName})", e)
+                throw IOException("couldn't reach GitHub (${e.javaClass.simpleName}); check the TV's internet and try again", e)
             }
             when (code) {
                 HttpURLConnection.HTTP_OK -> return c

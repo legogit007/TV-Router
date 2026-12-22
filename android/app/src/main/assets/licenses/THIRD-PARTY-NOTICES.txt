@@ -6,8 +6,8 @@ the licence shown; the full licence texts follow below.
 Component                                   Licence
 ------------------------------------------  -----------------------------
 Go standard library and runtime             BSD-3-Clause (The Go Authors)
-golang.org/x/crypto, x/net, x/sys, x/time,  BSD-3-Clause (The Go Authors)
-  x/mobile
+golang.org/x/crypto, x/exp, x/net, x/sys,   BSD-3-Clause (The Go Authors)
+  x/time, x/mobile
 filippo.io/age 1.4.0 (backup encryption)    BSD-3-Clause (The age Authors)
 filippo.io/hpke 0.4.0 (used by age)         BSD-3-Clause (The Go Authors)
 WireGuard-go (golang.zx2c4.com/wireguard)   MIT (WireGuard LLC)
@@ -15,13 +15,18 @@ gVisor network stack (gvisor.dev/gvisor)    Apache-2.0 (The gVisor Authors)
 google/btree                                Apache-2.0 (Google Inc.)
 AndroidX and Jetpack Compose libraries      Apache-2.0 (The Android Open
   (incl. Compose for TV, tv-material)         Source Project)
-Kotlin standard library, kotlinx.coroutines Apache-2.0 (JetBrains s.r.o.
-                                              and Kotlin contributors)
+Protocol Buffers (inside AndroidX DataStore) BSD-3-Clause (Google)
+Kotlin standard library, kotlinx.coroutines, Apache-2.0 (JetBrains s.r.o.
+  kotlinx.serialization, atomicfu,            and Kotlin contributors)
+  JetBrains annotations
+Okio (used by DataStore)                    Apache-2.0 (Square, Inc.)
+Guava ListenableFuture                      Apache-2.0 (The Guava Authors)
+JSpecify annotations                        Apache-2.0 (The JSpecify Authors)
 ZXing core 3.5.4 (QR codes)                 Apache-2.0 (ZXing authors)
 Material icons (add, check, checklist,      Apache-2.0 (Google LLC)
-  delete, flag, info, key, shield,
-  show_chart, speed, system_update_alt,
-  warning)
+  delete, flag, info, key, place, shield,
+  show_chart, smartphone, speed,
+  system_update_alt, warning)
 @noble/post-quantum 0.8.0, @noble/hashes     MIT (Paul Miller; @noble/ciphers
   2.5.1, @noble/ciphers 2.5.0, @noble/curves  also Thomas Pornin)
   2.5.0 (Send from phone page, bundled
@@ -31,8 +36,8 @@ HaGeZi DNS blocklists (bundled data)        GPL-3.0 (see blocklists/NOTICE.txt
                                               and licenses/GPL-3.0.txt)
 
 ==========================================================================
-BSD-3-Clause — Go standard library, golang.org/x/crypto, x/net, x/sys,
-x/time, x/mobile, filippo.io/hpke
+BSD-3-Clause — Go standard library, golang.org/x/crypto, x/exp, x/net,
+x/sys, x/time, x/mobile, filippo.io/hpke
 ==========================================================================
 
 Copyright 2009 The Go Authors.
@@ -123,6 +128,36 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ==========================================================================
+BSD-3-Clause — Protocol Buffers, inside AndroidX DataStore
+==========================================================================
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+    * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+    * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+    * Neither the name of the copyright holder nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+==========================================================================
 MIT — WireGuard-go
 Copyright (C) 2017-2025 WireGuard LLC. All Rights Reserved.
 ==========================================================================
@@ -176,8 +211,10 @@ THE SOFTWARE.
 ==========================================================================
 Apache-2.0 — gVisor (Copyright The gVisor Authors), google/btree
 (Copyright 2014 Google Inc.), AndroidX / Jetpack Compose (Copyright The
-Android Open Source Project), Kotlin and kotlinx.coroutines (Copyright
-JetBrains s.r.o. and Kotlin Programming Language contributors), ZXing
+Android Open Source Project), Kotlin, kotlinx and JetBrains annotations
+(Copyright JetBrains s.r.o. and Kotlin Programming Language contributors),
+Okio (Copyright Square, Inc.), Guava ListenableFuture (Copyright The Guava
+Authors), JSpecify (Copyright The JSpecify Authors), ZXing
 (Copyright ZXing authors), Material icons (Copyright Google LLC)
 ==========================================================================
 

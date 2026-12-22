@@ -12,7 +12,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIR="$ROOT/fastlane/metadata/android/en-US"
 REF="$ROOT/android/app/src/screenshotTestDefaultDebug/reference/io/github/legogit007/tvrouter/ui/ScreenPreviewsKt"
 # tvScreenshots/<n>.png is a copy of this preview's reference image.
-SHOTS=(RoutingOn AppDetail Countries PrivacyCheck SendFromPhone UpdateAvailable)
+SHOTS=(RoutingOn AppDetail Countries PrivacyCheck SendFromPhone YourApps)
 
 failed=0
 fail() { echo "$*" >&2; failed=1; }

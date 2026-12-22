@@ -100,9 +100,9 @@ before)
   kind=$(echo "$w" | sed -n 's/LaunchState: *//p' | tr '[:upper:]' '[:lower:]')
   if [ -n "$t" ]; then ok "${kind:-?} start ${t} ms (reference: about 650 ms cold start on a Google TV Streamer)"; else echo "  ? start time not reported"; fi
   sleep 3
-  echo "5. Routing pane text"
+  echo "5. Text on the first screen"
   if awake; then
-    s=$(screen_text | grep -iE "blocked|routing|blocking")
+    s=$(screen_text | grep -iE "routing|your apps|countries")
     if [ -n "$s" ]; then while IFS= read -r line; do echo "     $line"; done <<<"$s"; else bad "screen not readable"; fi
   else
     bad "TV is asleep, so the screen can't be read: turn the TV on and run $0 before again"
@@ -118,8 +118,8 @@ after)
   apps=$(routed_apps)
   echo "Routed apps (from Android): ${apps//$'\n'/ }"
   "$ADB" shell am start -n "$P/.MainActivity" >/dev/null 2>&1; sleep 4
-  echo "Blocked counts on the TV Router screen (Routing pane total; per-app on each app's pane):"
-  screen_text | tee "$OUT/screen.txt" | grep -E "Blocked: [0-9]|[0-9,]+ blocked" | sed 's/^/  /'
+  echo "Blocked counts on the TV Router screen (none unless the Routing pane or an app's pane was left open):"
+  screen_text | tee "$OUT/screen.txt" | grep -E "[0-9,]+ (ads? (and|or) trackers? )?blocked" | sed 's/^/  /'
   "$ADB" exec-out screencap -p > "$OUT/screen.png"
   m=$(memory)
   # With the screen open at 4K, graphics alone add ~40 MB; not comparable with "before".

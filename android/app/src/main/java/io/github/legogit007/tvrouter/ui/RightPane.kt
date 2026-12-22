@@ -1,18 +1,26 @@
 package io.github.legogit007.tvrouter.ui
 
 import android.text.format.DateUtils
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -27,18 +35,19 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.tv.material3.Icon
 import androidx.tv.material3.ListItem
 import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
-import androidx.tv.material3.RadioButton
 import androidx.tv.material3.Switch
 import androidx.tv.material3.Text
 import io.github.legogit007.tvrouter.AdJump
@@ -53,13 +62,19 @@ internal fun RightPane(
     dest: Dest,
     actions: UiActions,
     requester: FocusRequester,
+    reveal: RouteReveal,
+    appsList: LazyListState,
+    landOn: UiApp?,
+    onOpen: (Dest) -> Unit,
     onAdded: (String) -> Unit,
     onRemoved: (String) -> Unit,
-    onGoTo: (Dest) -> Unit
+    onGoTo: (Dest) -> Unit,
+    onLanding: (Landing) -> Unit
 ) {
-    // First entry lands on the chosen option (or the first row). Every pane
-    // attaches `first` to exactly one item, so entering never fails.
-    val first = remember { FocusRequester() }
+    // First entry lands on the chosen option (or the first row): every pane
+    // marks exactly one item with it.
+    val first = remember { Landing(if (dest == Dest.Apps) appsList else LazyListState()) }
+    SideEffect { onLanding(first) }
 
     // The focused row's explanation, shown in the pane's info strip. RightPane
     // is keyed by destination, so each pane starts with an empty one.
@@ -75,7 +90,8 @@ internal fun RightPane(
     var accessAsked by remember { mutableStateOf(false) }
     var enterAtAdJump by remember { mutableStateOf(false) }
     val adJumpRow = remember { FocusRequester() }
-    val list = Modifier.fillMaxSize().focusRequester(requester).focusRestorer(if (enterAtAdJump) adJumpRow else first)
+    val list = Modifier.fillMaxSize().focusRequester(requester).focusRestorer(if (enterAtAdJump) adJumpRow else first.requester)
+        .onFocusChanged { if (it.hasFocus) first.entered = true }
     // Diagnostics: only the number of log lines shown (up to 60) is read in its
     // list content, where a read of the log itself would rebuild every row of
     // the pane on each new line; each log row reads its own line. Derived
@@ -96,7 +112,7 @@ internal fun RightPane(
             val r = state.routingOn
             // Focus starts on the first step that isn't done.
             val firstTodo = listOf(c, a, r).indexOfFirst { !it }.coerceAtLeast(0)
-            PaneList(list, stringResource(R.string.get_started)) {
+            PaneList(list, first, stringResource(R.string.get_started)) {
                 item { PaneText(stringResource(R.string.get_started_intro)) }
                 item {
                     Step(
@@ -108,7 +124,7 @@ internal fun RightPane(
                         },
                         done = c,
                         onClick = actions::startPhoneImport,
-                        modifier = if (firstTodo == 0) Modifier.focusRequester(first) else Modifier
+                        modifier = if (firstTodo == 0) Modifier.landing(first) else Modifier
                     )
                 }
                 item {
@@ -121,7 +137,7 @@ internal fun RightPane(
                         },
                         done = a,
                         onClick = { onGoTo(state.apps.firstOrNull()?.let { Dest.App(it.pkg) } ?: Dest.Add) },
-                        modifier = if (firstTodo == 1) Modifier.focusRequester(first) else Modifier
+                        modifier = if (firstTodo == 1) Modifier.landing(first) else Modifier
                     )
                 }
                 item {
@@ -130,7 +146,7 @@ internal fun RightPane(
                         stringResource(if (r) R.string.step_routing_done else R.string.step_routing_todo),
                         done = r,
                         onClick = { if (!r) actions.toggleRouting() },
-                        modifier = if (firstTodo == 2) Modifier.focusRequester(first) else Modifier
+                        modifier = if (firstTodo == 2) Modifier.landing(first) else Modifier
                     )
                 }
             }
@@ -145,12 +161,28 @@ internal fun RightPane(
         // "If the settings in a group are closely related, you can add a group
         // heading"). Find new trackers moved to Diagnostics: it's read over adb
         // ("Settings that are not frequently used should be hidden").
-        Dest.Routing -> PaneList(list, stringResource(R.string.routing), info, stringResource(R.string.routing_summary)) {
+        Dest.Routing -> PaneList(
+            list,
+            first,
+            stringResource(R.string.routing),
+            info,
+            // Never promises protection that isn't on.
+            stringResource(
+                when (state.phase) {
+                    RoutingPhase.OFF -> R.string.routing_summary_off
+                    RoutingPhase.STARTING -> R.string.routing_summary_starting
+                    RoutingPhase.ON, RoutingPhase.UPDATING -> R.string.routing_summary
+                }
+            )
+        ) {
+            // This is where routing is turned on, so the routes are drawn here.
+            if (state.apps.isNotEmpty()) item(key = "routes") { RouteMap(state, stats, reveal) }
             item { SectionHeader(stringResource(R.string.routing_group_ads)) }
             item {
                 val total by rememberLive(stats) { it.blockedByPkg.values.sum() }
                 ListItem(
-                    selected = false,
+                    selected = state.blockingOn,
+                    colors = stateRowColors(),
                     onClick = actions::toggleBlocking,
                     headlineContent = { Text(stringResource(R.string.blocking)) },
                     supportingContent = when {
@@ -174,7 +206,9 @@ internal fun RightPane(
                     },
                     trailingContent = { Switch(checked = state.blockingOn, onCheckedChange = null) },
                     // Entering the pane lands on the first control rather than skipping past it.
-                    modifier = Modifier.focusRequester(first).info(info, stringResource(R.string.blocking_explainer))
+                    modifier = Modifier.switchRow(
+                        state.blockingOn
+                    ).landing(first).info(info, stringResource(R.string.blocking_explainer))
                 )
             }
             item {
@@ -197,13 +231,16 @@ internal fun RightPane(
                     else -> stringResource(R.string.auto_lists_waiting)
                 }
                 ListItem(
-                    selected = false,
+                    selected = state.autoListsOn && state.blockingOn,
+                    colors = stateRowColors(),
                     enabled = state.blockingOn,
                     onClick = actions::toggleAutoLists,
                     headlineContent = { Text(stringResource(R.string.auto_lists)) },
                     supportingContent = status?.let { { Text(it) } },
                     trailingContent = { Switch(checked = state.autoListsOn && state.blockingOn, onCheckedChange = null) },
-                    modifier = Modifier.info(info, stringResource(R.string.auto_lists_info))
+                    modifier = Modifier.switchRow(
+                        state.autoListsOn && state.blockingOn
+                    ).info(info, stringResource(R.string.auto_lists_info))
                 )
             }
             item {
@@ -245,9 +282,12 @@ internal fun RightPane(
                     )
                 }
                 ListItem(
-                    selected = false,
+                    selected = state.adJumpOn && state.adJumpAccess,
+                    colors = stateRowColors(),
                     onClick = actions::toggleAdJump,
-                    modifier = Modifier.focusRequester(adJumpRow).info(info, stringResource(R.string.adjump_explainer)),
+                    modifier = Modifier.switchRow(
+                        state.adJumpOn && state.adJumpAccess
+                    ).focusRequester(adJumpRow).info(info, stringResource(R.string.adjump_explainer)),
                     headlineContent = { Text(stringResource(R.string.adjump)) },
                     supportingContent = status?.let { { Text(it) } },
                     // The switch shows what will actually happen: on only with access.
@@ -286,19 +326,21 @@ internal fun RightPane(
                 items(allowedRows, key = { "allow:$it" }) { name ->
                     val on = name in state.allowed
                     ListItem(
-                        selected = false,
+                        selected = on,
+                        colors = stateRowColors(),
                         onClick = { actions.setAllowed(name, !on) },
                         headlineContent = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         supportingContent = if (on) null else ({ Text(stringResource(R.string.allowed_site_off)) }),
                         trailingContent = { Switch(checked = on, onCheckedChange = null) },
-                        modifier = Modifier.info(info, stringResource(R.string.allowed_site_info))
+                        modifier = Modifier.switchRow(on).info(info, stringResource(R.string.allowed_site_info))
                     )
                 }
             }
             item { SectionHeader(stringResource(R.string.routing_group_home)) }
             item {
                 ListItem(
-                    selected = false,
+                    selected = state.localDevices,
+                    colors = stateRowColors(),
                     enabled = state.localDevicesSupported,
                     onClick = actions::toggleLocalDevices,
                     headlineContent = { Text(stringResource(R.string.local_devices)) },
@@ -308,8 +350,35 @@ internal fun RightPane(
                         { Text(stringResource(R.string.local_devices_unsupported)) }
                     },
                     trailingContent = { Switch(checked = state.localDevices, onCheckedChange = null) },
-                    modifier = Modifier.info(info, stringResource(R.string.local_devices_explainer))
+                    modifier = Modifier.switchRow(state.localDevices).info(info, stringResource(R.string.local_devices_explainer))
                 )
+            }
+        }
+
+        // Add an app first, so it's found however long the list is; entering
+        // lands on the app you were last in, or the first one.
+        Dest.Apps -> {
+            PaneList(list, first, stringResource(R.string.your_apps)) {
+                item(key = "add") {
+                    ListItem(
+                        selected = false,
+                        onClick = { onOpen(Dest.Add) },
+                        headlineContent = { Text(stringResource(R.string.add_app)) },
+                        supportingContent = if (state.apps.isEmpty()) ({ Text(stringResource(R.string.add_first_app)) }) else null,
+                        leadingContent = { RowIcon(R.drawable.ic_add) },
+                        modifier = if (landOn == null) Modifier.landing(first) else Modifier
+                    )
+                }
+                itemsIndexed(state.apps, key = { _, app -> "app:" + app.pkg }, contentType = { _, _ -> "app" }) { i, app ->
+                    AppRow(
+                        app,
+                        state,
+                        stats,
+                        { reveal.progress(i) },
+                        onClick = { onOpen(Dest.App(app.pkg)) },
+                        if (app.pkg == landOn?.pkg) Modifier.landing(first) else Modifier
+                    )
+                }
             }
         }
 
@@ -323,14 +392,40 @@ internal fun RightPane(
             // headers, so the stats line no longer reads as part of "Connect
             // through" (Settings guidelines: "If the settings in a group
             // are closely related, you can add a group heading").
-            PaneList(list, app.label, info) {
-                // Live speed, traffic, blocked and jumped counts on one line.
-                if (state.routingOn && ((app.country != null && !app.blocked) || app.filteredHome)) {
+            val silent by rememberLive(stats) { it.notResponding }
+            val route = app.routeState(state.routingOn, state.phase, silent)
+            val traffic = state.routingOn && ((app.country != null && !app.blocked) || app.filteredHome)
+            val privacyBlock = route == RouteState.BLOCKED_PRIVACY
+            val options = listOf<String?>(null) + state.countries
+            var aim by remember { mutableStateOf<Aim?>(null) }
+            // Scrolled down to the chosen country, the route and its explanation are
+            // out of sight: the info strip says why it isn't connected.
+            val scrolled by remember { derivedStateOf { first.list.firstVisibleItemIndex > 0 } }
+            val why = if (scrolled && route.lineStyle() == LineStyle.BROKEN) routeHelp(app, route) else null
+            PaneList(list, first, app.label, info, why ?: stringResource(R.string.app_about)) {
+                item(key = "route") {
+                    val filtered = state.routingOn && state.blockingOn && (app.country != null || app.filteredHome)
+                    val blocked by rememberLive(stats, app.pkg) { it.blockedByPkg[app.pkg] ?: 0L }
+                    val count = if (filtered) blocked.coerceAtMost(Int.MAX_VALUE.toLong()).toInt() else 0
+                    AppRoute(app, route, aim, count) { reveal.progress(0) }
+                }
+                if (privacyBlock) {
+                    item(key = "access") {
+                        ListItem(
+                            selected = false,
+                            onClick = { actions.openAppSettings(app.pkg) },
+                            headlineContent = { Text(stringResource(R.string.route_privacy_fix)) },
+                            supportingContent = { Text(stringResource(R.string.opens_settings)) }
+                        )
+                    }
+                }
+                // Live speed, traffic and jumped ads on one line.
+                if (traffic) {
                     item {
                         val live by rememberLive(stats, app.pkg) {
-                            Triple(it.appSpeeds[app.pkg], it.blockedByPkg[app.pkg] ?: 0L, it.adJumped)
+                            it.appSpeeds[app.pkg] to it.adJumped
                         }
-                        val (sp, blocked, jumped) = live
+                        val (sp, jumped) = live
                         val parts = listOfNotNull(
                             if (sp == null) {
                                 stringResource(R.string.app_stats_none)
@@ -342,32 +437,39 @@ internal fun RightPane(
                                     formatBytes(sp.totalDown + sp.totalUp)
                                 )
                             },
-                            if (state.blockingOn) stringResource(R.string.app_stats_blocked, blocked) else null,
                             if (app.pkg in AdJump.SUPPORTED && state.adJumpOn && state.adJumpAccess) {
                                 stringResource(R.string.app_stats_jumped, jumped)
                             } else {
                                 null
                             }
                         )
-                        PaneText(parts.joinToString(" · "))
+                        PaneText(parts.joinToString(" · "), MaterialTheme.typography.bodyMedium.tabular())
                     }
                 }
                 item { SectionHeader(stringResource(R.string.connect_through)) }
-                val options = listOf<String?>(null) + state.countries
                 // Entering lands on the chosen option; on Normal connection if
-                // the chosen country is no longer in the list, so `first` is
-                // always attached and entering the pane never fails.
+                // the chosen country is no longer in the list, so there's always
+                // a row to land on.
                 val landOn = app.country.takeIf { it in options }
                 items(options, key = { it ?: "normal" }) { cc ->
                     val chosen = app.country == cc
                     ListItem(
-                        selected = false,
+                        selected = chosen,
+                        colors = stateRowColors(),
                         onClick = { actions.setCountry(app.pkg, cc) },
                         headlineContent = { Text(if (cc == null) stringResource(R.string.normal_connection) else countryName(cc)) },
                         // Selection shown by a radio icon, not colour alone (Lists guide).
                         // onClick = null: the row is the single focus/TalkBack target.
-                        trailingContent = { RadioButton(selected = chosen, onClick = null) },
-                        modifier = (if (cc == landOn) Modifier.focusRequester(first) else Modifier)
+                        trailingContent = { ChoiceMark(chosen) },
+                        modifier = (if (cc == landOn) Modifier.landing(first) else Modifier)
+                            .choiceRow()
+                            .onFocusChanged {
+                                if (it.isFocused) {
+                                    aim = Aim(cc)
+                                } else if (aim?.country == cc) {
+                                    aim = null
+                                }
+                            }
                             .info(info, if (cc == null) stringResource(R.string.normal_connection_info) else null)
                     )
                 }
@@ -389,11 +491,12 @@ internal fun RightPane(
                     items(levels, key = { "lvl" + it.first }) { (code, title, explain) ->
                         val text = stringResource(explain)
                         ListItem(
-                            selected = false,
+                            selected = app.blockLevel == code,
+                            colors = stateRowColors(),
                             onClick = { actions.setBlockLevel(app.pkg, code) },
                             headlineContent = { Text(stringResource(title)) },
-                            trailingContent = { RadioButton(selected = app.blockLevel == code, onClick = null) },
-                            modifier = Modifier.info(
+                            trailingContent = { ChoiceMark(app.blockLevel == code) },
+                            modifier = Modifier.choiceRow().info(
                                 info,
                                 if (home && code != 0) text + " " + stringResource(R.string.app_blocking_home_note) else text
                             )
@@ -420,7 +523,7 @@ internal fun RightPane(
                                         }
                                     )
                                 },
-                                leadingContent = { Icon(painterResource(R.drawable.ic_warning), contentDescription = null) },
+                                leadingContent = { RowIcon(R.drawable.ic_warning) },
                                 modifier = Modifier.info(info, stringResource(R.string.app_pause_info))
                             )
                         }
@@ -435,7 +538,8 @@ internal fun RightPane(
                             val parent = allowedParent(site.name, state.allowed)
                             val exact = site.name in state.allowed
                             ListItem(
-                                selected = false,
+                                selected = exact || parent != null,
+                                colors = stateRowColors(),
                                 // Allowed through a parent name: that switch is on the Routing pane.
                                 enabled = exact || parent == null,
                                 onClick = { actions.setAllowed(site.name, !exact) },
@@ -456,7 +560,9 @@ internal fun RightPane(
                                     )
                                 },
                                 trailingContent = { Switch(checked = exact || parent != null, onCheckedChange = null) },
-                                modifier = Modifier.info(info, stringResource(R.string.blocked_site_info))
+                                modifier = Modifier.switchRow(
+                                    exact || parent != null
+                                ).info(info, stringResource(R.string.blocked_site_info))
                             )
                         }
                     }
@@ -467,15 +573,14 @@ internal fun RightPane(
                         selected = false,
                         onClick = { onRemoved(app.pkg) },
                         headlineContent = { Text(stringResource(R.string.remove_from_list)) },
-                        leadingContent = { Icon(painterResource(R.drawable.ic_delete), contentDescription = null) },
+                        leadingContent = { RowIcon(R.drawable.ic_delete) },
                         modifier = Modifier.info(info, stringResource(R.string.remove_info))
                     )
                 }
             }
         }
 
-        Dest.Add -> PaneList(list, stringResource(R.string.add_app), info) {
-            item { PaneText(stringResource(R.string.add_app_hint)) }
+        Dest.Add -> PaneList(list, first, stringResource(R.string.add_app), info, stringResource(R.string.add_app_hint)) {
             if (state.candidates.isEmpty()) item { PaneText(stringResource(R.string.add_app_empty)) }
             items(state.candidates, key = { it.pkg }) { app ->
                 ListItem(
@@ -483,7 +588,7 @@ internal fun RightPane(
                     onClick = { onAdded(app.pkg) },
                     headlineContent = { Text(app.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     leadingContent = { AppIcon(app.icon) },
-                    modifier = if (app == state.candidates.first()) Modifier.focusRequester(first) else Modifier
+                    modifier = if (app == state.candidates.first()) Modifier.landing(first) else Modifier
                 )
             }
             // Last, so focus still lands on the first app as before; with no
@@ -501,14 +606,16 @@ internal fun RightPane(
                     }
                 }
                 ListItem(
-                    selected = false,
+                    selected = state.showAllApps,
+                    colors = stateRowColors(),
                     onClick = actions::toggleShowAllApps,
                     headlineContent = { Text(stringResource(R.string.show_all_apps)) },
                     supportingContent = {
                         Text(stringResource(if (state.showAllApps) R.string.show_all_apps_on else R.string.show_all_apps_off))
                     },
                     trailingContent = { Switch(checked = state.showAllApps, onCheckedChange = null) },
-                    modifier = (if (state.candidates.isEmpty()) Modifier.focusRequester(first) else Modifier)
+                    modifier = (if (state.candidates.isEmpty()) Modifier.landing(first) else Modifier)
+                        .switchRow(state.showAllApps)
                         .bringIntoViewRequester(bring)
                         .onFocusChanged { focused = it.isFocused }
                         .info(info, stringResource(R.string.show_all_apps_info))
@@ -516,27 +623,44 @@ internal fun RightPane(
             }
         }
 
-        Dest.Countries -> PaneList(list, stringResource(R.string.countries), info) {
-            if (state.countries.isEmpty()) item { PaneText(stringResource(R.string.countries_empty)) }
-            item {
+        // Countries in use before unused, then the tools.
+        Dest.Countries -> PaneList(list, first, stringResource(R.string.countries), info, stringResource(R.string.countries_about)) {
+            // First, as Add an app is in Your apps; entering lands on the first country, or here while there is none.
+            item(key = "add") {
                 ListItem(
                     selected = false,
                     onClick = actions::startPhoneImport,
-                    headlineContent = { Text(stringResource(R.string.phone_send)) },
-                    supportingContent = { Text(stringResource(R.string.phone_send_hint)) },
-                    leadingContent = { Icon(painterResource(R.drawable.ic_add), contentDescription = null) },
-                    // Entering lands here, the pane's first control, rather
-                    // than on a country's status row.
-                    modifier = Modifier.focusRequester(first).info(info, stringResource(R.string.phone_send_info))
+                    headlineContent = { Text(stringResource(R.string.add_country)) },
+                    supportingContent = { Text(stringResource(R.string.add_country_hint)) },
+                    leadingContent = { RowIcon(R.drawable.ic_add) },
+                    modifier = (if (state.countries.isEmpty()) Modifier.landing(first) else Modifier)
+                        .info(info, stringResource(R.string.phone_send_info))
                 )
             }
+            val users = state.apps.groupBy { it.country }
+            val (used, unused) = state.countries.partition { it in users }
+            val firstCountry = (used + unused).firstOrNull()
+            for ((title, group) in listOf(R.string.countries_in_use to used, R.string.countries_not_used to unused)) {
+                if (group.isEmpty()) continue
+                item(key = title) { SectionHeader(stringResource(title)) }
+                items(group, key = { it }, contentType = { "country" }) { cc ->
+                    CountryRow(
+                        cc,
+                        users[cc].orEmpty(),
+                        state,
+                        stats,
+                        if (cc == firstCountry) Modifier.landing(first) else Modifier
+                    )
+                }
+            }
+            item { SectionHeader(stringResource(R.string.tools)) }
             item {
                 ListItem(
                     selected = false,
                     onClick = actions::startPhoneBackup,
                     headlineContent = { Text(stringResource(R.string.backup_phone)) },
                     supportingContent = { Text(stringResource(R.string.backup_phone_hint)) },
-                    leadingContent = { Icon(painterResource(R.drawable.ic_key), contentDescription = null) },
+                    leadingContent = { RowIcon(R.drawable.ic_phone) },
                     modifier = Modifier.info(info, stringResource(R.string.backup_phone_info))
                 )
             }
@@ -547,25 +671,28 @@ internal fun RightPane(
                         selected = false,
                         onClick = actions::testSpeed,
                         headlineContent = { Text(stringResource(R.string.speed_test)) },
-                        supportingContent = {
-                            Text(stringResource(if (state.speedTesting) R.string.speed_testing else R.string.speed_test_hint))
+                        supportingContent = when {
+                            state.speedTesting -> ({ Text(stringResource(R.string.speed_testing)) })
+                            state.routingOn -> ({ Text(stringResource(R.string.speed_test_hint)) })
+                            else -> null
                         },
-                        leadingContent = { Icon(painterResource(R.drawable.ic_speed), contentDescription = null) },
+                        leadingContent = { RowIcon(R.drawable.ic_speed) },
                         modifier = Modifier.info(info, stringResource(R.string.speed_test_info))
                     )
                 }
             }
             item {
                 ListItem(
-                    selected = false,
+                    selected = state.locationOn,
+                    colors = stateRowColors(),
                     onClick = actions::toggleLocationCheck,
                     headlineContent = { Text(stringResource(R.string.location_check)) },
                     supportingContent = {
                         Text(stringResource(if (state.locationOn) R.string.location_check_on else R.string.location_check_off))
                     },
-                    leadingContent = { Icon(painterResource(R.drawable.ic_flag), contentDescription = null) },
+                    leadingContent = { RowIcon(R.drawable.ic_location) },
                     trailingContent = { Switch(checked = state.locationOn, onCheckedChange = null) },
-                    modifier = Modifier.info(info, stringResource(R.string.location_check_info))
+                    modifier = Modifier.switchRow(state.locationOn).info(info, stringResource(R.string.location_check_info))
                 )
             }
             if (state.locationOn && state.countries.isNotEmpty()) {
@@ -596,84 +723,6 @@ internal fun RightPane(
                     )
                 }
             }
-            items(state.countries, key = { it }) { cc ->
-                // Shown: whether a handshake is still awaited (not its age),
-                // whether the server stopped answering, and the download speed
-                // from 1 kbit/s, as formatted text.
-                val live by rememberLive(stats, cc) { s ->
-                    Triple(s.tunnels[cc]?.let { it < 0 }, cc in s.notResponding, s.countrySpeeds[cc].shownDown())
-                }
-                val (waiting, down, liveSpeed) = live
-                val inUse by rememberLive(stats, cc) { it.onSpare[cc] }
-                val spareCount = state.spares[cc] ?: 0
-                // One short status; handshake ages are in Diagnostics › Routing
-                // status. Live download speed only when there is traffic;
-                // last speed test result.
-                val base = when {
-                    !state.routingOn -> stringResource(R.string.country_routing_off)
-
-                    waiting == null -> stringResource(R.string.country_unused)
-
-                    // Before "waiting": a tunnel that never got a handshake while
-                    // sending is not waiting for traffic, it isn't answered.
-                    down -> stringResource(R.string.country_not_responding)
-
-                    waiting -> stringResource(R.string.country_waiting)
-
-                    liveSpeed != null -> stringResource(R.string.country_live, liveSpeed)
-
-                    else -> stringResource(R.string.country_connected_short)
-                }
-                val spareInUse = inUse
-                val withSpares = when {
-                    // Config 2 is the first spare.
-                    state.routingOn && spareInUse != null -> stringResource(R.string.country_on_spare, base, spareInUse - 1, spareCount)
-
-                    spareCount > 0 -> pluralStringResource(R.plurals.country_spares, spareCount, base, spareCount)
-
-                    else -> base
-                }
-                val (withPsk, total) = state.psk[cc] ?: (0 to 0)
-                val quantumLine = pskLine(withPsk, total)
-                val withPskNote = if (quantumLine?.resistant == true) {
-                    stringResource(R.string.country_quantum_resistant, withSpares)
-                } else {
-                    withSpares
-                }
-                val status = state.speedResults[cc]?.let { stringResource(R.string.country_last_test, withPskNote, it) } ?: withPskNote
-                // Status only, nothing to press: a status row (see Readable),
-                // not a button that does nothing.
-                Readable {
-                    Column {
-                        Text(countryName(cc), style = MaterialTheme.typography.titleMedium)
-                        // Red, with words, when the server doesn't answer (Color on
-                        // TV: "Avoid relying solely on color"); Readable gives a
-                        // focused row inverseOnSurface, where the plain colour stays.
-                        val focusedRow = LocalContentColor.current == MaterialTheme.colorScheme.inverseOnSurface
-                        Text(
-                            status,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (down) statusError(focusedRow) else Color.Unspecified
-                        )
-                        if (quantumLine != null && !quantumLine.resistant) {
-                            Text(
-                                if (quantumLine.total == 1) {
-                                    stringResource(R.string.country_psk_missing_single)
-                                } else {
-                                    pluralStringResource(
-                                        R.plurals.country_psk_missing,
-                                        quantumLine.missing,
-                                        quantumLine.missing,
-                                        quantumLine.total
-                                    )
-                                },
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                        if (state.locationOn) state.locations[cc]?.let { LocationLines(it, focusedRow) }
-                    }
-                }
-            }
             // The adb route is the empty state's how-to; once a country exists
             // it moves to Diagnostics › How it works.
             if (state.countries.isEmpty()) addCountryHowTo()
@@ -691,75 +740,257 @@ internal fun RightPane(
 
         Dest.Permissions -> PermissionsPane(state, first, list, info)
 
-        Dest.Updates -> UpdatesPane(state.update, actions, first, list, info)
-
-        // Tools first, then How it works as titled topics (each says what it's
+        // Updates first, then the tools, then How it works as titled topics (each says what it's
         // about; 0.17.8), then the log. What each setting does is no longer
         // repeated here: it's in the info strip on the setting itself.
-        Dest.Diagnostics -> PaneList(list, stringResource(R.string.diagnostics), info) {
-            item {
-                ListItem(
-                    selected = false,
-                    onClick = actions::routingStatus,
-                    headlineContent = { Text(stringResource(R.string.routing_status)) },
-                    supportingContent = { Text(stringResource(R.string.routing_status_hint)) },
-                    modifier = Modifier.focusRequester(first).info(info, stringResource(R.string.routing_status_info))
-                )
-            }
-            item {
-                ListItem(
-                    selected = false,
-                    onClick = actions::checkExitIps,
-                    headlineContent = { Text(stringResource(R.string.check_exit_ips)) },
-                    supportingContent = { Text(stringResource(R.string.check_exit_ips_hint)) },
-                    modifier = Modifier.info(info, stringResource(R.string.check_exit_ips_info))
-                )
-            }
-            item { FinderRow(state, stats, actions, info) }
-            item {
-                ListItem(
-                    selected = false,
-                    onClick = actions::clearLog,
-                    headlineContent = { Text(stringResource(R.string.clear_log)) }
-                )
-            }
-            item { SectionHeader(stringResource(R.string.how_it_works)) }
-            item {
-                Topic(
-                    stringResource(R.string.routing),
-                    stringResource(R.string.routing_explainer),
-                    stringResource(R.string.routing_leak_rule)
-                )
-            }
-            item { Topic(stringResource(R.string.topic_restart), stringResource(R.string.auto_restart_note)) }
-            if (state.lists.hagezi.isNotEmpty()) {
+        Dest.Diagnostics -> {
+            val updates = updatesGroup(state.update, actions, first, info)
+            PaneList(list, first, stringResource(R.string.diagnostics), info, stringResource(R.string.diagnostics_about)) {
+                updates()
+                item { SectionHeader(stringResource(R.string.tools)) }
                 item {
-                    val l = state.lists
-                    Topic(
-                        stringResource(R.string.topic_lists),
-                        stringResource(
-                            R.string.blocking_lists,
-                            l.hagezi,
-                            stringResource(if (l.hageziUpdated) R.string.lists_updated else R.string.lists_builtin),
-                            l.own,
-                            stringResource(if (l.ownUpdated) R.string.lists_updated else R.string.lists_builtin)
-                        )
+                    ListItem(
+                        selected = false,
+                        onClick = actions::routingStatus,
+                        headlineContent = { Text(stringResource(R.string.routing_status)) },
+                        supportingContent = { Text(stringResource(R.string.routing_status_hint)) },
+                        modifier = Modifier.info(info, stringResource(R.string.routing_status_info))
                     )
                 }
+                item {
+                    ListItem(
+                        selected = false,
+                        onClick = actions::checkExitIps,
+                        headlineContent = { Text(stringResource(R.string.check_exit_ips)) },
+                        supportingContent = if (state.routingOn) ({ Text(stringResource(R.string.check_exit_ips_hint)) }) else null,
+                        modifier = Modifier.info(info, stringResource(R.string.check_exit_ips_info))
+                    )
+                }
+                item { FinderRow(state, stats, actions, info) }
+                item {
+                    ListItem(
+                        selected = false,
+                        onClick = actions::clearLog,
+                        headlineContent = { Text(stringResource(R.string.clear_log)) }
+                    )
+                }
+                item { SectionHeader(stringResource(R.string.how_it_works)) }
+                item {
+                    Topic(
+                        stringResource(R.string.routing),
+                        stringResource(R.string.routing_explainer),
+                        stringResource(R.string.routing_leak_rule)
+                    )
+                }
+                item { Topic(stringResource(R.string.topic_restart), stringResource(R.string.auto_restart_note)) }
+                if (state.lists.hagezi.isNotEmpty()) {
+                    item {
+                        val l = state.lists
+                        Topic(
+                            stringResource(R.string.topic_lists),
+                            stringResource(
+                                R.string.blocking_lists,
+                                l.hagezi,
+                                stringResource(if (l.hageziUpdated) R.string.lists_updated else R.string.lists_builtin),
+                                l.own,
+                                stringResource(if (l.ownUpdated) R.string.lists_updated else R.string.lists_builtin)
+                            )
+                        )
+                    }
+                }
+                item { Topic(stringResource(R.string.topic_vpn_address), stringResource(R.string.privacy_exit)) }
+                item { Topic(stringResource(R.string.topic_not_covered), stringResource(R.string.privacy_escapes)) }
+                item { Topic(stringResource(R.string.topic_accounts), stringResource(R.string.privacy_accounts)) }
+                addCountryHowTo()
+                item { SectionHeader(stringResource(R.string.log_header)) }
+                if (logCount == 0) item { ReadableText(stringResource(R.string.log_empty), reference = true) }
+                // Newest first. Each line can take focus while the pane is longer
+                // than the screen, so the D-pad scrolls through the whole log.
+                items(logCount) { i ->
+                    // A row may read once more after Clear log, before the list drops it.
+                    val line by rememberLive(log, i) { it.newestFirst(i) }
+                    ReadableText(line, mono = true, reference = true)
+                }
             }
-            item { Topic(stringResource(R.string.topic_vpn_address), stringResource(R.string.privacy_exit)) }
-            item { Topic(stringResource(R.string.topic_not_covered), stringResource(R.string.privacy_escapes)) }
-            item { Topic(stringResource(R.string.topic_accounts), stringResource(R.string.privacy_accounts)) }
-            addCountryHowTo()
-            item { SectionHeader(stringResource(R.string.log_header)) }
-            if (logCount == 0) item { ReadableText(stringResource(R.string.log_empty), reference = true) }
-            // Newest first. Each line can take focus while the pane is longer
-            // than the screen, so the D-pad scrolls through the whole log.
-            items(logCount) { i ->
-                // A row may read once more after Clear log, before the list drops it.
-                val line by rememberLive(log, i) { it.newestFirst(i) }
-                ReadableText(line, mono = true, reference = true)
+        }
+    }
+}
+
+/**
+ * One country: its code, name, the apps using it and its status. Status only,
+ * nothing to press: a status row (see Readable).
+ */
+@Composable
+private fun CountryRow(cc: String, apps: List<UiApp>, state: UiState, stats: () -> LiveStats, modifier: Modifier) {
+    // Shown: whether a handshake is still awaited (not its age),
+    // whether the server stopped answering, and the download speed
+    // from 1 kbit/s, as formatted text.
+    val live by rememberLive(stats, cc) { s ->
+        Triple(s.tunnels[cc]?.let { it < 0 }, cc in s.notResponding, s.countrySpeeds[cc].shownDown())
+    }
+    val (waiting, down, liveSpeed) = live
+    val inUse by rememberLive(stats, cc) { it.onSpare[cc] }
+    val spareCount = state.spares[cc] ?: 0
+    // Its tunnel never started, so its apps are blocked.
+    val failed = state.routingOn && waiting == null && apps.any { it.blocked }
+    // One short status; handshake ages are in Diagnostics › Routing
+    // status. Live download speed only when there is traffic;
+    // last speed test result.
+    val base = when {
+        !state.routingOn -> stringResource(R.string.country_routing_off)
+
+        failed -> stringResource(R.string.country_failed)
+
+        waiting == null -> stringResource(R.string.country_unused)
+
+        // Before "waiting": a tunnel that never got a handshake while
+        // sending is not waiting for traffic, it isn't answered.
+        down -> stringResource(R.string.country_not_responding)
+
+        waiting -> stringResource(R.string.country_waiting)
+
+        liveSpeed != null -> stringResource(R.string.country_live, liveSpeed)
+
+        else -> stringResource(R.string.country_connected_short)
+    }
+    val spareInUse = inUse
+    val withSpares = when {
+        // Config 2 is the first spare.
+        state.routingOn && spareInUse != null -> stringResource(R.string.country_on_spare, base, spareInUse - 1, spareCount)
+
+        spareCount > 0 -> pluralStringResource(R.plurals.country_spares, spareCount, base, spareCount)
+
+        else -> base
+    }
+    val (withPsk, total) = state.psk[cc] ?: (0 to 0)
+    val quantumLine = pskLine(withPsk, total)
+    val withPskNote = if (quantumLine?.resistant == true) {
+        stringResource(R.string.country_quantum_resistant, withSpares)
+    } else {
+        withSpares
+    }
+    val status = state.speedResults[cc]?.let { stringResource(R.string.country_last_test, withPskNote, it) } ?: withPskNote
+    // Status only, nothing to press: a status row (see Readable),
+    // not a button that does nothing.
+    Readable(modifier) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val focusedRow = LocalContentColor.current == MaterialTheme.colorScheme.inverseOnSurface
+            val chip = when {
+                focusedRow -> LocalContentColor.current
+                down || failed -> MaterialTheme.colorScheme.error
+                state.routingOn && apps.isNotEmpty() -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
             }
+            CountryChip(cc, chip, focusedRow)
+            Column {
+                Text(
+                    countryName(cc),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (focusedRow) Color.Unspecified else MaterialTheme.colorScheme.onSurface
+                )
+                if (apps.isNotEmpty()) {
+                    Text(
+                        stringResource(R.string.country_used_by, apps.joinToString(", ") { it.label }),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+                // Red, with words, when the server doesn't answer (Color on
+                // TV: "Avoid relying solely on color"); Readable gives a
+                // focused row inverseOnSurface, where the plain colour stays.
+                Text(
+                    status,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (down || failed) statusError(focusedRow) else Color.Unspecified
+                )
+                if (quantumLine != null && !quantumLine.resistant) {
+                    Text(
+                        if (quantumLine.total == 1) {
+                            stringResource(R.string.country_psk_missing_single)
+                        } else {
+                            pluralStringResource(
+                                R.plurals.country_psk_missing,
+                                quantumLine.missing,
+                                quantumLine.missing,
+                                quantumLine.total
+                            )
+                        },
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+                if (state.locationOn) state.locations[cc]?.let { LocationLines(it, focusedRow) }
+            }
+        }
+    }
+}
+
+/** An app in Your apps: what it's doing on the left, its route and where it goes on the right. */
+@Composable
+private fun AppRow(app: UiApp, state: UiState, stats: () -> LiveStats, progress: () -> Float, onClick: () -> Unit, modifier: Modifier) {
+    val silent by rememberLive(stats) { it.notResponding }
+    val route = app.routeState(state.routingOn, state.phase, silent)
+    // Shown only from 1 kbit/s, as formatted text, so the row recomposes when that text changes and not on every tick.
+    val speed = rememberLive(stats, app.pkg) { it.appSpeeds[app.pkg].shownDown() }.value
+        .takeIf { route == RouteState.CONNECTED || (route == RouteState.NORMAL && app.filteredHome && state.routingOn) }
+    val problem = route.lineStyle() == LineStyle.BROKEN
+    // The tunnel is up but hasn't been needed yet, so nothing has proved the server answers.
+    val unused by rememberLive(stats, app.country) { it.tunnels[app.country].let { age -> age != null && age < 0 } }
+    val idle = unused && route == RouteState.CONNECTED
+    val description = appRowDescription(app, route, speed, idle)
+    val open = stringResource(R.string.open_action)
+    var focused by remember { mutableStateOf(false) }
+    ListItem(
+        selected = false,
+        onClick = onClick,
+        headlineContent = { Text(app.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        supportingContent = {
+            val style = MaterialTheme.typography.bodyMedium.tabular()
+            val measurer = rememberTextMeasurer()
+            val density = LocalDensity.current
+            val lineHeight = remember(measurer, style, density) { with(density) { measurer.measure("0", style).size.height.toDp() } }
+            Text(
+                when {
+                    route == RouteState.CONNECTED && speed != null -> "↓ $speed"
+                    idle -> stringResource(R.string.country_waiting)
+                    else -> routeWords(route, app.filteredHome)
+                },
+                style = style,
+                // A blocked app needs you: error colour on top of the words and
+                // the broken line. The whole reason is in the app's own pane.
+                maxLines = if (LocalDensity.current.fontScale > 1.3f) 2 else 1,
+                overflow = TextOverflow.Ellipsis,
+                color = if (problem) statusError(focused) else Color.Unspecified,
+                // The arrow comes from a taller font. Held to the height of
+                // plain text, the row doesn't move when traffic starts or stops.
+                modifier = if (speed == null) {
+                    Modifier
+                } else {
+                    Modifier.height(lineHeight).wrapContentHeight(unbounded = true)
+                }
+            )
+        },
+        leadingContent = { AppIcon(app.icon) },
+        trailingContent = app.country?.let { { RouteLineCompact(it, route, focused, progress) } },
+        modifier = modifier
+            .semantics(mergeDescendants = true) {
+                contentDescription = description
+                onClick(label = open, action = null)
+            }
+            .onFocusChanged { focused = it.isFocused }
+    )
+}
+
+/** An app's route at the top of its pane. A focus stop only with a screen reader on, as [PaneText] is. */
+@Composable
+private fun AppRoute(app: UiApp, route: RouteState, aim: Aim?, trackersBlocked: Int, progress: () -> Float) {
+    if (LocalScreenReader.current) {
+        Readable {
+            val focused = LocalContentColor.current == MaterialTheme.colorScheme.inverseOnSurface
+            // Always the real route here: it's read as a fact, not seen next to the choice.
+            RouteLineDetail(app, route, null, trackersBlocked, focused, progress)
+        }
+    } else {
+        Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+            RouteLineDetail(app, route, aim, trackersBlocked, focused = false, progress)
         }
     }
 }
@@ -850,13 +1081,14 @@ private fun FinderRow(state: UiState, stats: () -> LiveStats, actions: UiActions
         else -> pluralStringResource(R.plurals.finder_on, found.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), found)
     }
     ListItem(
-        selected = false,
+        selected = state.finderOn && state.blockingOn,
+        colors = stateRowColors(),
         enabled = state.blockingOn,
         onClick = actions::toggleFinder,
         headlineContent = { Text(stringResource(R.string.finder)) },
         supportingContent = status?.let { { Text(it) } },
         trailingContent = { Switch(checked = state.finderOn && state.blockingOn, onCheckedChange = null) },
-        modifier = Modifier.info(
+        modifier = Modifier.switchRow(state.finderOn && state.blockingOn).info(
             info,
             stringResource(R.string.finder_explainer, stringResource(R.string.finder_read_cmd, importAuthority()))
         )

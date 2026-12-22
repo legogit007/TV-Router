@@ -3,6 +3,7 @@ package io.github.legogit007.tvrouter.ui
 import android.graphics.Bitmap
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
@@ -27,7 +28,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -68,9 +68,13 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -81,8 +85,12 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Icon
 import androidx.tv.material3.ListItem
+import androidx.tv.material3.ListItemColors
+import androidx.tv.material3.ListItemDefaults
 import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.RadioButton
+import androidx.tv.material3.RadioButtonDefaults
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import io.github.legogit007.tvrouter.R
@@ -106,14 +114,21 @@ internal fun <S, T> rememberLive(source: () -> S, key: Any? = null, pick: (S) ->
  * focus (see InfoStrip).
  */
 @Composable
-internal fun PaneList(modifier: Modifier, title: String, info: PaneInfo? = null, about: String? = null, content: LazyListScope.() -> Unit) {
+internal fun PaneList(
+    modifier: Modifier,
+    first: Landing,
+    title: String,
+    info: PaneInfo? = null,
+    about: String? = null,
+    content: LazyListScope.() -> Unit
+) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // The info strip may take at most half the pane. At the largest text
         // size a TV screen is about 540 dp tall: half the pane is about five
         // lines of explanation, and the list keeps room for the focused row
         // clear of its faded edges.
         val stripMax = maxHeight * 0.5f
-        PaneColumn(modifier, title, info, about, stripMax, content)
+        PaneColumn(modifier, title, info, about, stripMax, first.list, content)
     }
 }
 
@@ -124,6 +139,7 @@ private fun PaneColumn(
     info: PaneInfo?,
     about: String?,
     stripMax: Dp,
+    listState: LazyListState,
     content: LazyListScope.() -> Unit
 ) {
     Column(Modifier.fillMaxSize()) {
@@ -140,10 +156,10 @@ private fun PaneColumn(
                 style = MaterialTheme.typography.titleLarge,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(bottom = 8.dp).semantics { heading() }
+                // On the same left edge as the rows and text under it.
+                modifier = Modifier.padding(start = RowText, bottom = 8.dp).semantics { heading() }
             )
         }
-        val listState = rememberLazyListState()
         val focusManager = LocalFocusManager.current
         val scope = rememberCoroutineScope()
         Box(Modifier.fillMaxWidth().weight(1f)) {
@@ -172,7 +188,7 @@ private fun PaneColumn(
                     content()
                 }
             }
-            EdgeFades(listState)
+            EdgeFades(listState, MaterialTheme.colorScheme.surface)
         }
         if (info != null) InfoStrip(info, about, stripMax)
     }
@@ -211,11 +227,11 @@ internal fun Modifier.info(holder: PaneInfo, text: String?): Modifier = if (text
 
 /**
  * Info strip under a pane's list: ⓘ and the explanation, sized to its text.
- * It is never shorter than four lines at the default text size, which most
- * explanations fit, so at that size moving focus rarely resizes the list.
- * With larger text the same minimum is fewer lines. A longer explanation
- * grows the strip, up to [max], beyond which the text ends in an ellipsis. When the strip grows and the list gets shorter, the list scrolls
- * to keep the focused row in view. Only this composable
+ * It starts at two lines at the default text size, so the list keeps the room.
+ * A longer explanation grows it, up to [max], beyond which the text ends in an
+ * ellipsis, and it stays that tall until you leave the pane, so the list
+ * doesn't move back and forth with focus. When the list gets shorter, it
+ * scrolls to keep the focused row in view. Only this composable
  * reads [PaneInfo.text], so a focus move redraws the strip and nothing else
  * (Compose performance: "Defer reads as long as possible"). TalkBack
  * announces a new explanation as a polite live region, after the row itself
@@ -224,17 +240,20 @@ internal fun Modifier.info(holder: PaneInfo, text: String?): Modifier = if (text
 @Composable
 private fun InfoStrip(info: PaneInfo, about: String?, max: Dp) {
     val cs = MaterialTheme.colorScheme
-    val text = info.text ?: about
+    // Nothing to say: no empty band. Panes whose rows only sometimes have an
+    // explanation pass [about], so the strip doesn't come and go, and the list
+    // doesn't change height, as focus moves.
+    var tallest by remember { mutableIntStateOf(0) }
+    val text = info.text ?: about ?: return
     val style = MaterialTheme.typography.bodyMedium
-    // Four lines at the default text size, measured as Text measures minLines
-    // (four lines of text in this style) but with font scaling left out, so it
-    // matches four lines exactly at the default size and stays the same height
-    // at larger ones.
+    // Two lines at the default text size, measured as Text measures minLines
+    // but with font scaling left out, so it stays the same height at larger
+    // sizes.
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
     val minText = remember(style, density.density) {
         val unscaled = Density(density.density, fontScale = 1f)
-        val height = measurer.measure("H\nH\nH\nH", style, density = unscaled).size.height
+        val height = measurer.measure("H\nH", style, density = unscaled).size.height
         with(density) { height.toDp() }
     }
     Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
@@ -256,15 +275,17 @@ private fun InfoStrip(info: PaneInfo, about: String?, max: Dp) {
             Icon(
                 painterResource(R.drawable.ic_info),
                 contentDescription = null,
-                tint = if (text == null) Color.Transparent else cs.onSurfaceVariant,
+                tint = cs.onSurfaceVariant,
                 modifier = Modifier.size(24.dp)
             )
             Text(
-                text.orEmpty(),
+                text,
                 style = style,
                 color = cs.onSurfaceVariant,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.heightIn(min = minText)
+                modifier = Modifier
+                    .onSizeChanged { tallest = maxOf(tallest, it.height) }
+                    .heightIn(min = maxOf(minText, with(density) { tallest.toDp() }))
             )
         }
     }
@@ -532,9 +553,10 @@ internal fun CheckRow(ok: Boolean, title: String, detail: String, onClick: () ->
         headlineContent = { Text(title) },
         supportingContent = { Text(detail) },
         leadingContent = {
-            Icon(
-                painterResource(if (ok) R.drawable.ic_check else R.drawable.ic_warning),
-                contentDescription = stringResource(if (ok) R.string.privacy_ok else R.string.privacy_check_needed)
+            // No red: that is for apps that lost their network. The triangle says "check this".
+            RowIcon(
+                if (ok) R.drawable.ic_check else R.drawable.ic_warning,
+                stringResource(if (ok) R.string.privacy_ok else R.string.privacy_check_needed)
             )
         }
     )
@@ -542,25 +564,38 @@ internal fun CheckRow(ok: Boolean, title: String, detail: String, onClick: () ->
 
 /**
  * A passing check with nothing to change: readable text with a check icon.
- * Icon in a 32dp slot and 8dp before the text, so icon and text line up with
- * CheckRow's ListItem above them (measured on the TV, 0.17.7).
+ * The same icon slot, and 8dp before the text, so icon and text line up with
+ * CheckRow's ListItem above them.
  */
 @Composable
 internal fun CheckRead(text: String) {
-    Readable {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
-                Icon(painterResource(R.drawable.ic_check), contentDescription = stringResource(R.string.privacy_ok))
-            }
-            Text(text, style = MaterialTheme.typography.bodyMedium)
+    Readable { IconLine(R.drawable.ic_check, stringResource(R.string.privacy_ok), text) }
+}
+
+/** A fact with an icon in the same column as the checks around it. Not a focus stop unless a screen reader is on. */
+@Composable
+internal fun FactRow(text: String) {
+    if (LocalScreenReader.current) {
+        Readable { IconLine(R.drawable.ic_info, null, text) }
+    } else {
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant) {
+            Box(Modifier.padding(horizontal = RowText, vertical = 6.dp)) { IconLine(R.drawable.ic_info, null, text) }
         }
     }
 }
 
 @Composable
-internal fun AppIcon(bitmap: Bitmap) {
+private fun IconLine(icon: Int, description: String?, text: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        RowIcon(icon, description)
+        Text(text, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+internal fun AppIcon(bitmap: Bitmap, size: Dp = 40.dp) {
     val image = remember(bitmap) { bitmap.asImageBitmap() }
-    Image(image, contentDescription = null, modifier = Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)))
+    Image(image, contentDescription = null, modifier = Modifier.size(size).clip(RoundedCornerShape(size / 5)))
 }
 
 /** M3 motion token "emphasized decelerate": entering elements (m3.material.io, Easing and duration). */
@@ -574,6 +609,48 @@ internal val EmphasizedDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
 @Composable
 internal fun statusError(focused: Boolean): Color = if (focused) LocalContentColor.current else MaterialTheme.colorScheme.error
 
+/**
+ * What a screen reader says a row with a switch is, and whether it's on: the
+ * switch itself isn't a control of its own. The row's `selected` must be the
+ * same value: ListItem always reports it, and a screen reader takes it as
+ * whether the row is checked.
+ */
+internal fun Modifier.switchRow(on: Boolean): Modifier = semantics {
+    role = Role.Switch
+    toggleableState = ToggleableState(on)
+}
+
+/** The same for a row that is one of several choices. */
+internal fun Modifier.choiceRow(): Modifier = semantics { role = Role.RadioButton }
+
+/** Colours of a row whose switch or radio icon shows its state: `selected` is only for the screen reader. */
+@Composable
+internal fun stateRowColors(): ListItemColors = ListItemDefaults.colors(
+    selectedContainerColor = Color.Transparent,
+    selectedContentColor = MaterialTheme.colorScheme.onSurface
+)
+
+/** A row's icon, centred in the width of an app's icon, so text starts in one column in every pane. */
+@Composable
+internal fun RowIcon(id: Int, description: String? = null) {
+    Box(Modifier.size(40.dp), Alignment.Center) { Icon(painterResource(id), contentDescription = description) }
+}
+
+/** The radio icon of a choice. Its own colours are too pale for the near-white focused row, where it takes the text's. */
+@Composable
+internal fun ChoiceMark(chosen: Boolean) {
+    val cs = MaterialTheme.colorScheme
+    val focused = LocalContentColor.current == cs.inverseOnSurface
+    RadioButton(
+        selected = chosen,
+        onClick = null,
+        colors = RadioButtonDefaults.colors(
+            selectedColor = if (focused) cs.inverseOnSurface else cs.primary,
+            unselectedColor = if (focused) cs.inverseOnSurface else cs.onSurfaceVariant
+        )
+    )
+}
+
 @Composable
 internal fun statusOk(focused: Boolean): Color = if (focused) LocalContentColor.current else MaterialTheme.colorScheme.tertiary
 
@@ -585,8 +662,19 @@ internal fun statusOk(focused: Boolean): Color = if (focused) LocalContentColor.
  * clipped (Layouts: allow for "the size increase of focused states").
  */
 @Composable
-internal fun BoxScope.EdgeFades(listState: LazyListState) {
-    val bg = MaterialTheme.colorScheme.background
+internal fun BoxScope.EdgeFades(listState: LazyListState, bg: Color) = EdgeFades(bg, listState::hiddenAtTop, listState::hiddenAtBottom)
+
+/** The same for a column that scrolls as a whole. */
+@Composable
+internal fun BoxScope.EdgeFades(scroll: ScrollState, bg: Color) = EdgeFades(
+    bg,
+    { fade -> (scroll.value / fade).coerceAtMost(1f) },
+    { fade -> ((scroll.maxValue - scroll.value) / fade).coerceAtMost(1f) }
+)
+
+/** [top] and [bottom]: how much is hidden there (0–1) for a fade of the given height. */
+@Composable
+private fun BoxScope.EdgeFades(bg: Color, top: (Float) -> Float, bottom: (Float) -> Float) {
     val topBrush = remember(bg) { Brush.verticalGradient(listOf(bg, bg.copy(alpha = 0f))) }
     val bottomBrush = remember(bg) { Brush.verticalGradient(listOf(bg.copy(alpha = 0f), bg)) }
     // Strength is read inside graphicsLayer, so scrolling only redraws the two
@@ -596,7 +684,7 @@ internal fun BoxScope.EdgeFades(listState: LazyListState) {
             .align(Alignment.TopCenter)
             .fillMaxWidth()
             .height(EdgeFade)
-            .graphicsLayer { alpha = listState.hiddenAtTop(EdgeFade.toPx()) }
+            .graphicsLayer { alpha = top(EdgeFade.toPx()) }
             .background(topBrush)
     )
     Box(
@@ -604,7 +692,7 @@ internal fun BoxScope.EdgeFades(listState: LazyListState) {
             .align(Alignment.BottomCenter)
             .fillMaxWidth()
             .height(EdgeFade)
-            .graphicsLayer { alpha = listState.hiddenAtBottom(EdgeFade.toPx()) }
+            .graphicsLayer { alpha = bottom(EdgeFade.toPx()) }
             .background(bottomBrush)
     )
 }

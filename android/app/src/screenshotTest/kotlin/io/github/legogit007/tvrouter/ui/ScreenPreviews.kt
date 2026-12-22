@@ -49,6 +49,48 @@ fun RoutingOn() = Screen(running(), start = Dest.Routing)
 @PreviewTest
 @TvPreview
 @Composable
+fun RoutingOff() = Screen(running().copy(routingOn = false, phase = RoutingPhase.OFF), start = Dest.Routing)
+
+@PreviewTest
+@TvPreview
+@Composable
+fun YourApps() = Screen(running(), start = Dest.Apps)
+
+/** Every way an app's route can look, with long names. */
+@PreviewTest
+@TvPreview
+@Composable
+fun YourAppsEveryState() = Screen(everyState(), start = Dest.Apps)
+
+@PreviewTest
+@TvPreview
+@Composable
+fun YourAppsConnecting() = Screen(running().copy(routingOn = false, phase = RoutingPhase.STARTING), start = Dest.Apps)
+
+@PreviewTest
+@Preview(
+    name = "TV, largest text",
+    device = "spec:width=1920px,height=1080px,dpi=320",
+    fontScale = 2f,
+    showBackground = true,
+    backgroundColor = 0xFF101415
+)
+@Composable
+fun YourAppsLargeText() = Screen(everyState(), start = Dest.Apps)
+
+@PreviewTest
+@TvPreview
+@Composable
+fun YourAppsEmpty() = Screen(running().copy(apps = emptyList()), start = Dest.Apps)
+
+@PreviewTest
+@TvPreview
+@Composable
+fun AppDetailBlocked() = Screen(everyState(), start = Dest.App("com.example.sport"))
+
+@PreviewTest
+@TvPreview
+@Composable
 fun AppDetail() = Screen(running(), start = Dest.App("com.example.news"))
 
 @PreviewTest
@@ -60,6 +102,16 @@ fun AddAnApp() = Screen(running(), start = Dest.Add)
 @TvPreview
 @Composable
 fun Countries() = Screen(running(), start = Dest.Countries)
+
+/** One country's tunnel never started: its row says so, not "Not in use". */
+@PreviewTest
+@TvPreview
+@Composable
+fun CountriesOneFailed() = TvRouterTheme {
+    val s = running()
+    val failed = s.copy(apps = s.apps.map { if (it.country == "NZ") it.copy(blocked = true) else it })
+    RouterScreenContent(failed, { sampleStats.copy(tunnels = sampleStats.tunnels - "NZ") }, { sampleLog }, NoActions, Dest.Countries)
+}
 
 @PreviewTest
 @TvPreview
@@ -74,12 +126,12 @@ fun Permissions() = Screen(running(), start = Dest.Permissions)
 @PreviewTest
 @TvPreview
 @Composable
-fun UpdateAvailable() = Screen(running(), start = Dest.Updates)
+fun DiagnosticsWithUpdate() = Screen(running(), start = Dest.Diagnostics)
 
 @PreviewTest
 @TvPreview
 @Composable
-fun Diagnostics() = Screen(running(), start = Dest.Diagnostics)
+fun Diagnostics() = Screen(running().let { it.copy(update = it.update.copy(available = null, notes = "")) }, start = Dest.Diagnostics)
 
 @PreviewTest
 @TvPreview
@@ -162,6 +214,21 @@ private fun running(): UiState {
             sizeBytes = 70_204_820,
             notes = "Faster start-up.",
             canInstall = true
+        )
+    )
+}
+
+/** An app in each route state: connected, blocked twice over, normal, and a name too long for its row. */
+@Composable
+private fun everyState(): UiState = running().let { s ->
+    val (news, sport, music) = s.apps
+    s.copy(
+        apps = listOf(
+            news,
+            sport.copy(blocked = true),
+            UiApp("com.example.films", "Films", news.icon, country = "GB", blocked = false, blockedPrivacy = true),
+            music,
+            UiApp("com.example.long", "The International Documentary Channel", news.icon, country = "NZ", blocked = false)
         )
     )
 }

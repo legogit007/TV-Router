@@ -9,7 +9,7 @@ TV Router brings no servers or accounts: each country is a WireGuard config you 
 * Allow a site in one step. Each app's pane lists what was blocked for it recently.
 * Ad jump for YouTube. Moves YouTube's player past ads using its media session. Needs notification access; no notification is ever read.
 * Checks you can run on the TV: a privacy check of how an app could still learn your real location, an exit-IP log, a speed test per country, a diagnostics log, and an optional location check.
-* Send from phone. Scan a QR code on the TV and send a config from your phone's browser over your home network, encrypted before it leaves the phone. Nothing is stored until you confirm on the TV.
+* Add a country from your phone. Scan a QR code on the TV and send a config from your phone's browser over your home network, encrypted before it leaves the phone. Nothing is stored until you confirm on the TV.
 
 Built for the remote: two panes, large focus targets, everything reachable with the D-pad.
 
@@ -20,4 +20,6 @@ What it isn't:
 * Not an anonymity tool. An app can still know who you are from your sign-in, payment details or device.
 * Not affiliated with any streaming service. Some services' terms forbid VPNs or ad blocking.
 
-Network services: the optional location check (off until you turn it on) asks country.is, ipapi.is and proxycheck.io where each country's exit appears to be. Update checks reach GitHub only when you ask, or once a day if you turn that on; automatic list downloads are off until you turn them on.
+Network services: while routing is on, each country is checked every 5 minutes with a small request to Cloudflare through its own tunnel. The optional location check (off until you turn it on) asks country.is, ipapi.is and proxycheck.io where each country's exit appears to be. Update checks reach GitHub only when you ask, or once a day if you turn that on; automatic list downloads are off until you turn them on.
+
+"WireGuard" and the "WireGuard" logo are registered trademarks of Jason A. Donenfeld. Android is a trademark of Google LLC. TV Router isn't affiliated with or endorsed by either, or by YouTube.

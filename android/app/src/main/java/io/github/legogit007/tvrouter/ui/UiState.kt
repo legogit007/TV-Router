@@ -64,7 +64,7 @@ data class UiPermission(val name: String, val granted: Boolean, val asksUser: Bo
 /** What the in-app updater is doing (Updater.Phase). */
 enum class UpdatePhase { IDLE, CHECKING, DOWNLOADING, VERIFYING, INSTALLING }
 
-/** The Updates pane (Updater.kt). */
+/** The Updates group in Diagnostics (Updater.kt). */
 data class UpdateUi(
     /** An official release build, which can update itself. */
     val supported: Boolean = false,

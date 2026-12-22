@@ -7,7 +7,7 @@ someone confirms on the TV.
 
 ## How it works
 
-1. On the TV, **Countries › Send from phone** starts a short-lived http server
+1. On the TV, **Countries › Add a country** starts a short-lived http server
    on the TV's own Wi-Fi or Ethernet address and shows a QR code, the address,
    two steps and a countdown. The TV shows when a phone has opened the page.
 2. On the phone, scanning the QR code opens a page in the browser. You pick or

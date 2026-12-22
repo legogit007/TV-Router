@@ -7,14 +7,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.tv.material3.Icon
 import androidx.tv.material3.ListItem
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Switch
@@ -28,14 +23,7 @@ import io.github.legogit007.tvrouter.R
  * colour alone), and the system screen where you can change it.
  */
 @Composable
-internal fun PrivacyPane(
-    state: UiState,
-    stats: () -> LiveStats,
-    actions: UiActions,
-    first: FocusRequester,
-    modifier: Modifier,
-    info: PaneInfo
-) {
+internal fun PrivacyPane(state: UiState, stats: () -> LiveStats, actions: UiActions, first: Landing, modifier: Modifier, info: PaneInfo) {
     val p = state.privacy
     val routed = state.apps.mapNotNull { it.country }.toSet()
     // Read in the list's content, so only this list (not the pane) follows it;
@@ -43,7 +31,7 @@ internal fun PrivacyPane(
     val noIpv6 by rememberLive(stats) { it.noIpv6 }
     // What the pane is for is the info strip's text until a check has focus;
     // entering lands on the first check you can act on.
-    PaneList(modifier, stringResource(R.string.privacy_check), info, stringResource(R.string.privacy_intro)) {
+    PaneList(modifier, first, stringResource(R.string.privacy_check), info, stringResource(R.string.privacy_intro)) {
         item { SectionHeader(stringResource(R.string.privacy_this_tv)) }
         item {
             CheckRow(
@@ -51,7 +39,7 @@ internal fun PrivacyPane(
                 title = stringResource(R.string.privacy_location),
                 detail = stringResource(if (p.locationOn) R.string.privacy_location_on else R.string.privacy_location_off),
                 onClick = actions::openLocationSettings,
-                modifier = Modifier.focusRequester(first).info(info, stringResource(R.string.privacy_location_info))
+                modifier = Modifier.landing(first).info(info, stringResource(R.string.privacy_location_info))
             )
         }
         item {
@@ -64,7 +52,7 @@ internal fun PrivacyPane(
                 modifier = Modifier.info(info, stringResource(R.string.privacy_tz_info))
             )
         }
-        item { PaneText(stringResource(R.string.privacy_language_tv, p.deviceLanguage)) }
+        item { FactRow(stringResource(R.string.privacy_language_tv, p.deviceLanguage)) }
 
         if (p.apps.isEmpty()) item { PaneText(stringResource(R.string.privacy_no_routed_apps)) }
         p.apps.forEach { a ->
@@ -94,7 +82,7 @@ internal fun PrivacyPane(
                     onClick = { actions.openAppLanguage(a.pkg) },
                     headlineContent = { Text(stringResource(R.string.privacy_app_language)) },
                     supportingContent = { Text(stringResource(R.string.privacy_app_language_hint, a.suggestedLanguage)) },
-                    leadingContent = { Icon(painterResource(R.drawable.ic_info), contentDescription = null) },
+                    leadingContent = { RowIcon(R.drawable.ic_info) },
                     modifier = Modifier.info(info, stringResource(R.string.privacy_app_language_info))
                 )
             }
@@ -112,7 +100,14 @@ internal fun PrivacyPane(
                 val dot by rememberLive(stats) { it.dotRefused }
                 CheckRead(stringResource(R.string.privacy_dot, dot))
             }
-            item { CheckRead(stringResource(R.string.privacy_ipv6_lan)) }
+            item {
+                if (state.localDevices) {
+                    // Your own choice, so a fact and not a passed check.
+                    FactRow(stringResource(R.string.privacy_ipv6_lan_allowed))
+                } else {
+                    CheckRead(stringResource(R.string.privacy_ipv6_lan))
+                }
+            }
             noIpv6.forEach { cc -> item(key = "v6:$cc") { CheckRead(stringResource(R.string.privacy_no_ipv6, countryName(cc))) } }
             item {
                 val dropped by rememberLive(stats) { it.dropped }
@@ -122,11 +117,12 @@ internal fun PrivacyPane(
         item { SectionHeader(stringResource(R.string.privacy_strict_header)) }
         item {
             ListItem(
-                selected = false,
+                selected = p.strict,
+                colors = stateRowColors(),
                 onClick = { actions.setStrict(!p.strict) },
                 headlineContent = { Text(stringResource(R.string.privacy_strict)) },
                 trailingContent = { Switch(checked = p.strict, onCheckedChange = null) },
-                modifier = Modifier.info(info, stringResource(R.string.privacy_strict_info))
+                modifier = Modifier.switchRow(p.strict).info(info, stringResource(R.string.privacy_strict_info))
             )
         }
     }
@@ -146,7 +142,7 @@ internal fun PrivacyPane(
  * `adb shell dumpsys package`, are in the info strip while the row has focus.
  */
 @Composable
-internal fun PermissionsPane(state: UiState, first: FocusRequester, modifier: Modifier, info: PaneInfo) {
+internal fun PermissionsPane(state: UiState, first: Landing, modifier: Modifier, info: PaneInfo) {
     val pkg = LocalContext.current.packageName
     val (asks, install) = state.permissions.partition { it.asksUser || !it.onThisAndroid }
     // Granted by you in a system dialog or over adb, then those Android asks
@@ -175,7 +171,7 @@ internal fun PermissionsPane(state: UiState, first: FocusRequester, modifier: Mo
     val (allowed, notAllowed) = rows.partition { it.allowed }
     // Entering lands on the first row shown, whichever group it's in.
     val firstKey = (allowed + notAllowed).first().key
-    PaneList(modifier, stringResource(R.string.permissions), info, stringResource(R.string.permissions_intro)) {
+    PaneList(modifier, first, stringResource(R.string.permissions), info, stringResource(R.string.permissions_intro)) {
         if (allowed.isNotEmpty()) {
             item { SectionHeader(stringResource(R.string.perm_allowed)) }
             items(allowed, key = { "p:" + it.key }) { PermissionRow(it, info, it.key == firstKey, first) }
@@ -216,7 +212,7 @@ private fun permEntry(p: UiPermission, pkg: String): PermEntry {
         // Asked once (MainActivity.askNotificationsOnce).
         p.name == "android.permission.POST_NOTIFICATIONS" -> stringResource(R.string.perm_notifications_off)
 
-        // Allowed in Settings (Updates › Allow installs).
+        // Allowed in Settings (Diagnostics › Updates › Allow installs).
         p.name == "android.permission.REQUEST_INSTALL_PACKAGES" -> stringResource(R.string.perm_install_ask)
 
         else -> null
@@ -234,8 +230,8 @@ private fun permEntry(p: UiPermission, pkg: String): PermEntry {
 }
 
 @Composable
-private fun PermissionRow(e: PermEntry, info: PaneInfo, isFirst: Boolean, first: FocusRequester) {
-    Readable((if (isFirst) Modifier.focusRequester(first) else Modifier).info(info, e.info)) {
+private fun PermissionRow(e: PermEntry, info: PaneInfo, isFirst: Boolean, first: Landing) {
+    Readable((if (isFirst) Modifier.landing(first) else Modifier).info(info, e.info)) {
         Column {
             Text(e.title, style = MaterialTheme.typography.titleMedium)
             if (e.status != null) Text(e.status, style = MaterialTheme.typography.bodyMedium)

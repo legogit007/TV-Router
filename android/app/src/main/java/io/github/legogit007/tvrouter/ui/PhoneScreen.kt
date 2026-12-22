@@ -24,6 +24,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -32,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.Key
@@ -53,6 +55,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.ListItem
+import androidx.tv.material3.ListItemDefaults
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import io.github.legogit007.tvrouter.ConfigStore
@@ -234,7 +237,9 @@ internal fun PhoneScreen(phone: PhoneUi, actions: UiActions) {
                     selected = false,
                     onClick = actions::stopPhoneImport,
                     headlineContent = { Text(stringResource(R.string.phone_stop)) },
-                    modifier = Modifier.focusRequester(focus)
+                    modifier = Modifier.focusRequester(focus),
+                    // A wide row: the usual 1.05 would cross the screen's safe margin.
+                    scale = ListItemDefaults.scale(focusedScale = 1.025f)
                 )
             }
         }
@@ -305,6 +310,7 @@ private fun PhoneQuestion(
 internal fun KeyScreen(keySet: Boolean, actions: UiActions) {
     val keyField = rememberTextFieldState()
     val focus = remember { FocusRequester() }
+    var typing by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
     LaunchedEffect(Unit) {
         withFrameNanos {}
@@ -340,6 +346,7 @@ internal fun KeyScreen(keySet: Boolean, actions: UiActions) {
             modifier = Modifier
                 .fillMaxWidth()
                 .focusRequester(focus)
+                .onFocusChanged { typing = it.isFocused }
                 // A text field keeps the D-pad's Down on TV; move on to Save.
                 .onPreviewKeyEvent { e ->
                     if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionDown) {
@@ -348,7 +355,11 @@ internal fun KeyScreen(keySet: Boolean, actions: UiActions) {
                         false
                     }
                 }
-                .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp))
+                .border(
+                    2.dp,
+                    if (typing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.border,
+                    RoundedCornerShape(12.dp)
+                )
                 .padding(16.dp)
                 // The field has no visible label of its own: its name is the
                 // screen's title, so a screen reader says what to type.

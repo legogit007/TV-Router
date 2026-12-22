@@ -15,19 +15,52 @@
     <string name="status_on">Routing on</string>
     <string name="status_off">Routing off</string>
     <plurals name="status_blocked">
-        <item quantity="one">Routing on · %d app blocked</item>
-        <item quantity="other">Routing on · %d apps blocked</item>
+        <item quantity="one">Routing on · %d app without network</item>
+        <item quantity="other">Routing on · %d apps without network</item>
     </plurals>
+
+    <plurals name="status_blocked_short">
+        <item quantity="one">%d app without network</item>
+        <item quantity="other">%d apps without network</item>
+    </plurals>
+    <string name="status_to_review">%d to review</string>
+    <string name="status_and">%1$s · %2$s</string>
+
+    <!-- The route line: an app's route to its country (ui/RouteLine.kt). -->
+    <string name="route_no_network">Blocked · no network</string>
+    <string name="route_not_responding">Not responding</string>
+    <string name="route_privacy">Blocked for privacy</string>
+    <string name="route_help_no_network">Blocked: %1$s couldn’t connect. Turn routing off and on to try again, or choose another country. Normal connection uses your real location.</string>
+    <string name="route_help_not_responding">No network: %1$s’s server doesn’t answer. Wait for it, or choose another country.</string>
+    <string name="route_help_privacy">Blocked by strict mode, so it has no network: this app may use location or nearby devices. Remove that access, or turn strict mode off in Privacy check.</string>
+    <string name="route_privacy_fix">Change this app’s permissions</string>
+    <string name="route_help_off">Routing is off, so this app uses your normal connection.</string>
+    <string name="opens_settings">Opens Settings</string>
+    <!-- A line of the routes picture, for a screen reader: "United Kingdom, Connected: News Player; Films". -->
+    <string name="route_map_row">%1$s: %2$s</string>
+    <string name="route_connecting">Connecting…</string>
+    <string name="route_via">routed via %1$s</string>
+    <plurals name="route_trackers_blocked">
+        <item quantity="one">%d ad or tracker blocked</item>
+        <item quantity="other">%d ads and trackers blocked</item>
+    </plurals>
+    <plurals name="route_more">
+        <item quantity="one">%d more destination</item>
+        <item quantity="other">%d more destinations</item>
+    </plurals>
+    <!-- Read by a screen reader: "double-tap to open". -->
+    <string name="open_action">Open</string>
+    <string name="app_about">Where this app connects, and what’s blocked for it.</string>
 
     <!-- Messages shown on screen. Say what happened and what to do. -->
     <string name="notice_dismiss">Dismiss</string>
     <string name="notice_vpn_declined">Routing is off because the VPN request was cancelled. Select Routing again and choose OK to allow it.</string>
-    <string name="notice_need_country">Add a country first: open Countries and choose Send from phone.</string>
+    <string name="notice_need_country">Add a country first: open Countries and choose Add a country.</string>
     <string name="notice_no_app_country">Select an app under Your apps and choose a country, or keep it on the normal connection and choose a blocking level.</string>
     <string name="notice_stopped_no_routes">Routing turned off because no app has a country or blocking on the normal connection any more.</string>
     <string name="notice_routes_without_config">None of the countries your apps use has a config on this TV. Add one under Countries.</string>
     <string name="notice_apps_not_installed">None of the apps with a country or blocking are installed any more, so routing didn’t start.</string>
-    <string name="notice_countries_failed">%1$s couldn’t connect. Apps using it are blocked, not leaked. Details are in Diagnostics.</string>
+    <string name="notice_countries_failed">Couldn’t connect: %1$s. Apps set to use this have no internet. Turn routing off and on to try again, or choose another country for them. Details are in Diagnostics.</string>
     <string name="notice_start_failed">Routing couldn’t start. Details are in Diagnostics.</string>
     <string name="notice_vpn_not_allowed">Android didn’t allow the VPN. Select Routing again and choose OK when asked.</string>
     <string name="notice_update_failed">The change couldn’t be applied, so the previous routing stays in place. Details are in Diagnostics.</string>
@@ -37,11 +70,11 @@
 
     <string name="notice_no_settings_screen">This TV doesn’t have that settings screen.</string>
     <string name="notice_no_app_language">This TV can’t set a language for one app. Change it inside the app, if it has a language option.</string>
+    <string name="notice_exit_ips_routing_on">Turn routing off to check exit IPs.</string>
+    <string name="notice_log_cleared">Log cleared</string>
     <string name="notice_speed_routing_on">Turn routing off first: the speed test uses the same keys, and a key can’t run twice at once.</string>
 
     <!-- Live speed -->
-    <string name="blocked_privacy">Blocked · can see your location</string>
-    <string name="app_row_speed">%1$s · ↓ %2$s</string>
     <string name="country_last_test">%1$s · last test %2$s</string>
     <string name="country_on_spare">%1$s · on spare %2$d of %3$d</string>
     <plurals name="country_spares">
@@ -76,16 +109,16 @@
     <string name="privacy_this_tv">This TV</string>
     <string name="privacy_location">Location</string>
     <string name="privacy_location_off">Off</string>
-    <string name="privacy_location_on">On · select to turn off</string>
+    <string name="privacy_location_on">On · opens Settings</string>
     <string name="privacy_time_zone">Time zone</string>
     <string name="privacy_tz_ok">%1$s</string>
-    <string name="privacy_tz_mismatch">%1$s · not a routed country · select to change</string>
+    <string name="privacy_tz_mismatch">%1$s · not a country you use · opens Settings</string>
     <string name="privacy_language_tv">TV language: %1$s</string>
     <string name="privacy_no_routed_apps">No app has a country yet, so there’s nothing to check per app.</string>
     <string name="privacy_app_header">%1$s → %2$s</string>
     <string name="privacy_app_access">Location and nearby devices</string>
     <string name="privacy_app_access_none">No access</string>
-    <string name="privacy_app_access_has">Allowed: %1$s · select to remove</string>
+    <string name="privacy_app_access_has">Allowed: %1$s · opens Settings</string>
     <string name="privacy_perm_location">location</string>
     <string name="privacy_perm_nearby">nearby Wi-Fi and Bluetooth devices</string>
     <string name="privacy_app_language">App language</string>
@@ -93,8 +126,9 @@
     <string name="privacy_network">Network</string>
     <string name="privacy_network_off">Shown while routing is on.</string>
     <string name="privacy_dns">DNS lookups through each app’s country: %1$d</string>
-    <string name="privacy_dot">Bypassing encrypted DNS refused · %1$d</string>
+    <string name="privacy_dot">Attempts to use encrypted DNS instead, refused: %1$d</string>
     <string name="privacy_ipv6_lan">IPv6 tunnelled or refused · home-network traffic blocked</string>
+    <string name="privacy_ipv6_lan_allowed">IPv6 tunnelled or refused · home-network devices allowed by Local network access</string>
     <string name="privacy_dropped">Packets dropped rather than leaked: %1$d</string>
     <string name="privacy_strict_header">Strict mode</string>
     <string name="privacy_strict">Block apps that can see location</string>
@@ -125,6 +159,7 @@
     <string name="normal_connection_filtered">Normal connection · blocking on</string>
     <string name="blocked_country">Blocked · %1$s isn’t connected</string>
     <string name="add_app">Add an app</string>
+    <string name="add_first_app">Pick an app, then the country it connects through</string>
     <string name="countries">Countries</string>
     <string name="diagnostics">Diagnostics</string>
 
@@ -182,7 +217,7 @@
     <!-- App pane -->
     <string name="connect_through">Connect through</string>
     <string name="remove_from_list">Remove from list</string>
-    <string name="no_countries_yet">No countries yet. Open Countries to see how to add one.</string>
+    <string name="no_countries_yet">No countries yet. Open Countries and choose Add a country.</string>
     <string name="app_row_description">%1$s, %2$s</string>
 
     <!-- Add pane -->
@@ -196,16 +231,24 @@
     <!-- WireGuard only handshakes when an app sends traffic. -->
     <string name="country_waiting">Up · waiting for traffic</string>
     <string name="country_unused">Not in use</string>
+    <string name="country_failed">Couldn’t connect · its apps have no network</string>
     <string name="country_not_responding">Not responding · its server doesn’t answer</string>
     <string name="country_routing_off">Ready</string>
-    <string name="countries_empty">No countries yet.</string>
-    <string name="countries_howto_title">Add a country</string>
+    <string name="add_country">Add a country</string>
+    <string name="add_country_hint">Send its WireGuard file from your phone</string>
+    <string name="countries_about">The countries your apps can connect through.</string>
+    <string name="countries_in_use">In use</string>
+    <string name="countries_not_used">Not used</string>
+    <string name="country_used_by">Used by %1$s</string>
+    <string name="tools">Tools</string>
+    <string name="countries_howto_title">Add a country from a computer</string>
     <string name="countries_howto">Download a WireGuard config, name it with the two-letter country code (for example IN.conf), and run this on your computer:</string>
     <!-- A shell command: the "-" characters must stay plain hyphens. -->
     <string name="countries_howto_cmd" tools:ignore="TypographyDashes,TypographyQuotes">adb shell \'content write --uri content://%1$s/IN\' &lt; IN.conf</string>
     <string name="countries_howto_after">Then delete the .conf file from your computer.</string>
 
     <!-- Diagnostics pane -->
+    <string name="diagnostics_about">Update TV Router, check its connections, and read how it works.</string>
     <string name="routing_status">Routing status</string>
     <string name="routing_status_hint">Handshakes, traffic and drops per country</string>
     <string name="location_check">Location check</string>
@@ -239,7 +282,6 @@
     <string name="log_empty">Nothing logged yet.</string>
     <!-- Send from phone (docs/send-from-phone.md) -->
     <string name="phone_send">Send from phone</string>
-    <string name="phone_send_hint">Over your home Wi-Fi</string>
     <string name="phone_qr_description">QR code with the address to open on your phone</string>
     <string name="phone_waiting">Waiting for your phone…</string>
     <string name="phone_connected">✓ Phone %1$s has the page open</string>
@@ -297,12 +339,13 @@
     <string name="privacy_escapes">Anything a routed app asks Android or another app to do uses your normal connection. For example Google Play services location (it uses nearby Wi-Fi networks), the download manager, and the Google TV home screen loading the app’s pictures. Keep Location off.</string>
     <!-- Panes: explanations live in Diagnostics › How it works,
          stats on one line (Layouts: "present only essential information"). -->
-    <string name="routing_summary">Apps with a country connect through it. If it can’t connect, they get no network, never your real location.</string>
+    <string name="routing_summary">Apps with a country connect through it. If it can’t connect, they get no network instead of your normal connection.</string>
+    <string name="routing_summary_off">Routing is off. Every app uses your normal connection, so services see your real location.</string>
+    <string name="routing_summary_starting">Routing is starting. Until it’s on, every app uses your normal connection.</string>
     <string name="how_it_works">How it works</string>
     <string name="log_header">Log</string>
     <string name="app_stats">↓ %1$s ↑ %2$s now · %3$s used</string>
     <string name="app_stats_none">No traffic yet</string>
-    <string name="app_stats_blocked">Blocked: %1$d</string>
     <string name="app_stats_jumped">Ads jumped: %1$d</string>
     <string name="country_live">Connected · ↓ %1$s</string>
     <string name="country_connected_short">Connected</string>
@@ -316,14 +359,14 @@
     <string name="perm_not_allowed">Not allowed</string>
     <string name="perm_not_on_android">Not on this Android version</string>
     <string name="perm_vpn">VPN connection</string>
-    <string name="perm_vpn_why">Runs one VPN that carries only the apps you give a country</string>
+    <string name="perm_vpn_why">Runs one VPN that carries only the apps you give a country, or a blocking level on the normal connection</string>
     <string name="perm_vpn_not_yet">Android asks when you turn on routing</string>
     <string name="perm_notification_access">Notification access</string>
     <string name="perm_notification_access_why">Only to see YouTube’s player for Jump past YouTube ads. No notification is read.</string>
     <string name="perm_internet">Internet</string>
-    <string name="perm_internet_why">VPN connections to your countries, Send from phone, Test speed, Check exit IPs and Updates</string>
+    <string name="perm_internet_why">VPN connections to your countries and their exit-IP checks, apps you filter on the normal connection, Add a country, Back up with phone, Test speed, Check exit IPs, Location check, list updates and Updates</string>
     <string name="perm_network_state">Network status</string>
-    <string name="perm_network_state_why">Reconnects when the TV’s network changes; reads the home network’s addresses for Send from phone and Local network access</string>
+    <string name="perm_network_state_why">Reconnects when the TV’s network changes; reads the home network’s addresses for Add a country, Back up with phone and Local network access</string>
     <string name="perm_fgs">Run in the background</string>
     <string name="perm_fgs_why">Keeps routing on while you watch other apps, with the Routing notification</string>
     <string name="perm_fgs_exempt">Background type for VPN apps</string>
@@ -331,16 +374,16 @@
     <string name="perm_boot">Start after a restart</string>
     <string name="perm_boot_why">Turns routing back on after the TV restarts, if you left it on, and keeps the 15-minute check</string>
     <string name="perm_local_network">Local network</string>
-    <string name="perm_local_network_why">Receives a config from your phone over home Wi-Fi (Send from phone)</string>
+    <string name="perm_local_network_why">Receives a config or a backup from your phone over home Wi-Fi (Add a country, Back up with phone)</string>
     <string name="perm_notifications">Notifications</string>
     <string name="perm_notifications_why">Shows the Routing notification while routing is on. Routing works the same without it.</string>
     <string name="perm_notifications_off">Turn on in Settings › Apps › TV Router › Notifications</string>
-    <string name="perm_local_network_ask">Android asks when you open Send from phone</string>
+    <string name="perm_local_network_ask">Android asks when you choose Add a country or Back up with phone</string>
     <string name="perm_androidx">Library permission (AndroidX)</string>
     <string name="perm_androidx_why">Added by Google’s AndroidX Core library. Only apps signed with TV Router’s own key can hold it.</string>
     <string name="perm_install">Install unknown apps</string>
     <string name="perm_install_why">Only for Updates, to install a newer official release of TV Router itself</string>
-    <string name="perm_install_ask">Allow it on the Updates pane when you install an update</string>
+    <string name="perm_install_ask">Allow it in Diagnostics when you install an update</string>
     <string name="perm_update_quietly">Update without asking again</string>
     <string name="perm_update_quietly_why">After you select Install, lets the update go ahead without a second confirmation from Android</string>
     <string name="perm_unknown_why">No description in TV Router yet</string>
@@ -406,7 +449,7 @@
     <string name="privacy_tz_info">Apps can read the TV’s time zone. If it isn’t in one of your routed countries, it gives away where you are. Select to change it.</string>
     <string name="privacy_app_access_info">An app that may use location or nearby Wi-Fi and Bluetooth devices can find where the TV is. Select to open its permissions.</string>
     <string name="privacy_app_language_info">TV Router can’t see which language the app uses. A language from the app’s country looks less out of place. Select to change it, if your TV allows that.</string>
-    <string name="privacy_strict_info">Routed apps that may use location get no network, so they can’t reveal where you are. Remove their location access to let them connect again.</string>
+    <string name="privacy_strict_info">Routed apps that may use location or nearby devices get no network, so they can’t reveal where you are. Remove that access to let them connect again.</string>
     <string name="perm_notification_access_ask">Needed only for Jump past YouTube ads</string>
     <!-- Diagnostics › How it works: each topic has a title. -->
     <string name="topic_restart">If TV Router stops</string>
@@ -416,7 +459,6 @@
     <string name="topic_accounts">Your accounts</string>
     <!-- Updates (Updater.kt) -->
     <string name="updates">Updates</string>
-    <string name="updates_about">TV Router can check this project’s GitHub releases for a newer version, then download it, check it’s signed with TV Router’s release key and install it.</string>
     <string name="update_version">Version %1$s</string>
     <string name="update_available_short">Version %1$s available</string>
     <string name="update_from_fdroid">You installed TV Router from F-Droid, which also offers each release. Installing from here downloads from GitHub instead and skips F-Droid’s own checks; TV Router still checks the download’s signature.</string>
@@ -424,7 +466,7 @@
     <string name="update_check_info">Asks GitHub (api.github.com) for the latest release, over your normal connection. GitHub sees your TV’s address. Nothing is downloaded until you choose Install.</string>
     <string name="update_checking">Checking…</string>
     <string name="update_up_to_date">%1$s is the latest version</string>
-    <string name="update_failed">Didn’t work: %1$s</string>
+    <string name="update_failed">Couldn’t finish: %1$s</string>
     <string name="update_install">Install version %1$s</string>
     <string name="update_install_hint">Downloads %1$s from GitHub, checks it, then installs it</string>
     <string name="update_install_info">Before installing, TV Router checks the download’s SHA-256 against the release and that it’s signed with TV Router’s release key. TV Router closes while Android replaces it, and routing stops for a few seconds, then starts again by itself. Open TV Router again afterwards.</string>

@@ -840,8 +840,9 @@ class RouterViewModel(private val context: Application) : ViewModel() {
 
     /** Exit-IP check: brings every stored config up on its own and fetches its exit IP. */
     fun checkExitIps() {
+        dismissNotice()
         if (RoutingState.router != null) {
-            append("Stop routing first (the same keys can't run twice).")
+            notice(context.getString(R.string.notice_exit_ips_routing_on))
             return
         }
         worker.execute {
@@ -1169,6 +1170,8 @@ class RouterViewModel(private val context: Application) : ViewModel() {
         main.post {
             logLines.clear()
             _log.value = emptyList()
+            // Not notice(): that would write a line to the log just cleared.
+            _state.update { it.copy(notice = context.getString(R.string.notice_log_cleared)) }
         }
     }
 

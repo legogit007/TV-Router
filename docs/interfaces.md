@@ -6,8 +6,8 @@ to the page with the full detail. For installing and first use, start with the
 
 ## On the TV
 
-The app is used with the remote. Its panes are *Routing*, *Countries*, *Your
-apps*, *Diagnostics*, *Updates* and *Permissions*; the
+The app is used with the remote. Its panes are *Routing*, *Your apps*,
+*Countries*, *Privacy check*, *Permissions* and *Diagnostics*; the
 [README](../README.md#set-it-up) walks through them. Every network request the
 app can make, when it makes it and what it sends is listed in
 [PRIVACY.md](../PRIVACY.md).
