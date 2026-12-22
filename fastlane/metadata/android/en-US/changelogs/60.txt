@@ -1,0 +1,1 @@
+Fixed: in Countries, the notes about preshared keys under Location check were cut off and couldn’t be reached with the remote; press Down to read them. Text taller than its pane, such as long release notes, now scrolls with Up and Down instead of skipping the middle. At the largest text size, Down at the end of a pane no longer jumps to the list on the left.
