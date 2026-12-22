@@ -5,7 +5,7 @@
 <p>A free, open-source app for Android TV and Google TV.<br>No account, no analytics, no root.</p>
 
 <p>
-  <a href="https://github.com/legogit007/tv-router/releases/latest"><img src="branding/badge-download.png" height="64" alt="Download the latest APK for Android TV"></a>
+  <a href="https://github.com/legogit007/tv-router/releases/latest"><img src="branding/badge-download.png" height="64" alt="Download the latest TV Router APK"></a>
   <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22io.github.legogit007.tvrouter%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Flegogit007%2Ftv-router%22%2C%22author%22%3A%22legogit007%22%2C%22name%22%3A%22TV%20Router%22%2C%22additionalSettings%22%3A%22%7B%5C%22apkFilterRegEx%5C%22%3A%5C%22%5Etv-router-%5B0-9.%5D%2B%5C%5C%5C%5C.apk%24%5C%22%7D%22%7D"><img src="branding/badge-obtainium.png" height="64" alt="Get it on Obtainium"></a>
 </p>
 
@@ -55,7 +55,7 @@
 - **Checks on the TV.** Test each country's speed, see which address your apps
   show, and find other ways an app could learn your real location.
 - **Ad jump for YouTube.** Moves YouTube's player past ads.
-- **Made for the remote.** Everything works with the D-pad and TalkBack.
+- **Made for the remote.** Built for the D-pad, with TalkBack support.
 
 ## What you need
 
@@ -125,7 +125,7 @@ apksigner verify --print-certs tv-router-X.Y.Z.apk
 gh release verify-asset vX.Y.Z tv-router-X.Y.Z.apk -R legogit007/tv-router
 ```
 
-Each release also carries the same APK unsigned, built and attested by GitHub
+Since 0.21.1, each release also carries the same APK unsigned, built and attested by GitHub
 Actions from the release's commit (SLSA build provenance), and its SBOM. The
 maintainer signs it only after building the same commit and getting a
 byte-identical APK. [Verify a release](docs/building.md#verify-a-release)
@@ -188,8 +188,11 @@ Android may run it later.
 
 ## Privacy
 
-TV Router has no analytics, ads or account. It contacts the internet for itself
-only for things you turn on or start, such as a speed test or an update check.
+TV Router has no analytics, ads or account. While routing is on, it checks each
+country every 5 minutes with a small request to Cloudflare, sent through that
+country's tunnel, so Cloudflare sees the VPN server's address and not yours. Other
+requests of its own are for things you turn on or start, such as a speed test or
+an update check, or to find a country's server by name.
 [PRIVACY.md](PRIVACY.md) lists each one, where it goes, and what every
 permission is for. The *Permissions* pane shows what Android allows right now.
 
@@ -229,12 +232,15 @@ TV Router builds on [wireguard-go](https://git.zx2c4.com/wireguard-go/),
 the [noble](https://github.com/paulmillr/noble-post-quantum) cryptography libraries (post-quantum, hashes, ciphers) and Google's Material icons.
 Every third-party licence is in
 [THIRD-PARTY-NOTICES.txt](android/app/src/main/assets/licenses/THIRD-PARTY-NOTICES.txt)
-and can be read in the app. The Obtainium badge
+and ships inside the app. The Obtainium badge
 (`branding/badge-obtainium.png`) is from the
 [Obtainium project](https://github.com/ImranR98/Obtainium) under GPL-3.0.
 
-"WireGuard" is a registered trademark of Jason A. Donenfeld. TV Router isn't
-affiliated with or endorsed by the WireGuard project.
+"WireGuard" and the "WireGuard" logo are registered trademarks of
+[Jason A. Donenfeld](https://www.wireguard.com/). Android is a trademark of
+Google LLC. TV Router isn't affiliated with, endorsed by or sponsored by the
+WireGuard project, Google, YouTube or any VPN provider. Other names belong to
+their owners and only say what TV Router works with.
 
 ## Licence
 

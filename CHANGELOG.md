@@ -41,6 +41,8 @@ how things work.
 - "Check exit IPs" while routing is on, and "Clear log", now show a message.
 
 ### Fixed
+- The third-party notices list every library and icon the app ships. Protocol
+  Buffers, Okio and a few small libraries were missing.
 - An app whose country's server had stopped answering still looked connected.
 - Opening an app put focus on *Normal connection* when its country was far down
   the list, one press from taking the app off its country.

@@ -209,8 +209,8 @@ func downloadBadge() -> CGImage {
     arrow.move(to: CGPoint(x: 100, y: 114)); arrow.addLine(to: CGPoint(x: 125, y: 139)); arrow.addLine(to: CGPoint(x: 150, y: 114))
     arrow.move(to: CGPoint(x: 90, y: 146)); arrow.addLine(to: CGPoint(x: 90, y: 170)); arrow.addLine(to: CGPoint(x: 160, y: 170)); arrow.addLine(to: CGPoint(x: 160, y: 146))
     stroke(c, arrow, ink, 11)
-    text(c, "Download for", font(34, 500), ink, x: 202, baseline: 97)
-    text(c, "Android TV", font(72, 600), ink, x: 199, baseline: 172)
+    text(c, "Download", font(34, 500), ink, x: 202, baseline: 97)
+    text(c, "TV Router", font(72, 600), ink, x: 199, baseline: 172)
     return c.makeImage()!
 }
 
