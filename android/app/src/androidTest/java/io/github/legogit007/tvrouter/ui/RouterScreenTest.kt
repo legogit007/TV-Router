@@ -448,17 +448,28 @@ class RouterScreenTest {
         assertFocusOn("Location check")
     }
 
-    /** Down through the focused [text], which is taller than its space, to its end without skipping any of it; then Up to its start. */
-    private fun assertReadsToBothEnds(text: String) {
+    /**
+     * Down through the focused [text], which is taller than its space, to its
+     * end without skipping any of it; then Up to its start. Both ends come
+     * clear of the list's faded edges, unless the list ends there ([last]).
+     */
+    private fun assertReadsToBothEnds(text: String, last: Boolean = false) {
         val row = rule.onNode(hasText(text))
         fun all() = row.getUnclippedBoundsInRoot()
         fun seen() = row.getBoundsInRoot()
-        assertTrue("fits, so nothing is tested", all().bottom > seen().bottom + 1.dp)
+        val bottomEdge = seen().bottom
+        val start = all().top
+        assertTrue("fits, so nothing is tested", all().bottom > bottomEdge + 1.dp)
+        var topEdge = 0.dp
         for ((key, atEnd) in listOf<Pair<Key, () -> Boolean>>(
             Key.DirectionDown to { all().bottom <= seen().bottom + 1.dp },
             Key.DirectionUp to { all().top >= seen().top - 1.dp }
         )) {
             var presses = 0
+            if (key == Key.DirectionUp) {
+                topEdge = seen().top
+                assertTrue("start still in view, so nothing is tested", all().top < topEdge - 1.dp)
+            }
             while (!atEnd()) {
                 assertTrue("never reached the end", presses++ < 60)
                 val top = all().top
@@ -467,6 +478,12 @@ class RouterScreenTest {
                 assertFocusOn(text)
                 val moved = if (all().top > top) all().top - top else top - all().top
                 assertTrue("skipped some: moved $moved of $space", moved < space)
+            }
+            if (key == Key.DirectionUp) {
+                assertTrue("start under the fade", all().top >= topEdge + 23.dp)
+                assertTrue("start under the fade on arrival", start >= topEdge + 23.dp)
+            } else if (!last) {
+                assertTrue("end under the fade", all().bottom <= bottomEdge - 23.dp)
             }
         }
     }
@@ -480,12 +497,26 @@ class RouterScreenTest {
         press(Key.DirectionDown)
         val note = rule.activity.getString(R.string.country_psk_howto)
         assertFocusOn(note)
-        assertReadsToBothEnds(note)
+        assertReadsToBothEnds(note, last = true)
+    }
+
+    /** With a message showing, the last note starts above the rail's top row, which is then below it for a focus search. */
+    @Test
+    fun downAtTheEndOfAPaneStaysInIt() {
+        show(running().copy(psk = mapOf("NZ" to (1 to 2)), notice = "Something happened"), fontScale = 2f)
+        downTo("Countries")
+        press(Key.DirectionRight)
+        val note = rule.activity.getString(R.string.country_psk_howto)
+        downTo(note)
+        repeat(8) {
+            press(Key.DirectionDown)
+            assertFocusOn(note)
+        }
     }
 
     @Test
     fun longReleaseNotesScroll() {
-        val notes = (1..45).joinToString("\n") { "Change $it in this release, and what it means for you." }
+        val notes = (1..46).joinToString("\n") { "Change $it in this release, and what it means for you." }
         show(running().let { it.copy(update = it.update.copy(available = "9.9.9", canInstall = true, notes = notes)) })
         downTo("Diagnostics")
         press(Key.DirectionRight)

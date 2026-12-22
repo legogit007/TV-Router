@@ -105,6 +105,23 @@ class AccessibilityTest {
         assertFocusOn(isHeading() and hasText("Routing"))
     }
 
+    /** TalkBack on: it reads long text whole, so Down moves on from it instead of scrolling with nothing to say. */
+    @Test
+    fun screenReaderMovesOnFromLongText() {
+        val notes = (1..46).joinToString("\n") { "Change $it in this release, and what it means for you." }
+        val state = running().let { it.copy(update = it.update.copy(available = "9.9.9", canInstall = true, notes = notes)) }
+        show(state, screenReader = true, pinned = false)
+        for (stop in listOf("Diagnostics", notes)) {
+            var presses = 0
+            val reached = isFocused() and hasText(stop)
+            while (rule.onAllNodes(reached).fetchSemanticsNodes().isEmpty() && presses++ < 20) press(Key.DirectionDown)
+            assertFocusOn(hasText(stop))
+            if (stop != notes) press(Key.DirectionRight)
+        }
+        press(Key.DirectionDown)
+        assertFocusOn(!hasText(notes))
+    }
+
     /** TalkBack on: Up from the top of the left list reaches the app's name and routing status. */
     @Test
     fun screenReaderReachesStatus() {

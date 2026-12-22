@@ -413,10 +413,16 @@ private val LocalPaneList = compositionLocalOf<LazyListState?> { null }
 /** Where tv-material ListItem puts its text: 16dp in from the row's edge (measured with uiautomator on the TV). */
 private val RowText = 16.dp
 
-/** Scrolls long text [direction] by half the list's height; less per repeat while the key is held, so it runs smoothly. */
-internal suspend fun LazyListState.scrollText(direction: Int, held: Boolean) {
-    val half = direction * layoutInfo.viewportSize.height / 2f
-    if (held) scrollBy(half / 4) else animateScrollBy(half)
+/**
+ * Scrolls long text [direction] by half the list's height; less per repeat
+ * while the key is held, so it runs smoothly. When no more than that is
+ * [hidden], it scrolls to the text's end and [margin] past it.
+ */
+internal suspend fun LazyListState.scrollText(direction: Int, held: Boolean, hidden: Float = Float.MAX_VALUE, margin: Float = 0f) {
+    val half = layoutInfo.viewportSize.height / 2f
+    val step = if (held) half / 4 else half
+    val by = direction * if (hidden <= step) hidden + margin else step
+    if (held) scrollBy(by) else animateScrollBy(by)
 }
 
 /**
@@ -449,6 +455,7 @@ internal fun Readable(
     val list = LocalPaneList.current
     val overflows = list == null || list.canScrollForward || list.canScrollBackward
     val scope = rememberCoroutineScope()
+    val screenReader = LocalScreenReader.current
     val fade = with(LocalDensity.current) { EdgeFade.toPx() }
     val place = remember { arrayOfNulls<LayoutCoordinates>(1) }
     Box(
@@ -459,21 +466,24 @@ internal fun Readable(
             .onFocusChanged { focused = it.isFocused }
             .onKeyEvent { e ->
                 val at = place[0]?.takeIf { it.isAttached }
-                if (list == null || at == null || e.type != KeyEventType.KeyDown) return@onKeyEvent false
+                // A screen reader has read the whole text, so there the keys move on.
+                if (list == null || at == null || screenReader || e.type != KeyEventType.KeyDown) return@onKeyEvent false
                 // Only text that can't fit between the fades: a row that fits
                 // may still be scrolling into view, and must not hold up the keys.
                 if (at.size.height <= list.layoutInfo.viewportSize.height - 2 * fade) return@onKeyEvent false
                 val seen = at.boundsInRoot()
                 val top = at.positionInRoot().y
-                val direction = when {
-                    e.key == Key.DirectionDown && top + at.size.height > seen.bottom + 1 -> 1
-                    e.key == Key.DirectionUp && top < seen.top - 1 -> -1
+                val (direction, hidden) = when (e.key) {
+                    Key.DirectionDown -> 1 to top + at.size.height - seen.bottom
+                    Key.DirectionUp -> -1 to seen.top - top
                     else -> return@onKeyEvent false
                 }
-                scope.launch { list.scrollText(direction, held = e.nativeKeyEvent.repeatCount > 0) }
+                if (hidden <= 1) return@onKeyEvent false
+                // The last step brings the text's end clear of the fade.
+                scope.launch { list.scrollText(direction, held = e.nativeKeyEvent.repeatCount > 0, hidden, fade) }
                 true
             }
-            .focusable(enabled = !reference || overflows || LocalScreenReader.current)
+            .focusable(enabled = !reference || overflows || screenReader)
             .clip(RoundedCornerShape(8.dp))
             .background(if (focused) cs.inverseSurface else Color.Transparent)
             .padding(horizontal = RowText, vertical = 6.dp)
@@ -743,7 +753,8 @@ private val EdgeFade = 24.dp
  * covers the rows beyond it. Otherwise a row scrolled just into view sits
  * under the fade, which is most visible at large text sizes, where the list
  * has room for little more than that row. A row too tall for the margins
- * keeps whatever margin fits.
+ * keeps whatever margin fits; one taller than the list, which can't fit
+ * anyway, starts clear of the fade.
  */
 @Composable
 internal fun clearOfFades(): BringIntoViewSpec {
@@ -751,7 +762,7 @@ internal fun clearOfFades(): BringIntoViewSpec {
     return remember(margin) {
         object : BringIntoViewSpec {
             override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
-                val m = minOf(margin, ((containerSize - size) / 2).coerceAtLeast(0f))
+                val m = if (size > containerSize) margin else minOf(margin, (containerSize - size) / 2)
                 val leading = offset - m
                 val trailing = offset + size + m - containerSize
                 return when {
