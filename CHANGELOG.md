@@ -7,6 +7,13 @@ how things work.
 
 ## [Unreleased]
 
+### Fixed
+- In *Countries*, the notes about preshared keys under *Location check* were cut
+  off, and the remote couldn't scroll to them. Press Down to read them.
+- Text taller than its pane, such as long release notes under
+  *Diagnostics › What's new*, now scrolls with Up and Down. Before, Down skipped
+  the middle of it.
+
 ## [0.23.0] - 2026-12-22
 
 ### Added

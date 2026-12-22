@@ -731,12 +731,13 @@ internal fun RightPane(
             // it moves to Diagnostics › How it works.
             if (state.countries.isEmpty()) addCountryHowTo()
             // Both lines are said once, not on every row; the caveat comes first
-            // so the label is never read without it.
+            // so the label is never read without it. Focus stops, as no control
+            // comes after them: the D-pad couldn't scroll them into view otherwise.
             if (state.countries.any { cc -> state.psk[cc]?.let { (with, total) -> total > 0 && with >= total } == true }) {
-                item { PaneText(stringResource(R.string.country_quantum_caveat)) }
+                item { ReadableText(stringResource(R.string.country_quantum_caveat), reference = true) }
             }
             if (state.countries.any { cc -> state.psk[cc]?.let { (with, total) -> total > 0 && with < total } == true }) {
-                item { PaneText(stringResource(R.string.country_psk_howto)) }
+                item { ReadableText(stringResource(R.string.country_psk_howto), reference = true) }
             }
         }
 
