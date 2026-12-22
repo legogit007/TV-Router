@@ -231,7 +231,7 @@ TV Router builds on [wireguard-go](https://git.zx2c4.com/wireguard-go/),
 the [noble](https://github.com/paulmillr/noble-post-quantum) cryptography libraries (post-quantum, hashes, ciphers) and Google's Material icons.
 Every third-party licence is in
 [THIRD-PARTY-NOTICES.txt](android/app/src/main/assets/licenses/THIRD-PARTY-NOTICES.txt)
-and ships inside the app. The Obtainium badge
+and in the app, under *Diagnostics › Licences*. The Obtainium badge
 (`branding/badge-obtainium.png`) is from the
 [Obtainium project](https://github.com/ImranR98/Obtainium) under GPL-3.0.
 

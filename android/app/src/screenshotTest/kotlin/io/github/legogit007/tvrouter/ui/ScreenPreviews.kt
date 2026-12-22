@@ -3,9 +3,13 @@ package io.github.legogit007.tvrouter.ui
 import android.graphics.Bitmap
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import com.android.tools.screenshot.PreviewTest
+import io.github.legogit007.tvrouter.AllLicences
 import io.github.legogit007.tvrouter.PhoneImport
+import io.github.legogit007.tvrouter.R
 
 /*
  * Previews of every pane, and the screenshot tests that render them
@@ -137,6 +141,25 @@ fun DiagnosticsWithUpdate() = Screen(running(), start = Dest.Diagnostics)
 @TvPreview
 @Composable
 fun Diagnostics() = Screen(running().let { it.copy(update = it.update.copy(available = null, notes = "")) }, start = Dest.Diagnostics)
+
+@PreviewTest
+@TvPreview
+@Composable
+fun Licences() = Screen(running(), start = licences())
+
+@PreviewTest
+@TvPreview
+@Composable
+fun LicenceText() = Screen(running(), start = licences().let { Dest.LicenceText(it.all.own, it) })
+
+@Composable
+private fun licences(): Dest.Licences {
+    val assets = LocalContext.current.assets
+    val own = stringResource(R.string.licence_own)
+    val notice = stringResource(R.string.licence_own_notice)
+    val lists = stringResource(R.string.licence_lists)
+    return remember { Dest.Licences(AllLicences.read(assets, own, notice, lists)) }
+}
 
 @PreviewTest
 @TvPreview

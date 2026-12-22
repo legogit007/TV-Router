@@ -133,6 +133,27 @@ internal fun PaneList(
 }
 
 @Composable
+internal fun PaneTitle(title: String) {
+    // A heading. With a screen reader on it also takes focus (Up from the
+    // pane's first control), so the pane's name can be read; otherwise
+    // TalkBack on TV, which follows D-pad focus, never reaches it.
+    if (LocalScreenReader.current) {
+        Readable(Modifier.padding(bottom = 2.dp), heading = true) {
+            Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    } else {
+        Text(
+            title,
+            style = MaterialTheme.typography.titleLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            // On the same left edge as the rows and text under it.
+            modifier = Modifier.padding(start = RowText, bottom = 8.dp).semantics { heading() }
+        )
+    }
+}
+
+@Composable
 private fun PaneColumn(
     modifier: Modifier,
     title: String,
@@ -143,23 +164,7 @@ private fun PaneColumn(
     content: LazyListScope.() -> Unit
 ) {
     Column(Modifier.fillMaxSize()) {
-        // A heading. With a screen reader on it also takes focus (Up from the
-        // pane's first control), so the pane's name can be read; otherwise
-        // TalkBack on TV, which follows D-pad focus, never reaches it.
-        if (LocalScreenReader.current) {
-            Readable(Modifier.padding(bottom = 2.dp), heading = true) {
-                Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        } else {
-            Text(
-                title,
-                style = MaterialTheme.typography.titleLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                // On the same left edge as the rows and text under it.
-                modifier = Modifier.padding(start = RowText, bottom = 8.dp).semantics { heading() }
-            )
-        }
+        PaneTitle(title)
         val focusManager = LocalFocusManager.current
         val scope = rememberCoroutineScope()
         Box(Modifier.fillMaxWidth().weight(1f)) {

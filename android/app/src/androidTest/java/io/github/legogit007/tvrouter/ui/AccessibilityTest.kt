@@ -31,6 +31,7 @@ import androidx.compose.ui.test.tryPerformAccessibilityChecks
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
+import io.github.legogit007.tvrouter.AllLicences
 import io.github.legogit007.tvrouter.R
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -110,6 +111,28 @@ class AccessibilityTest {
         show(running(), screenReader = true, pinned = false)
         repeat(2) { press(Key.DirectionUp) }
         assertFocusOn(isHeading() and hasText("TV Router") and hasText("Routing on"))
+    }
+
+    /** TalkBack on: a licence is read paragraph by paragraph, and Up from the first reaches its title. */
+    @Test
+    fun screenReaderReadsALicence() {
+        show(running(), screenReader = true, pinned = false)
+        var presses = 0
+        while (rule.onAllNodes(isFocused() and hasText("Diagnostics")).fetchSemanticsNodes().isEmpty() && presses++ < 10) {
+            press(Key.DirectionDown)
+        }
+        press(Key.DirectionRight)
+        while (rule.onAllNodes(isFocused() and hasText("Licences")).fetchSemanticsNodes().isEmpty() && presses++ < 40) {
+            press(Key.DirectionDown)
+        }
+        press(Key.DirectionCenter)
+        rule.waitUntil(5_000) { rule.onAllNodes(isFocused() and hasText("TV Router’s licence")).fetchSemanticsNodes().isNotEmpty() }
+        press(Key.DirectionCenter)
+        assertFocusOn(hasText("Copyright © 2026 legogit007"))
+        press(Key.DirectionDown)
+        assertFocusOn(hasText("ABSOLUTELY NO WARRANTY", substring = true))
+        repeat(2) { press(Key.DirectionUp) }
+        assertFocusOn(isHeading() and hasText("TV Router’s licence"))
     }
 
     @Test
@@ -196,6 +219,7 @@ class AccessibilityTest {
     private fun checkEveryPane() {
         show(running())
         rule.enableAccessibilityChecks()
+        val licences = Dest.Licences(AllLicences.read(rule.activity.assets, "TV Router’s licence", "Notice", "Lists"))
         val panes = listOf(
             Dest.Routing,
             Dest.Apps,
@@ -204,7 +228,9 @@ class AccessibilityTest {
             Dest.Countries,
             Dest.Privacy,
             Dest.Permissions,
-            Dest.Diagnostics
+            Dest.Diagnostics,
+            licences,
+            Dest.LicenceText(licences.all.own, licences)
         )
         for (d in panes) {
             dest = d

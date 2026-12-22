@@ -81,10 +81,12 @@ import androidx.tv.material3.Surface
 import androidx.tv.material3.SurfaceDefaults
 import androidx.tv.material3.Switch
 import androidx.tv.material3.Text
+import io.github.legogit007.tvrouter.AllLicences
+import io.github.legogit007.tvrouter.Licence
 import io.github.legogit007.tvrouter.Privacy
 import io.github.legogit007.tvrouter.R
 
-/** What the right pane can show: the rail's destinations, and two screens reached from Your apps. */
+/** What the right pane can show: the rail's destinations, and the screens reached from Your apps and Diagnostics. */
 internal sealed interface Dest {
     data object GetStarted : Dest
     data object Routing : Dest
@@ -95,17 +97,28 @@ internal sealed interface Dest {
     data object Privacy : Dest
     data object Permissions : Dest
     data object Diagnostics : Dest
+    data class Licences(val all: AllLicences) : Dest
+    data class LicenceText(val licence: Licence, val list: Licences) : Dest
+}
+
+/** Where Back goes from a destination in the panel; null from a rail row's own pane. */
+private fun Dest.parent(): Dest? = when (this) {
+    is Dest.App, Dest.Add -> Dest.Apps
+    is Dest.Licences -> Dest.Diagnostics
+    is Dest.LicenceText -> list
+    else -> null
 }
 
 /** The rail row a destination belongs to. */
-internal fun Dest.railParent(): Dest = if (this is Dest.App || this == Dest.Add) Dest.Apps else this
+internal fun Dest.railParent(): Dest = parent()?.railParent() ?: this
 
 /**
  * Two-pane screen: a rail of destinations on the left, and on the right a
  * panel with the focused one's content. Up/down moves within a pane, right
  * enters the right pane, Back returns to the rail, Back again exits. Your apps
- * has a second level: an app's own pane and Add an app open in the same panel,
- * and Back from there returns to the app's row first.
+ * and Diagnostics have more levels: an app's own pane, Add an app and the
+ * licences open in the same panel, and Back from there returns to the row
+ * that opened them first.
  */
 @Composable
 fun RouterScreen(state: UiState, stats: () -> LiveStats, log: () -> List<String>, actions: UiActions) {
@@ -211,6 +224,9 @@ internal fun RouterScreenContent(state: UiState, stats: () -> LiveStats, log: ()
 
     /** The panel's content came from a level below, so it settles from the other side. */
     var goingBack by remember { mutableStateOf(false) }
+
+    /** The level below that Back just left, so its parent lands on the row that opened it. */
+    var cameFrom by remember { mutableStateOf<Dest?>(null) }
     val reveal = rememberRouteReveal(state.loaded, state.phase)
 
     val countriesDone = state.countries.isNotEmpty()
@@ -238,6 +254,7 @@ internal fun RouterScreenContent(state: UiState, stats: () -> LiveStats, log: ()
         parking = true
         tryFocus(panel)
         goingBack = back
+        cameFrom = selected.takeIf { back }
         selected = d
         shown = d
         holding = false
@@ -303,15 +320,15 @@ internal fun RouterScreenContent(state: UiState, stats: () -> LiveStats, log: ()
         open(d)
     }
 
-    // Back from an app's pane returns to Your apps, on that app's row, and from
-    // there to the rail item it belongs to. From the rail Back isn't handled, so the
+    // Back from a level below returns to the row that opened it (an app's row in
+    // Your apps), and from there to the rail item it belongs to. From the rail Back isn't handled, so the
     // app exits without confirmation.
     BackHandler(enabled = (rightHasFocus || noticeFocused) && state.phone == null) {
-        val parent = selected.railParent()
+        val parent = selected.parent()
         when {
             noticeFocused -> restoreFocus()
-            parent != selected -> open(parent, back = true)
-            else -> tryFocus(row(parent))
+            parent != null -> open(parent, back = true)
+            else -> tryFocus(row(selected))
         }
     }
 
@@ -482,6 +499,7 @@ internal fun RouterScreenContent(state: UiState, stats: () -> LiveStats, log: ()
                             enterWhenShown = false
                             parking = false
                             goingBack = selected != it && selected.railParent() == it
+                            if (selected != it) cameFrom = null
                             selected = it
                             lastRight = false
                             // Focus set by code (initial focus, Back, Add an app…)
@@ -590,7 +608,9 @@ internal fun RouterScreenContent(state: UiState, stats: () -> LiveStats, log: ()
                                                 state.apps.find { it.pkg == lastApp } ?: state.apps.getOrNull(lastAppIndex)
                                                     ?: state.apps.lastOrNull()
                                             },
-                                            onOpen = ::open,
+                                            from = cameFrom,
+                                            // Licences opens once its files are read; not if you've left the pane by then.
+                                            onOpen = { if (it !is Dest.Licences || rightHasFocus) open(it) },
                                             onAdded = { pkg ->
                                                 // Its row leaves this list before its pane opens.
                                                 parking = true

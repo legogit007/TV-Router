@@ -457,4 +457,52 @@ class RouterScreenTest {
         to(RoutingPhase.ON, 1000)
         assertEquals(1f, reveal.progress(8), 0f)
     }
+
+    /** From the rail: Diagnostics, its Licences row, then the list of licences. */
+    private fun openLicences() {
+        show(running())
+        downTo("Diagnostics")
+        press(Key.DirectionRight)
+        downTo("Licences")
+        press(Key.DirectionCenter)
+        rule.waitUntil(5_000) { rule.onAllNodes(isFocused() and hasText("TV Router’s licence")).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun licencesOpenAndBackReturnsLevelByLevel() {
+        openLicences()
+        assertPane("Licences")
+        downTo("WireGuard-go")
+        press(Key.DirectionCenter)
+        assertPane("WireGuard-go")
+        rule.onNode(hasText("Copyright (C) 2017-2025 WireGuard LLC", substring = true)).assertIsDisplayed()
+        back()
+        assertFocusOn("WireGuard-go")
+        back()
+        assertFocusOn("Licences")
+        assertPane("Diagnostics")
+        back()
+        assertFocusOn("Diagnostics")
+        press(Key.DirectionRight)
+        assertFocusOn("Licences")
+    }
+
+    /** The longest text, the GPL: Down reaches its last line, and Up its first. */
+    @Test
+    fun licenceTextScrollsToBothEnds() {
+        openLicences()
+        press(Key.DirectionCenter)
+        assertPane("TV Router’s licence")
+        val firstLine = hasText("Copyright © 2026 legogit007", substring = true)
+        val lastLine = hasText("why-not-lgpl.html", substring = true)
+        rule.onNode(firstLine).assertIsDisplayed()
+        var presses = 0
+        while (rule.onAllNodes(lastLine).fetchSemanticsNodes().isEmpty() && presses++ < 150) press(Key.DirectionDown)
+        repeat(3) { press(Key.DirectionDown) }
+        rule.onNode(lastLine).assertIsDisplayed()
+        repeat(presses + 6) { press(Key.DirectionUp) }
+        rule.onNode(firstLine).assertIsDisplayed()
+        press(Key.DirectionLeft)
+        assertFocusOn("Diagnostics")
+    }
 }
