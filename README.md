@@ -23,7 +23,7 @@
 
 <table>
   <tr>
-    <td width="50%"><a href="fastlane/metadata/android/en-US/images/tvScreenshots/1.png"><img src="fastlane/metadata/android/en-US/images/tvScreenshots/1.png" alt="The Routing pane: routing is on, and lines run from the TV to the United Kingdom, New Zealand and the normal connection, each with the app that uses it."></a></td>
+    <td width="50%"><a href="fastlane/metadata/android/en-US/images/tvScreenshots/1.png"><img src="fastlane/metadata/android/en-US/images/tvScreenshots/1.png" alt="The Routing pane: routing is on, and lines run from the TV to the United Kingdom, New Zealand, Japan and the normal connection, each with the app that uses it."></a></td>
     <td width="50%"><a href="fastlane/metadata/android/en-US/images/tvScreenshots/2.png"><img src="fastlane/metadata/android/en-US/images/tvScreenshots/2.png" alt="An app's pane: a line from the app to its country with the trackers blocked on the way, its speed and data used, and the choice of country."></a></td>
   </tr>
   <tr>
@@ -54,7 +54,6 @@
   answering, its apps move to the next one by themselves.
 - **Checks on the TV.** Test each country's speed, see which address your apps
   show, and find other ways an app could learn your real location.
-- **Ad jump for YouTube.** Moves YouTube's player past ads.
 - **Made for the remote.** Built for the D-pad, with TalkBack support.
 
 ## What you need

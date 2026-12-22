@@ -42,7 +42,7 @@ how things work.
 
 ### Fixed
 - The third-party notices list every library and icon the app ships. Protocol
-  Buffers, Okio and a few small libraries were missing.
+  Buffers, Okio, a few small libraries and part of gVisor's notice were missing.
 - An app whose country's server had stopped answering still looked connected.
 - Opening an app put focus on *Normal connection* when its country was far down
   the list, one press from taking the app off its country.
@@ -234,7 +234,6 @@ released: the release script stopped before uploading it.
 ## 0.18.1 - 2026-12-03
 
 ### Changed
-- Ad jump works for YouTube in your app list on any connection, routing on or off.
 - Recently blocked sites are listed on each app's pane; you can allow a site
   there for every app.
 
@@ -264,7 +263,6 @@ released: the release script stopped before uploading it.
   DNS over QUIC and other ways around the filter are closed.
 - Blocking for apps without a country: they're filtered and leave over the
   normal connection (off by default).
-- Ad jump for YouTube.
 - Signed blocklist updates over adb.
 - Local network access, so routed apps can still cast on the home network.
 - Privacy check, Permissions pane, speed test per country, and Find new
