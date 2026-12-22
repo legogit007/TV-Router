@@ -1,30 +1,31 @@
 package io.github.legogit007.tvrouter.ui
 
+import android.content.res.Resources
 import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -32,6 +33,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -40,10 +42,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
@@ -54,19 +61,21 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Icon
 import androidx.tv.material3.ListItem
+import androidx.tv.material3.ListItemDefaults
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import androidx.tv.material3.SurfaceDefaults
@@ -75,23 +84,28 @@ import androidx.tv.material3.Text
 import io.github.legogit007.tvrouter.Privacy
 import io.github.legogit007.tvrouter.R
 
-/** Left-pane destinations. The right pane always shows the focused one. */
+/** What the right pane can show: the rail's destinations, and two screens reached from Your apps. */
 internal sealed interface Dest {
     data object GetStarted : Dest
     data object Routing : Dest
+    data object Apps : Dest
     data class App(val pkg: String) : Dest
     data object Add : Dest
     data object Countries : Dest
     data object Privacy : Dest
     data object Permissions : Dest
-    data object Updates : Dest
     data object Diagnostics : Dest
 }
 
+/** The rail row a destination belongs to. */
+internal fun Dest.railParent(): Dest = if (this is Dest.App || this == Dest.Add) Dest.Apps else this
+
 /**
- * Two-pane screen: left list of destinations, right pane
- * with the focused destination's content. Up/down moves within a pane, right
- * enters the right pane, Back returns to the left item, Back again exits.
+ * Two-pane screen: a rail of destinations on the left, and on the right a
+ * panel with the focused one's content. Up/down moves within a pane, right
+ * enters the right pane, Back returns to the rail, Back again exits. Your apps
+ * has a second level: an app's own pane and Add an app open in the same panel,
+ * and Back from there returns to the app's row first.
  */
 @Composable
 fun RouterScreen(state: UiState, stats: () -> LiveStats, log: () -> List<String>, actions: UiActions) {
@@ -129,7 +143,7 @@ internal val LocalScreenReader = compositionLocalOf { false }
 
 /**
  * [start]: the pane to show when the screen opens, with nothing focused. Null
- * in the app, which focuses Get started or the first app (below); previews
+ * in the app, which focuses Get started or Your apps (below); previews
  * use it to show each pane.
  */
 @Composable
@@ -173,17 +187,39 @@ internal fun RouterScreenContent(state: UiState, stats: () -> LiveStats, log: ()
     var lastRight by remember { mutableStateOf(false) }
     var focusedOnce by remember { mutableStateOf(false) }
     var noticeFocused by remember { mutableStateOf(false) }
-    val leftList = remember { FocusRequester() }
-    val leftFallback = remember { FocusRequester() }
     val rightPane = remember { FocusRequester() }
+
+    /** Where focus lands in the pane that is shown. */
+    var landing by remember { mutableStateOf<Landing?>(null) }
     val rows = remember { mutableMapOf<Dest, FocusRequester>() }
     fun row(d: Dest) = rows.getOrPut(d) { FocusRequester() }
     var pendingApp by remember { mutableStateOf<String?>(null) }
     var pendingEnter by remember { mutableStateOf<Dest?>(null) }
 
+    /**
+     * The panel itself takes focus while its content is swapped for another
+     * level. Removing the focused row would otherwise make Android focus the
+     * first thing on screen, the top of the rail, and change the destination.
+     */
+    val panel = remember { FocusRequester() }
+    var parking by remember { mutableStateOf(false) }
+
+    /** The app whose row Your apps lands on, and its place in the list in case it's gone by then; -1 for Add an app. */
+    var lastApp by remember { mutableStateOf<String?>(null) }
+    var lastAppIndex by remember { mutableIntStateOf(0) }
+    val appsList = rememberLazyListState()
+
+    /** The panel's content came from a level below, so it settles from the other side. */
+    var goingBack by remember { mutableStateOf(false) }
+    val reveal = rememberRouteReveal(state.loaded, state.phase)
+
     val countriesDone = state.countries.isNotEmpty()
     val appDone = state.apps.any { it.country != null }
-    val showGetStarted = state.loaded && !(countriesDone && appDone)
+
+    // Allowing the VPN is Android's record that routing has been turned on, so
+    // the last step stays in sight until it has.
+    val routingDone = state.routingOn || state.vpnAllowed
+    val showGetStarted = state.loaded && !(countriesDone && appDone && routingDone)
 
     fun tryFocus(r: FocusRequester) = try {
         r.requestFocus()
@@ -191,18 +227,34 @@ internal fun RouterScreenContent(state: UiState, stats: () -> LiveStats, log: ()
         false
     }
 
-    // After "Add an app": once the new row exists, focus it, then move into its
-    // country choice. Two frames let the right pane recompose
-    // for the new app before focus is requested there.
+    /** Shows [d] in the panel and moves focus into it once it's laid out. */
+    fun open(d: Dest, back: Boolean = false) {
+        if (d is Dest.App) {
+            lastApp = d.pkg
+            lastAppIndex = state.apps.indexOfFirst { it.pkg == d.pkg }.coerceAtLeast(0)
+        } else if (d == Dest.Add) {
+            lastAppIndex = -1
+        }
+        parking = true
+        tryFocus(panel)
+        goingBack = back
+        selected = d
+        shown = d
+        holding = false
+        enterWhenShown = true
+    }
+
+    /** Puts focus back where it last was: in the panel, or on the rail row it belongs to. */
+    fun restoreFocus() {
+        if (!(lastRight && tryFocus(rightPane))) tryFocus(row(selected.railParent()))
+    }
+
+    // After "Add an app": once the app is in the list, open it on its country choice.
     LaunchedEffect(pendingApp, state.apps) {
         val pkg = pendingApp ?: return@LaunchedEffect
         if (state.apps.none { it.pkg == pkg }) return@LaunchedEffect
-        withFrameNanos {}
-        tryFocus(row(Dest.App(pkg)))
-        withFrameNanos {}
-        withFrameNanos {}
-        tryFocus(rightPane)
         pendingApp = null
+        open(Dest.App(pkg))
     }
 
     // The right pane catches up with the focused row: a frame after an Up/Down
@@ -222,15 +274,20 @@ internal fun RouterScreenContent(state: UiState, stats: () -> LiveStats, log: ()
         if (!enterWhenShown) return@LaunchedEffect
         // Until its pane is laid out (normally the next frame), capped so a pane
         // that never appears can't keep this waiting; then one more frame.
+        // Again if the pane changed during that frame.
         var frames = 0
-        while (placed != shown && frames++ < 10) withFrameNanos {}
-        withFrameNanos {}
+        do {
+            while (placed != shown && frames++ < 10) withFrameNanos {}
+            withFrameNanos {}
+        } while (placed != shown && frames < 10)
+        landing?.reach()
         tryFocus(rightPane)
+        parking = false
         enterWhenShown = false
     }
 
     fun enterRight() {
-        if (shown != selected || placed != selected) {
+        if (shown != selected || placed != selected || landing?.ready != true) {
             shown = selected
             holding = false
             enterWhenShown = true
@@ -242,22 +299,26 @@ internal fun RouterScreenContent(state: UiState, stats: () -> LiveStats, log: ()
     // Get started steps jump to the pane where the step is done.
     LaunchedEffect(pendingEnter) {
         val d = pendingEnter ?: return@LaunchedEffect
-        tryFocus(row(d))
-        withFrameNanos {}
-        withFrameNanos {}
-        tryFocus(rightPane)
         pendingEnter = null
+        open(d)
     }
 
-    // Back from the right pane returns to the item it belongs to
-    // (Navigation on TV: "take them to the previous destination"). From the
-    // left pane Back isn't handled, so the app exits without confirmation.
-    BackHandler(enabled = rightHasFocus && state.phone == null) { leftList.restoreFocusedChild() || leftList.requestFocus() }
+    // Back from an app's pane returns to Your apps, on that app's row, and from
+    // there to the rail item it belongs to. From the rail Back isn't handled, so the
+    // app exits without confirmation.
+    BackHandler(enabled = (rightHasFocus || noticeFocused) && state.phone == null) {
+        val parent = selected.railParent()
+        when {
+            noticeFocused -> restoreFocus()
+            parent != selected -> open(parent, back = true)
+            else -> tryFocus(row(parent))
+        }
+    }
 
     val windowFocused = LocalWindowInfo.current.isWindowFocused
 
     // Initial focus (focus guide: logical initial focus): Get started while
-    // setup is incomplete, else the first app, else "Add an app". Waits for the
+    // setup is incomplete, else Your apps, else Routing. Waits for the
     // window to have focus as well as the state: when the app was opened with
     // the screen off, focusing earlier left the list scrolled so the first app
     // sat half above its top edge (reproduced on the TV; 0.14.1).
@@ -265,28 +326,30 @@ internal fun RouterScreenContent(state: UiState, stats: () -> LiveStats, log: ()
         if (!state.loaded || !windowFocused || focusedOnce) return@LaunchedEffect
         withFrameNanos {}
         if (start != null) {
-            // A preview: keep its pane. Focusing the row would let the list's
-            // focus restorer move focus, and the pane, to the first app.
-        } else if (showGetStarted) {
-            selected = Dest.GetStarted
-            tryFocus(row(Dest.GetStarted))
+            // A preview: keep its pane, with nothing focused.
         } else {
-            tryFocus(leftFallback)
+            selected = when {
+                showGetStarted -> Dest.GetStarted
+                state.apps.isNotEmpty() -> Dest.Apps
+                else -> Dest.Routing
+            }
+            tryFocus(row(selected))
         }
         focusedOnce = true
     }
 
     // Returning to the app (Home and back, a system dialog closing, the phone
     // screen closing) puts focus back where it was (Restore focus guide).
-    // Verified on the TV for the phone screen closing. Not solved: returning
-    // with Home still lands on the top item, because on return Android moves
-    // focus to the top item before this runs.
+    // On return with Home, Android moves focus to the top item before this
+    // runs; the rail's onEnter sends that to the row the panel belongs to. In
+    // the panel, focus comes back to its first or chosen row, not the exact
+    // one it left. Checked on the TV.
     val phoneOpen = state.phone != null || state.editingKey
     LaunchedEffect(windowFocused, phoneOpen) {
         if (!windowFocused || phoneOpen || !focusedOnce) return@LaunchedEffect
         withFrameNanos {}
         withFrameNanos {}
-        if (!(lastRight && tryFocus(rightPane))) tryFocus(row(selected))
+        restoreFocus()
     }
 
     // Dismissing the message bar while it has focus removes the focused
@@ -296,15 +359,18 @@ internal fun RouterScreenContent(state: UiState, stats: () -> LiveStats, log: ()
         if (state.notice == null && noticeFocused) {
             noticeFocused = false
             withFrameNanos {}
-            tryFocus(row(selected))
+            restoreFocus()
         }
     }
 
-    // If the focused app was removed, fall back to the Add item.
-    val sel = selected
-    if (sel is Dest.App && state.loaded && state.apps.none { it.pkg == sel.pkg }) selected = Dest.Add
-    val sh = shown
-    if (sh is Dest.App && state.loaded && state.apps.none { it.pkg == sh.pkg }) shown = selected
+    // The open app went away by itself (uninstalled, or its last config
+    // removed): back to Your apps, on the row that took its place.
+    val open = selected as? Dest.App
+    val orphaned = open != null && state.loaded && state.apps.none { it.pkg == open.pkg }
+    LaunchedEffect(orphaned) {
+        if (!orphaned) return@LaunchedEffect
+        if (lastRight) open(Dest.Apps, back = true) else selected = Dest.Apps
+    }
     // When setup completes, Get started goes away; keep focus on screen.
     LaunchedEffect(showGetStarted) {
         if (!showGetStarted && selected == Dest.GetStarted && state.loaded) {
@@ -375,7 +441,12 @@ internal fun RouterScreenContent(state: UiState, stats: () -> LiveStats, log: ()
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .semantics(mergeDescendants = true) { heading() }
+                        .semantics(mergeDescendants = true) {
+                            heading()
+                            // A change of status is announced: an app that lost its
+                            // network matters even when nobody is looking at the pill.
+                            liveRegion = LiveRegionMode.Polite
+                        }
                         .onFocusChanged { headerFocused = it.isFocused }
                         .focusable(enabled = screenReader)
                         .clip(RoundedCornerShape(8.dp))
@@ -388,17 +459,29 @@ internal fun RouterScreenContent(state: UiState, stats: () -> LiveStats, log: ()
                         color = if (headerFocused) MaterialTheme.colorScheme.inverseOnSurface else Color.Unspecified,
                         modifier = Modifier.weight(1f)
                     )
-                    StatusPill(state)
+                    StatusPill(state, stats)
                 }
                 Spacer(Modifier.height(16.dp))
                 state.notice?.let { n ->
-                    NoticeBar(n, actions::dismissNotice, Modifier.onFocusChanged { noticeFocused = it.isFocused })
+                    NoticeBar(n, {
+                        // Before the bar goes, so focus never has nowhere to be.
+                        restoreFocus()
+                        actions.dismissNotice()
+                    }, Modifier.onFocusChanged { noticeFocused = it.isFocused })
                     Spacer(Modifier.height(12.dp))
                 }
                 Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(40.dp)) {
                     LeftPane(
-                        state, stats, selected, rightHasFocus, showGetStarted,
+                        state, stats, { selected.railParent() }, showGetStarted,
                         onFocus = {
+                            // Android refocuses the rail when a removed app takes the
+                            // focused row with it; the effect above moves focus back.
+                            if (orphaned) return@LeftPane
+                            // Moving to the rail cancels an entry into the panel that
+                            // was still waiting for its pane (Back twice, quickly).
+                            enterWhenShown = false
+                            parking = false
+                            goingBack = selected != it && selected.railParent() == it
                             selected = it
                             lastRight = false
                             // Focus set by code (initial focus, Back, Add an app…)
@@ -407,7 +490,7 @@ internal fun RouterScreenContent(state: UiState, stats: () -> LiveStats, log: ()
                         },
                         onEnterRight = ::enterRight,
                         onToggleRouting = actions::toggleRouting,
-                        listRequester = leftList, fallback = leftFallback, row = ::row,
+                        row = ::row,
                         modifier = Modifier
                             .fillMaxWidth(0.34f)
                             .fillMaxHeight()
@@ -441,21 +524,39 @@ internal fun RouterScreenContent(state: UiState, stats: () -> LiveStats, log: ()
                                 }
                             }
                     )
+                    val surface = MaterialTheme.colorScheme.surface
                     Box(
                         Modifier
                             .weight(1f)
                             .fillMaxHeight()
+                            // The panel is one tonal step above the background and runs
+                            // off the right and bottom edges. Only its content keeps the
+                            // overscan margins, so no gap shows around it on any TV.
+                            .drawBehind {
+                                val side = 24.dp.toPx()
+                                drawRoundRect(
+                                    surface,
+                                    Offset(-side, 0f),
+                                    Size(size.width + side + 100.dp.toPx(), size.height + 100.dp.toPx()),
+                                    CornerRadius(28.dp.toPx())
+                                )
+                            }
+                            .padding(top = 14.dp)
                             .onFocusChanged {
                                 rightHasFocus = it.hasFocus
                                 if (it.hasFocus) lastRight = true
                             }
+                            .focusRequester(panel)
+                            .focusProperties { canFocus = parking }
+                            .focusTarget()
                     ) {
                         // Empty while Up/Down is held, as Leanback's browse screen is
                         // while its list scrolls: no pane is built for rows passed over.
                         if (!(holding && shown != selected)) {
                             key(shown) {
                                 // Material motion: the incoming pane fades in and settles 16dp
-                                // from the right (the side it belongs to), 200 ms (M3 token
+                                // from the right (the side it belongs to), or from the left when
+                                // Back returns to it, 200 ms (M3 token
                                 // "short4") with emphasized-decelerate easing. Only the new pane
                                 // animates; the old one is gone at once, so there's never a
                                 // second copy holding focus targets. Compose scales this with the
@@ -467,22 +568,49 @@ internal fun RouterScreenContent(state: UiState, stats: () -> LiveStats, log: ()
                                 // (CompositingStrategy reference: "avoids an offscreen buffer").
                                 // The pane's rows don't overlap, so it looks the same.
                                 val dest = shown
+                                val side = remember { if (goingBack) -1 else 1 }
                                 val enter = remember { Animatable(0f) }
                                 LaunchedEffect(Unit) { enter.animateTo(1f, tween(200, easing = EmphasizedDecelerate)) }
                                 Box(
                                     Modifier.fillMaxSize().onPlaced { placed = dest }.graphicsLayer {
                                         alpha = enter.value
-                                        translationX = (1f - enter.value) * 16.dp.toPx()
+                                        translationX = side * (1f - enter.value) * 16.dp.toPx()
                                         compositingStrategy = CompositingStrategy.ModulateAlpha
                                     }
                                 ) {
-                                    RightPane(state, stats, log, dest, actions, rightPane, onAdded = { pkg ->
-                                        actions.addApp(pkg)
-                                        pendingApp = pkg
-                                    }, onRemoved = { pkg ->
-                                        actions.removeApp(pkg)
-                                        leftList.requestFocus()
-                                    }, onGoTo = { pendingEnter = it })
+                                    // A list row's second line at 14 sp, the size of the
+                                    // panel's other text, rather than the library's 12 sp.
+                                    val type = MaterialTheme.typography
+                                    MaterialTheme(typography = remember(type) { type.copy(bodySmall = type.bodyMedium) }) {
+                                        RightPane(
+                                            state, stats, log, dest, actions, rightPane, reveal, appsList,
+                                            landOn = if (lastAppIndex < 0) {
+                                                null
+                                            } else {
+                                                state.apps.find { it.pkg == lastApp } ?: state.apps.getOrNull(lastAppIndex)
+                                                    ?: state.apps.lastOrNull()
+                                            },
+                                            onOpen = ::open,
+                                            onAdded = { pkg ->
+                                                // Its row leaves this list before its pane opens.
+                                                parking = true
+                                                tryFocus(panel)
+                                                actions.addApp(pkg)
+                                                pendingApp = pkg
+                                            },
+                                            onRemoved = { pkg ->
+                                                val i = state.apps.indexOfFirst { it.pkg == pkg }
+                                                open(Dest.Apps, back = true)
+                                                // Its row is about to go: land on the next one, or the one before.
+                                                val next = state.apps.getOrNull(i + 1) ?: state.apps.getOrNull(i - 1)
+                                                lastApp = next?.pkg
+                                                if (next == null) lastAppIndex = -1
+                                                actions.removeApp(pkg)
+                                            },
+                                            onGoTo = { pendingEnter = it },
+                                            onLanding = { landing = it }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -493,252 +621,173 @@ internal fun RouterScreenContent(state: UiState, stats: () -> LiveStats, log: ()
     }
 }
 
+/**
+ * The rail: every destination, always on screen, each with an icon. It fits
+ * at normal text sizes, and scrolls only when large text makes it taller. A
+ * plain column, so every row exists and can be focused from code.
+ */
 @Composable
 private fun LeftPane(
     state: UiState,
     stats: () -> LiveStats,
-    selected: Dest,
-    rightHasFocus: Boolean,
+    active: () -> Dest,
     showGetStarted: Boolean,
     onFocus: (Dest) -> Unit,
     onEnterRight: () -> Unit,
     onToggleRouting: () -> Unit,
-    listRequester: FocusRequester,
-    fallback: FocusRequester,
     row: (Dest) -> FocusRequester,
     modifier: Modifier
 ) {
-    val listState = rememberLazyListState()
-    Box(modifier) {
-        CompositionLocalProvider(LocalBringIntoViewSpec provides clearOfFades()) {
-            LeftList(
-                state, stats, selected, rightHasFocus, showGetStarted, onFocus, onEnterRight, onToggleRouting,
-                listRequester, fallback, row, listState
-            )
-        }
-        EdgeFades(listState)
-    }
-}
+    val scroll = rememberScrollState()
+    var railFocused by remember { mutableStateOf(false) }
 
-@Composable
-private fun LeftList(
-    state: UiState,
-    stats: () -> LiveStats,
-    selected: Dest,
-    rightHasFocus: Boolean,
-    showGetStarted: Boolean,
-    onFocus: (Dest) -> Unit,
-    onEnterRight: () -> Unit,
-    onToggleRouting: () -> Unit,
-    listRequester: FocusRequester,
-    fallback: FocusRequester,
-    row: (Dest) -> FocusRequester,
-    listState: LazyListState
-) {
-    LazyColumn(
-        Modifier
-            .fillMaxSize()
-            .focusRequester(listRequester)
-            // Remember the focused row when focus leaves (Restore focus guide).
-            .focusRestorer(fallback),
-        state = listState,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-        contentPadding = PaddingValues(vertical = 8.dp)
+    @Composable
+    fun Item(
+        dest: Dest,
+        title: Int,
+        icon: @Composable () -> Unit,
+        subtitle: String? = null,
+        subtitleColor: @Composable (focused: Boolean) -> Color = { Color.Unspecified },
+        switch: Boolean? = null,
+        onClick: () -> Unit = onEnterRight
     ) {
-        if (showGetStarted) {
-            item(key = "get-started") {
-                val done = listOf(state.countries.isNotEmpty(), state.apps.any { it.country != null }, state.routingOn).count { it }
-                ListItem(
-                    selected = rightHasFocus && selected == Dest.GetStarted,
-                    onClick = onEnterRight,
-                    headlineContent = { Text(stringResource(R.string.get_started)) },
-                    supportingContent = { Text(pluralStringResource(R.plurals.get_started_progress, done, done, 3)) },
-                    leadingContent = { Icon(painterResource(R.drawable.ic_checklist), contentDescription = null) },
-                    // The list's fallback while shown, as it is initial focus: after
-                    // Android's first-run notification prompt closed, focus came back
-                    // through the fallback and landed on Add an app, with this row
-                    // scrolled out of sight (seen on the TV).
-                    modifier = Modifier
-                        .focusRequester(fallback)
-                        .focusRequester(row(Dest.GetStarted))
-                        .onFocusChanged { if (it.isFocused) onFocus(Dest.GetStarted) }
+        var focused by remember { mutableStateOf(false) }
+        // Marks where you are whenever focus is elsewhere.
+        val here = !railFocused && active() == dest
+        ListItem(
+            selected = switch ?: here,
+            colors = if (here) {
+                // The full container colour: at tv-material's 40% it nearly
+                // disappears on a TV with raised blacks.
+                ListItemDefaults.colors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    selectedContentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+            } else {
+                stateRowColors()
+            },
+            onClick = onClick,
+            headlineContent = { Text(stringResource(title)) },
+            supportingContent = subtitle?.let { { Text(it, color = subtitleColor(focused)) } },
+            leadingContent = { icon() },
+            trailingContent = switch?.let { { Switch(checked = it, onCheckedChange = null) } },
+            modifier = Modifier
+                .focusRequester(row(dest))
+                .then(if (switch != null) Modifier.switchRow(switch) else Modifier)
+                .onFocusChanged {
+                    focused = it.isFocused
+                    if (it.isFocused) onFocus(dest)
+                }
+        )
+    }
+
+    @Composable
+    fun Symbol(id: Int) = Icon(painterResource(id), contentDescription = null)
+
+    Box(modifier.onFocusChanged { railFocused = it.hasFocus }) {
+        CompositionLocalProvider(LocalBringIntoViewSpec provides clearOfFades()) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    // However focus comes in (Left, Back, or Android putting it on the
+                    // top row when you return with Home), it lands on the row the panel
+                    // belongs to. Not focusRestorer: that sends focus to the last
+                    // focused row even when code asks for another one.
+                    .focusProperties { onEnter = { row(active()).requestFocus() } }
+                    .focusGroup()
+                    .verticalScroll(scroll)
+                    .padding(vertical = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                if (showGetStarted) {
+                    val done = listOf(state.countries.isNotEmpty(), state.apps.any { it.country != null }, state.routingOn).count { it }
+                    Item(
+                        Dest.GetStarted,
+                        R.string.get_started,
+                        { Symbol(R.drawable.ic_checklist) },
+                        pluralStringResource(R.plurals.get_started_progress, done, done, 3)
+                    )
+                }
+                // Handshake ages change every tick; this row only shows how many tunnels there are.
+                val tunnelCount by rememberLive(stats) { it.tunnels.size }
+                Item(
+                    Dest.Routing,
+                    R.string.routing,
+                    // A vector file, not a path drawn here: the GPU programs for drawing a
+                    // path took about 85 ms to build in the first frame on the Streamer.
+                    { Symbol(R.drawable.ic_route) },
+                    when (state.phase) {
+                        RoutingPhase.STARTING -> stringResource(R.string.routing_starting)
+                        RoutingPhase.UPDATING -> stringResource(R.string.routing_reconnecting)
+                        RoutingPhase.ON -> pluralStringResource(R.plurals.routing_on, tunnelCount, tunnelCount)
+                        RoutingPhase.OFF -> stringResource(R.string.routing_off)
+                    },
+                    switch = state.routingOn || state.phase == RoutingPhase.STARTING,
+                    onClick = onToggleRouting
+                )
+                Item(Dest.Apps, R.string.your_apps, { AppsIcon() })
+                Item(Dest.Countries, R.string.countries, { Symbol(R.drawable.ic_flag) })
+                val review = state.privacy.toReview(state.apps.mapNotNull { it.country }.toSet())
+                Item(
+                    Dest.Privacy,
+                    R.string.privacy_check,
+                    { Symbol(R.drawable.ic_shield) },
+                    if (review == 0) {
+                        stringResource(R.string.privacy_all_clear)
+                    } else {
+                        pluralStringResource(R.plurals.privacy_to_review, review, review)
+                    },
+                    // Red is kept for apps that lost their network. A review can stay
+                    // open for good, and a red that never clears stops being read.
+                    { focused -> if (review == 0) statusOk(focused) else Color.Unspecified }
+                )
+                Item(Dest.Permissions, R.string.permissions, { Symbol(R.drawable.ic_key) })
+                // Updates are in Diagnostics; its row says so only when there's news.
+                val busy = updateBusyText(state.update)
+                val news = busy ?: state.update.available?.let { stringResource(R.string.update_available_short, it) }
+                Item(
+                    Dest.Diagnostics,
+                    R.string.diagnostics,
+                    { Symbol(R.drawable.ic_insights) },
+                    news,
+                    { focused -> if (busy == null && !focused) MaterialTheme.colorScheme.primary else Color.Unspecified }
                 )
             }
         }
-        item(key = "routing") {
-            // Handshake ages change every tick; this row only shows how many tunnels there are.
-            val tunnelCount by rememberLive(stats) { it.tunnels.size }
-            val status = when (state.phase) {
-                RoutingPhase.STARTING -> stringResource(R.string.routing_starting)
-                RoutingPhase.UPDATING -> stringResource(R.string.routing_reconnecting)
-                RoutingPhase.ON -> pluralStringResource(R.plurals.routing_on, tunnelCount, tunnelCount)
-                RoutingPhase.OFF -> stringResource(R.string.routing_off)
-            }
-            ListItem(
-                selected = rightHasFocus && selected == Dest.Routing,
-                onClick = onToggleRouting,
-                headlineContent = { Text(stringResource(R.string.routing)) },
-                supportingContent = { Text(status) },
-                trailingContent = {
-                    Switch(checked = state.routingOn || state.phase == RoutingPhase.STARTING, onCheckedChange = null)
-                },
-                modifier = Modifier
-                    .focusRequester(row(Dest.Routing))
-                    .onFocusChanged { if (it.isFocused) onFocus(Dest.Routing) }
-            )
-        }
-        item(key = "apps-header") { SectionHeader(stringResource(R.string.your_apps)) }
-        items(state.apps, key = { "app:" + it.pkg }) { app ->
-            val dest = Dest.App(app.pkg)
-            // The row shows the download speed only from 1 kbit/s, as formatted text.
-            val liveSpeed = rememberLive(stats, app.pkg) { it.appSpeeds[app.pkg].shownDown() }.value
-            val countryText = when {
-                app.country == null && app.filteredHome && state.routingOn -> stringResource(R.string.normal_connection_filtered)
-
-                app.country == null -> stringResource(R.string.normal_connection)
-
-                app.blockedPrivacy && state.routingOn -> stringResource(R.string.blocked_privacy)
-
-                app.blocked && state.routingOn -> stringResource(R.string.blocked_country, countryName(app.country))
-
-                // Live download speed next to the country while it's in use.
-                state.routingOn && liveSpeed != null ->
-                    stringResource(R.string.app_row_speed, countryName(app.country), liveSpeed)
-
-                else -> countryName(app.country)
-            }
-            val description = stringResource(R.string.app_row_description, app.label, countryText)
-            // A blocked app is a problem you need to fix: error colour on top of
-            // the words (Color on TV: not colour alone), allowed two lines so the
-            // reason isn't cut off. No trailing icon: on the TV it squeezed the
-            // reason to "United Kingdom isn'…"; the header pill carries the icon.
-            val problem = state.routingOn && app.country != null && (app.blocked || app.blockedPrivacy)
-            var focused by remember { mutableStateOf(false) }
-            ListItem(
-                selected = rightHasFocus && selected == dest,
-                onClick = onEnterRight,
-                headlineContent = { Text(app.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                supportingContent = {
-                    Text(
-                        countryText,
-                        maxLines = if (problem) 2 else 1,
-                        overflow = TextOverflow.Ellipsis,
-                        color = if (problem) statusError(focused) else Color.Unspecified
-                    )
-                },
-                leadingContent = { AppIcon(app.icon) },
-                modifier = Modifier
-                    .then(if (!showGetStarted && app.pkg == state.apps.first().pkg) Modifier.focusRequester(fallback) else Modifier)
-                    .focusRequester(row(dest))
-                    .semantics(mergeDescendants = true) { contentDescription = description }
-                    .onFocusChanged {
-                        focused = it.isFocused
-                        if (it.isFocused) onFocus(dest)
-                    }
-            )
-        }
-        item(key = "add") {
-            ListItem(
-                selected = rightHasFocus && selected == Dest.Add,
-                onClick = onEnterRight,
-                headlineContent = { Text(stringResource(R.string.add_app)) },
-                leadingContent = { Icon(painterResource(R.drawable.ic_add), contentDescription = null) },
-                modifier = Modifier
-                    .then(if (!showGetStarted && state.apps.isEmpty()) Modifier.focusRequester(fallback) else Modifier)
-                    .focusRequester(row(Dest.Add))
-                    .onFocusChanged { if (it.isFocused) onFocus(Dest.Add) }
-            )
-        }
-        item(key = "countries") {
-            ListItem(
-                selected = rightHasFocus && selected == Dest.Countries,
-                onClick = onEnterRight,
-                headlineContent = { Text(stringResource(R.string.countries)) },
-                leadingContent = { Icon(painterResource(R.drawable.ic_flag), contentDescription = null) },
-                modifier = Modifier
-                    .focusRequester(row(Dest.Countries))
-                    .onFocusChanged { if (it.isFocused) onFocus(Dest.Countries) }
-            )
-        }
-        item(key = "privacy") {
-            val review = state.privacy.toReview(state.apps.mapNotNull { it.country }.toSet())
-            var focused by remember { mutableStateOf(false) }
-            ListItem(
-                selected = rightHasFocus && selected == Dest.Privacy,
-                onClick = onEnterRight,
-                headlineContent = { Text(stringResource(R.string.privacy_check)) },
-                supportingContent = {
-                    Text(
-                        if (review == 0) {
-                            stringResource(R.string.privacy_all_clear)
-                        } else {
-                            pluralStringResource(R.plurals.privacy_to_review, review, review)
-                        },
-                        // Green for all clear, red for something to review; the words say it too.
-                        color = if (review == 0) statusOk(focused) else statusError(focused)
-                    )
-                },
-                leadingContent = { Icon(painterResource(R.drawable.ic_shield), contentDescription = null) },
-                modifier = Modifier
-                    .focusRequester(row(Dest.Privacy))
-                    .onFocusChanged {
-                        focused = it.isFocused
-                        if (it.isFocused) onFocus(Dest.Privacy)
-                    }
-            )
-        }
-        item(key = "permissions") {
-            ListItem(
-                selected = rightHasFocus && selected == Dest.Permissions,
-                onClick = onEnterRight,
-                headlineContent = { Text(stringResource(R.string.permissions)) },
-                leadingContent = { Icon(painterResource(R.drawable.ic_key), contentDescription = null) },
-                modifier = Modifier
-                    .focusRequester(row(Dest.Permissions))
-                    .onFocusChanged { if (it.isFocused) onFocus(Dest.Permissions) }
-            )
-        }
-        item(key = "updates") {
-            val u = state.update
-            var focused by remember { mutableStateOf(false) }
-            val busy = updateBusyText(u)
-            ListItem(
-                selected = rightHasFocus && selected == Dest.Updates,
-                onClick = onEnterRight,
-                headlineContent = { Text(stringResource(R.string.updates)) },
-                supportingContent = {
-                    Text(
-                        when {
-                            busy != null -> busy
-                            u.available != null -> stringResource(R.string.update_available_short, u.available)
-                            else -> stringResource(R.string.update_version, u.current)
-                        },
-                        // An update waiting is news, in words as well as colour.
-                        color = if (u.available != null && busy == null) statusOk(focused) else Color.Unspecified
-                    )
-                },
-                leadingContent = { Icon(painterResource(R.drawable.ic_system_update), contentDescription = null) },
-                modifier = Modifier
-                    .focusRequester(row(Dest.Updates))
-                    .onFocusChanged {
-                        focused = it.isFocused
-                        if (it.isFocused) onFocus(Dest.Updates)
-                    }
-            )
-        }
-        item(key = "diagnostics") {
-            ListItem(
-                selected = rightHasFocus && selected == Dest.Diagnostics,
-                onClick = onEnterRight,
-                headlineContent = { Text(stringResource(R.string.diagnostics)) },
-                leadingContent = { Icon(painterResource(R.drawable.ic_insights), contentDescription = null) },
-                modifier = Modifier
-                    .focusRequester(row(Dest.Diagnostics))
-                    .onFocusChanged { if (it.isFocused) onFocus(Dest.Diagnostics) }
-            )
-        }
+        EdgeFades(scroll, MaterialTheme.colorScheme.background)
     }
 }
+
+/**
+ * The header pill's words. While routing is on it also says what needs you:
+ * blocked apps, and privacy checks to review.
+ */
+internal fun pillText(state: UiState, res: Resources, silent: List<String> = emptyList()): String {
+    when (state.phase) {
+        RoutingPhase.STARTING -> return res.getString(R.string.routing_starting)
+        RoutingPhase.UPDATING -> return res.getString(R.string.routing_reconnecting)
+        else -> Unit
+    }
+    if (!state.routingOn) return res.getString(R.string.status_off)
+    val blocked = blockedApps(state, silent)
+    val review = state.privacy.toReview(state.apps.mapNotNull { it.country }.toSet())
+    val toReview = res.getString(R.string.status_to_review, review)
+    return when {
+        blocked > 0 && review > 0 ->
+            res.getString(R.string.status_and, res.getQuantityString(R.plurals.status_blocked_short, blocked, blocked), toReview)
+
+        blocked > 0 -> res.getQuantityString(R.plurals.status_blocked, blocked, blocked)
+
+        review > 0 -> res.getString(R.string.status_and, res.getString(R.string.status_on), toReview)
+
+        else -> res.getString(R.string.status_on)
+    }
+}
+
+private fun blockedApps(state: UiState, silent: List<String>): Int =
+    state.apps.count { it.routeState(state.routingOn, state.phase, silent).lineStyle() == LineStyle.BROKEN }
 
 /**
  * Header status (glanceable from the sofa): routing state in words with a
@@ -749,31 +798,20 @@ private fun LeftList(
  * (onSurfaceVariant on surfaceVariant) 5.5:1; all above WCAG's 4.5:1.
  */
 @Composable
-private fun StatusPill(state: UiState) {
+private fun StatusPill(state: UiState, stats: () -> LiveStats) {
     val cs = MaterialTheme.colorScheme
-    val blocked = if (state.routingOn) state.apps.count { it.country != null && (it.blocked || it.blockedPrivacy) } else 0
-    val (container, content, text) = when {
-        state.phase == RoutingPhase.STARTING -> Triple(
-            cs.secondaryContainer,
-            cs.onSecondaryContainer,
-            stringResource(R.string.routing_starting)
-        )
+    val silent by rememberLive(stats) { it.notResponding }
+    val blocked = blockedApps(state, silent)
+    val (container, content) = when {
+        state.phase == RoutingPhase.STARTING || state.phase == RoutingPhase.UPDATING -> cs.secondaryContainer to cs.onSecondaryContainer
 
-        state.phase == RoutingPhase.UPDATING -> Triple(
-            cs.secondaryContainer,
-            cs.onSecondaryContainer,
-            stringResource(R.string.routing_reconnecting)
-        )
+        blocked > 0 -> cs.errorContainer to cs.onErrorContainer
 
-        state.routingOn && blocked > 0 -> Triple(
-            cs.errorContainer,
-            cs.onErrorContainer,
-            pluralStringResource(R.plurals.status_blocked, blocked, blocked)
-        )
+        // Something to review doesn't change the colour: routing works, and
+        // a check can stay open for good (a time zone you mean to keep).
+        state.routingOn -> cs.tertiaryContainer to cs.onTertiaryContainer
 
-        state.routingOn -> Triple(cs.tertiaryContainer, cs.onTertiaryContainer, stringResource(R.string.status_on))
-
-        else -> Triple(cs.surfaceVariant, cs.onSurfaceVariant, stringResource(R.string.status_off))
+        else -> cs.surfaceVariant to cs.onSurfaceVariant
     }
     // Laid out before the state loads too, only invisible and silent: if the
     // pill appeared at load, the header would grow 4dp and the list shrink,
@@ -785,11 +823,13 @@ private fun StatusPill(state: UiState) {
             .then(if (state.loaded) Modifier else Modifier.alpha(0f).clearAndSetSemantics {})
             .clip(CircleShape)
             .background(container)
+            // The same height with the warning icon as with the dot, so the panes don't move when it changes.
+            .heightIn(min = 36.dp)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        if (state.routingOn && blocked > 0) {
+        if (blocked > 0) {
             Icon(painterResource(R.drawable.ic_warning), contentDescription = null, tint = content, modifier = Modifier.size(20.dp))
         } else {
             Box(
@@ -799,6 +839,6 @@ private fun StatusPill(state: UiState) {
                     .background(if (state.routingOn && state.phase == RoutingPhase.ON) cs.tertiary else content)
             )
         }
-        Text(text, style = MaterialTheme.typography.labelLarge, color = content)
+        Text(pillText(state, LocalResources.current, silent), style = MaterialTheme.typography.labelLarge, color = content)
     }
 }

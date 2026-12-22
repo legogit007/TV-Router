@@ -23,6 +23,23 @@ in [building.md](building.md).
 - **Usable with a remote.** The TV screen works with a D-pad and TalkBack.
   Typing is done on a phone or over adb.
 
+## Repository layout
+
+```
+golib/             Go library, bound to Android with gomobile
+  tvroute/         the router: TUN, per-app routing, NAT, DNS, blocking
+  wgprobe/         WireGuard tunnels, exit-IP check and speed test
+  phonesend/       the Send from phone receiver
+  filter/          DNS, TLS SNI and QUIC SNI parsing; blocklists
+  internal/        config parser, signed list bundles, test helpers
+  cmd/listsign/    builds and signs list updates (desktop tool)
+  cmd/exitcheck/   checks configs from a computer (desktop tool)
+android/           the Android TV app
+branding/          logo and image sources, rendered with Swift on macOS
+docs/              architecture, building, interfaces, the Send from phone design, the location check
+scripts/           sign and install, and check the app on a TV over adb
+```
+
 ## The parts
 
 ```mermaid
@@ -165,6 +182,26 @@ Inside `tvroute`:
 | Plain http plus in-page hybrid post-quantum HPKE (X-Wing) for the phone page | Phones show no certificate warning; the config is sealed before it leaves the phone, and a recording can't be opened later by a quantum computer | Relies on the TV's on-screen code to defeat an active attacker ([threat model](send-from-phone.md#threat-model)) |
 | Signed list bundles, and newer APK lists win              | An update can only add; a bad list can't outlive an app update                                         | The signing key lives on a computer                                                          |
 | Everything opt-in that sends data                         | Location check, list downloads and update checks are off by default                                    | Users have to find and turn them on                                                          |
+
+## Security design
+
+- Configs are validated, then encrypted with AES-256-GCM under an Android
+  Keystore key (StrongBox when the TV has it). Error messages never contain keys.
+- Send from phone and Back up with phone encrypt on the phone with hybrid
+  post-quantum HPKE (X-Wing: ML-KEM-768 + X25519, ChaCha20-Poly1305), so a
+  recorded upload can't be opened later by a quantum computer. The phone page's
+  crypto library, noble-post-quantum, is not independently audited.
+- Backups and device-to-device transfer are blocked.
+- Release builds aren't debuggable, are shrunk with R8, and log nothing below
+  warning level.
+- The `adb` import provider accepts only the shell or root user.
+- In-app updates install only an APK for this package, newer than the one
+  running, whose SHA-256 matches the immutable GitHub release and which is
+  signed with the release certificate.
+- Every exported Go method recovers from panics, so nothing crosses the
+  gomobile boundary.
+
+To report a vulnerability, see [SECURITY.md](../SECURITY.md).
 
 ## Testing
 

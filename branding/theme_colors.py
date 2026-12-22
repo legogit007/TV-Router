@@ -9,8 +9,11 @@ material-color-utilities, the code Material Theme Builder uses), pinned:
 Variant Tonal Spot, dark, standard contrast. Palettes come from the 2025 spec
 and each role's tone from the 2021 spec: this is the method the original scheme
 was made with (it reproduces every colour of the previous Theme.kt from its
-seed, #A8C7FA). Tertiary is a fixed green palette, used only for "connected /
-all clear" states.
+seed, #A8C7FA). Three things are set on top of it: primary keeps the seed's
+hue at a higher chroma, so a live route stands out from grey text across a
+room; tertiary is a fixed green palette, used only for "connected / all clear"
+states; and surface, the right-hand panel, is Material's surfaceContainer, one
+step lighter than the background.
 """
 from materialyoucolor.dynamiccolor.dynamic_scheme import DynamicScheme
 from materialyoucolor.dynamiccolor.material_dynamic_colors import MaterialDynamicColors
@@ -20,6 +23,7 @@ from materialyoucolor.palettes.tonal_palette import TonalPalette
 from materialyoucolor.scheme.scheme_tonal_spot import SchemeTonalSpot
 
 SEED = 0xFF0E3B43          # the logo's background colour (branding/LogoGeometry.swift, bgHex)
+PRIMARY_CHROMA = 40.0      # Tonal Spot gives 26 here, which reads as grey from the sofa
 TERTIARY = (150.0, 24.0)   # HCT hue and chroma of the green "connected" palette
 
 # (Theme.kt name, material-color-utilities name). tv-material calls Material's
@@ -33,7 +37,7 @@ ROLES = [
     ("tertiary", "tertiary"), ("onTertiary", "onTertiary"),
     ("tertiaryContainer", "tertiaryContainer"), ("onTertiaryContainer", "onTertiaryContainer"),
     ("background", "background"), ("onBackground", "onBackground"),
-    ("surface", "surface"), ("onSurface", "onSurface"),
+    ("surface", "surfaceContainer"), ("onSurface", "onSurface"),
     ("surfaceVariant", "surfaceVariant"), ("onSurfaceVariant", "onSurfaceVariant"),
     ("surfaceTint", "surfaceTint"),
     ("inverseSurface", "inverseSurface"), ("inverseOnSurface", "inverseOnSurface"),
@@ -49,7 +53,7 @@ def scheme(seed: int) -> dict:
     palettes = SchemeTonalSpot(hct, True, 0.0, spec_version="2025")
     s = DynamicScheme(
         hct, Variant.TONAL_SPOT, 0.0, True, spec_version="2021",
-        primary_palette=palettes.primary_palette,
+        primary_palette=TonalPalette.from_hue_and_chroma(hct.hue, PRIMARY_CHROMA),
         secondary_palette=palettes.secondary_palette,
         tertiary_palette=TonalPalette.from_hue_and_chroma(*TERTIARY),
         neutral_palette=palettes.neutral_palette,
@@ -81,6 +85,11 @@ if __name__ == "__main__":
         ("primary on background", "primary", "background"),
         ("tertiary on background", "tertiary", "background"),
         ("error on background", "error", "background"),
+        ("onSurface on surface", "onSurface", "surface"),
+        ("onSurfaceVariant on surface", "onSurfaceVariant", "surface"),
+        ("primary on surface", "primary", "surface"),
+        ("tertiary on surface", "tertiary", "surface"),
+        ("error on surface", "error", "surface"),
         ("inverseOnSurface on inverseSurface", "inverseOnSurface", "inverseSurface"),
         ("onPrimaryContainer on primaryContainer", "onPrimaryContainer", "primaryContainer"),
         ("onSecondaryContainer on secondaryContainer", "onSecondaryContainer", "secondaryContainer"),

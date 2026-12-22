@@ -45,8 +45,14 @@ internal class RecordingActions : UiActions {
         calls += "setCountry $pkg $country"
     }
 
-    override fun addApp(pkg: String) = Unit
-    override fun removeApp(pkg: String) = Unit
+    override fun addApp(pkg: String) {
+        calls += "addApp $pkg"
+    }
+
+    override fun removeApp(pkg: String) {
+        calls += "removeApp $pkg"
+    }
+
     override fun toggleShowAllApps() = Unit
     override fun toggleBlocking() = Unit
     override fun setBlockLevel(pkg: String, level: Int) = Unit

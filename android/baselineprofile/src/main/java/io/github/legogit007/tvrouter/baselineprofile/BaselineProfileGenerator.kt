@@ -14,9 +14,9 @@ import org.junit.runner.RunWith
  * `./gradlew -Pe2e :app:generateReleaseBaselineProfile`; the result lands in
  * app/src/release/generated/baselineProfiles.
  *
- * The journeys are what everyone does: open the app, then move down the left
- * list so each pane is built once. It never presses Select, so it never turns
- * routing on or opens a system dialog.
+ * The journeys are what everyone does: open the app, move down the rail so
+ * each pane is built once, and open an app. Select is only pressed in Your
+ * apps, so it never turns routing on or opens a system dialog.
  */
 @RunWith(AndroidJUnit4::class)
 class BaselineProfileGenerator {
@@ -38,6 +38,7 @@ class BaselineProfileGenerator {
     fun panes() = rule.collect(packageName = targetAppId()) {
         pressHome()
         startActivityAndWait()
+        openAnApp()
         browsePanes()
     }
 }
@@ -46,16 +47,35 @@ class BaselineProfileGenerator {
 internal fun targetAppId(): String = InstrumentationRegistry.getArguments().getString("targetAppId")
     ?: error("targetAppId instrumentation argument missing; run through Gradle")
 
-/** Down the left list one row at a time, waiting for each pane to be drawn. */
+/** Down the rail one row at a time, waiting for each pane to be drawn. */
 internal fun MacrobenchmarkScope.browsePanes() {
-    repeat(LEFT_ROWS) {
+    repeat(RAIL_ROWS) {
         device.pressDPadDown()
         device.waitForIdle()
     }
 }
 
 /**
- * Enough to reach every pane on a fresh test copy, which has no apps yet: the
- * left list is then its 8 fixed rows. Each app you add adds a row.
+ * Into Your apps, adding the first app offered since a fresh test copy has
+ * none, then back to the rail. The added app gets no country, so nothing is
+ * routed.
  */
-private const val LEFT_ROWS = 12
+private fun MacrobenchmarkScope.openAnApp() {
+    val steps: List<() -> Unit> = listOf(
+        // A fresh copy starts on Get started; the rail is then Get started, Routing, Your apps.
+        { device.pressDPadDown() },
+        { device.pressDPadDown() },
+        { device.pressDPadRight() }, // Add an app, the only row
+        { device.pressDPadCenter() }, // opens the list of apps
+        { device.pressDPadCenter() }, // adds the first one and opens it
+        { device.pressBack() }, // its row in Your apps
+        { device.pressBack() } // the rail
+    )
+    for (step in steps) {
+        step()
+        device.waitForIdle()
+    }
+}
+
+/** The rail's rows, with Get started on a fresh test copy. */
+private const val RAIL_ROWS = 7

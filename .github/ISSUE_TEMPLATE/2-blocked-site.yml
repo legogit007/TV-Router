@@ -27,7 +27,7 @@ body:
     id: hosts
     attributes:
       label: Blocked host names
-      description: From the app's pane (Recently blocked), one per line.
+      description: From the app's pane (Blocked recently), one per line.
       render: text
     validations:
       required: true

@@ -48,8 +48,8 @@ TV Router has no account, no analytics, no advertising, no crash reporting and n
 - **List of apps that appear on the TV launcher (package visibility):** so you can pick which apps to route, and so other VPN apps can be recognised and kept out. TV Router doesn't ask to see every installed app (`QUERY_ALL_PACKAGES`), and the list stays on the TV.
 - **Notification access (optional, you allow it in Settings › Apps › Special app access › Notification access, which "Allow notification access" on the Routing pane opens, or with `adb shell cmd notification allow_listener …`, shown there too):** only so ad jump can see YouTube's media session; no notification is read. Remove it on the same Settings screen or with the same command using `disallow_listener`.
 - **Local network (Android 17+, only for Send from phone and Back up with phone):** to talk to your phone on your home network.
-- **Install unknown apps (`REQUEST_INSTALL_PACKAGES`, you allow it in Settings › Apps › Special app access › Install unknown apps, which "Allow installs" on the Updates pane opens):** only to install a newer official release of TV Router itself. Remove it on the same Settings screen.
-- **Update without asking again (`UPDATE_PACKAGES_WITHOUT_USER_ACTION`, granted at install):** after you select Install on the Updates pane, lets Android install that update of TV Router without a second confirmation. TV Router uses it only for its own updates.
+- **Install unknown apps (`REQUEST_INSTALL_PACKAGES`, you allow it in Settings › Apps › Special app access › Install unknown apps, which "Allow installs" on the Diagnostics pane opens):** only to install a newer official release of TV Router itself. Remove it on the same Settings screen.
+- **Update without asking again (`UPDATE_PACKAGES_WITHOUT_USER_ACTION`, granted at install):** after you select Install on the Diagnostics pane, lets Android install that update of TV Router without a second confirmation. TV Router uses it only for its own updates.
 
 ## Your choices
 

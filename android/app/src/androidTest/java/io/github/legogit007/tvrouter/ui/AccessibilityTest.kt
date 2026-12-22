@@ -84,21 +84,22 @@ class AccessibilityTest {
         show(running())
         heading("TV Router")
         heading("Routing")
-        heading("Your apps")
         heading("Ads and trackers")
     }
 
-    /** TalkBack on: Up from a pane's first control reads its group, then the pane's title. */
+    /** TalkBack on: Up from a pane's first control reads its group, the routes and the pane's title. */
     @Test
     fun screenReaderReachesHeaders() {
         show(running(), screenReader = true, pinned = false)
-        press(Key.DirectionUp) // from the first app to its group's heading
-        assertFocusOn(isHeading() and hasText("Your apps"))
-        press(Key.DirectionUp)
+        press(Key.DirectionUp) // from Your apps to Routing
         press(Key.DirectionRight) // from Routing into its pane
         assertFocusOn(hasText("Block ads and trackers"))
         press(Key.DirectionUp)
         assertFocusOn(isHeading() and hasText("Ads and trackers"))
+        press(Key.DirectionUp)
+        assertFocusOn(
+            hasContentDescription("United Kingdom, Connected: News Player") and hasContentDescription("New Zealand, Connected: Sport Live")
+        )
         press(Key.DirectionUp)
         assertFocusOn(isHeading() and hasText("Routing"))
     }
@@ -107,7 +108,7 @@ class AccessibilityTest {
     @Test
     fun screenReaderReachesStatus() {
         show(running(), screenReader = true, pinned = false)
-        repeat(3) { press(Key.DirectionUp) }
+        repeat(2) { press(Key.DirectionUp) }
         assertFocusOn(isHeading() and hasText("TV Router") and hasText("Routing on"))
     }
 
@@ -138,16 +139,41 @@ class AccessibilityTest {
         fontScale = 2f
         show(running(), pinned = false)
         press(Key.DirectionUp)
-        val rows = listOf("Routing", "News Player", "Sport Live", "Music", "Add an app")
-            .plus(listOf("Countries", "Privacy check", "Permissions", "Updates", "Diagnostics"))
-        for (row in rows) {
+        for (row in listOf("Routing", "Your apps", "Countries", "Privacy check", "Permissions", "Diagnostics")) {
             assertFocusOn(hasText(row))
             press(Key.DirectionDown)
         }
     }
 
+    /** At the largest text size an app still opens on its own country, not on Normal connection above it. */
+    @Test
+    fun largestTextOpensAnAppOnItsCountry() {
+        fontScale = 2f
+        show(running(), pinned = false)
+        press(Key.DirectionRight)
+        press(Key.DirectionCenter)
+        assertFocusOn(hasText(countryName("GB")))
+    }
+
+    /** At the largest text size the picture of routes can fill the pane; Right still reaches the controls under it. */
+    @Test
+    fun largestTextEntersTheRoutingPane() {
+        fontScale = 2f
+        val s = running()
+        show(
+            s.copy(
+                countries = listOf("FR", "GB", "JP", "NZ"),
+                apps = s.apps + listOf("FR", "JP").map { s.apps[0].copy(pkg = "com.example.$it", label = it, country = it) }
+            ),
+            pinned = false
+        )
+        press(Key.DirectionUp) // to Routing
+        press(Key.DirectionRight)
+        assertFocusOn(hasText("Block ads and trackers"))
+    }
+
     /**
-     * At the largest text size the info strip grows past the four lines it
+     * At the largest text size the info strip grows past the two lines it
      * keeps at the default size, so more of a long explanation shows, and the
      * focused row stays on screen above it.
      */
@@ -172,12 +198,12 @@ class AccessibilityTest {
         rule.enableAccessibilityChecks()
         val panes = listOf(
             Dest.Routing,
+            Dest.Apps,
             Dest.App("com.example.news"),
             Dest.Add,
             Dest.Countries,
             Dest.Privacy,
             Dest.Permissions,
-            Dest.Updates,
             Dest.Diagnostics
         )
         for (d in panes) {

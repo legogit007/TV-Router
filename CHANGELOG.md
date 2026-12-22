@@ -12,6 +12,42 @@ how things work.
   without the version, so
   `https://github.com/legogit007/tv-router/releases/latest/download/tv-router.apk`
   always downloads the newest release. The README's Downloader steps use it.
+- A route line for each app: solid when it's connected, dashed while it
+  connects or routing is off, broken when it's blocked or its country's server
+  doesn't answer. An app's pane also
+  shows the trackers blocked along the way, and the Routing pane draws every
+  route from the TV to its countries.
+- In an app's pane, moving over the choices under *Connect through* shows the
+  route each one would give, before you pick it.
+- An app that isn't connected says why, and what to do about it.
+
+### Changed
+- *Your apps* is now one row on the left that opens the list of apps, each with
+  its route and speed. Select an app to open it; Back returns to its row. The
+  left side stays the same length however many apps you add.
+- *Updates* moved into *Diagnostics*, which says when a new version is
+  available.
+- *Countries* lists the countries in use first, with the apps that use each,
+  then the tools. *Add a country* is at the top; it was *Send from phone* under
+  the tools.
+- While routing is on, the status at the top right also says when there's
+  something to review in Privacy check, and counts every app without network.
+- Brighter main colour, and the pane on the right sits on its own panel.
+- *Get started* stays until Android has allowed the VPN.
+- TalkBack says whether a switch is on and which choice is picked, and reads
+  out changes of the routing status.
+- "Check exit IPs" while routing is on, and "Clear log", now show a message.
+
+### Fixed
+- An app whose country's server had stopped answering still looked connected.
+- Opening an app put focus on *Normal connection* when its country was far down
+  the list, one press from taking the app off its country.
+- A country that couldn't connect said "Not in use".
+- A failed update always blamed the internet, even when the download was
+  refused for another reason.
+- Coming back to TV Router with Home put focus on *Routing*, one press from
+  turning it off.
+- Focus could be lost after dismissing a message or removing the last app.
 
 ## [0.22.0] - 2026-12-20
 
