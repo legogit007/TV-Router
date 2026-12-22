@@ -6,11 +6,15 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"os"
 	"sync"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/legogit007/tv-router/golib/filter"
 	"github.com/legogit007/tv-router/golib/internal/quictest"
+	"gvisor.dev/gvisor/pkg/tcpip/stack"
 )
 
 const (
@@ -53,6 +57,7 @@ func appSeg(t *testing.T, r *Router, tn *tunnel, remote string, sport uint16, fl
 		seq = 1000
 	}
 	binary.BigEndian.PutUint32(b[p.l4+4:], seq)
+	binary.BigEndian.PutUint16(b[p.l4ChecksumOffset():], l4Checksum(p)) // the direct exit checks it
 	r.fromApps(b)
 	drain(tn)
 }
@@ -720,6 +725,163 @@ func TestConnUnansweredBeforeForgottenCounts(t *testing.T) {
 			*clock += connWaitMs
 			change()
 			counts(t, one(t, r), 0, 0, 1)
+		})
+	}
+}
+
+// The app isn't told about an ICMP error, so it tries again and may connect.
+func TestConnOpenedAfterUnreachable(t *testing.T) {
+	r, tn, clock := connRouter(t)
+	own := tunnelAddr(tn, false)
+	appSeg(t, r, tn, connServer, 41000, tcpSYN, nil)
+	for range 2 { // one for each SYN sent
+		r.fromTunnel(tn, unreachableFor(t, own, 3, 1, buildPacket(t, false, protoTCP, own, connServer, 41000, 443, nil)))
+	}
+	*clock += connWaitMs
+	counts(t, one(t, r), 0, 1, 0) // silence after it: still refused, and once
+	serverSeg(t, r, tn, connServer, 41000, synAck, nil)
+	appSeg(t, r, tn, connServer, 41000, pshAck, clientHello(t, "video.example.org"))
+	serverSeg(t, r, tn, connServer, 41000, pshAck, []byte("data"))
+	c := one(t, r)
+	counts(t, c, 1, 0, 0)
+	if c.LastRefused != 0 {
+		t.Fatalf("%+v", c)
+	}
+}
+
+func TestConnRetryAfterUnreachable(t *testing.T) {
+	r, tn, clock := connRouter(t)
+	own := tunnelAddr(tn, false)
+	r.fromApps(quicTo(t, 41000, namelessInitial))
+	r.fromTunnel(tn, unreachableFor(t, own, 3, 1, buildPacket(t, false, protoUDP, own, connServer, 41000, 443, namelessInitial)))
+	quicServer(t, r, tn, 41000, quicRetry([]byte{8, 7, 6, 5}))
+	none(t, r)
+	*clock += connWaitMs
+	counts(t, one(t, r), 0, 0, 1)
+}
+
+// An app that gives up and uses the port again: the first connection never
+// had its time to be answered in.
+func TestConnReplacedOnReusedPortIsNotUnanswered(t *testing.T) {
+	r, tn, clock := connRouter(t)
+	appSeg(t, r, tn, connServer, 41000, tcpSYN, nil)
+	*clock += 1000
+	r.fromApps(tcpAt(t, connServer, 41000, 443, tcpSYN, 900000, nil))
+	serverSeg(t, r, tn, connServer, 41000, synAck, nil)
+	*clock += connWaitMs
+	counts(t, one(t, r), 1, 0, 0)
+}
+
+// A client acts on one Retry only, so a second one changes nothing.
+func TestConnSecondRetryIgnored(t *testing.T) {
+	next, other := []byte{8, 7, 6, 5}, []byte{4, 3, 2, 1}
+	t.Run("refusal", func(t *testing.T) {
+		r, tn, _ := connRouter(t)
+		r.fromApps(quicTo(t, 41000, namelessInitial))
+		quicServer(t, r, tn, 41000, quicRetry(next))
+		quicServer(t, r, tn, 41000, quicRetry(other))
+		quicServer(t, r, tn, 41000, quictest.SealServerInitial(quictest.V1, next, quicClose))
+		counts(t, one(t, r), 0, 1, 0)
+	})
+	t.Run("silence", func(t *testing.T) {
+		r, tn, clock := connRouter(t)
+		r.fromApps(quicTo(t, 41000, namelessInitial))
+		quicServer(t, r, tn, 41000, quicRetry(next))
+		*clock += connWaitMs - 1
+		quicServer(t, r, tn, 41000, quicRetry(other))
+		*clock++
+		counts(t, one(t, r), 0, 0, 1)
+		quicServer(t, r, tn, 41000, quicRetry(other))
+		counts(t, one(t, r), 0, 0, 1)
+	})
+}
+
+// A server may answer an app that has hung up with a RST.
+func TestConnResetAfterAppClosedStaysOpened(t *testing.T) {
+	for name, flags := range map[string]byte{"FIN": tcpFIN | tcpACK, "RST": tcpRST} {
+		t.Run(name, func(t *testing.T) {
+			r, tn, _ := connRouter(t)
+			openConn(t, r, tn, connServer, 41000, "")
+			appSeg(t, r, tn, connServer, 41000, flags, nil)
+			serverSeg(t, r, tn, connServer, 41000, tcpRST, nil)
+			counts(t, one(t, r), 1, 0, 0)
+		})
+	}
+}
+
+// The direct exit answers the app with the same RST whatever went wrong, so
+// it has to say itself whose doing that was.
+func TestConnDirectExitCauses(t *testing.T) {
+	fails := func(err error) func(context.Context, string, string) (net.Conn, error) {
+		return func(_ context.Context, network, _ string) (net.Conn, error) {
+			return nil, &net.OpError{Op: "dial", Net: network, Err: err}
+		}
+	}
+	errno := func(e syscall.Errno) func(context.Context, string, string) (net.Conn, error) {
+		return fails(os.NewSyscallError("connect", e))
+	}
+	// Go's own error for a dial that ran out of time.
+	timeout := func(ctx context.Context, network, address string) (net.Conn, error) {
+		ctx, cancel := context.WithTimeout(ctx, 0)
+		defer cancel()
+		var d net.Dialer
+		return d.DialContext(ctx, network, address)
+	}
+	for _, c := range []struct {
+		name                string
+		proto               uint8
+		dial                func(context.Context, string, string) (net.Conn, error) // nil: the connection limit is reached
+		refused, unanswered int64
+	}{
+		{"limit", protoTCP, nil, 0, 0},
+		{"no network", protoTCP, errno(syscall.ENETUNREACH), 0, 0},
+		{"local failure", protoTCP, errno(syscall.EMFILE), 0, 0},
+		{"dial timeout", protoTCP, timeout, 0, 1},
+		{"system timeout", protoTCP, errno(syscall.ETIMEDOUT), 0, 1},
+		{"refused", protoTCP, errno(syscall.ECONNREFUSED), 1, 0},
+		{"reset", protoTCP, errno(syscall.ECONNRESET), 1, 0},
+		{"host unreachable", protoTCP, errno(syscall.EHOSTUNREACH), 1, 0},
+		{"UDP limit", protoUDP, nil, 0, 0},
+		{"UDP no network", protoUDP, errno(syscall.ENETUNREACH), 0, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r, tn, clock := connRouter(t)
+			opts := defaultDirectOpts()
+			opts.dial = c.dial
+			if err := r.setDirect([]netip.Addr{netip4("203.0.113.53")}, false, opts); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(r.RemoveDirect)
+			if err := r.SetUidMap("10001=" + DirectExit); err != nil {
+				t.Fatal(err)
+			}
+			// A slow report: were the RST sent first, it would be counted.
+			d := r.tuns[DirectExit].direct
+			report := d.failed
+			d.failed = func(proto uint8, id stack.TransportEndpointID, err error) {
+				time.Sleep(20 * time.Millisecond)
+				report(proto, id, err)
+			}
+			if c.dial == nil {
+				active := &d.active
+				active.Store(maxDirectConns)
+				defer active.Store(0)
+			}
+			if c.proto == protoTCP {
+				appSeg(t, r, tn, connServer, 41000, tcpSYN, nil)
+				h, _ := r.host.(*hostCapture)
+				waitFor(t, "the RST", &lineLog{}, func() bool { return len(h.take()) > 0 })
+			} else {
+				r.fromApps(quicTo(t, 41000, namelessInitial))
+				w := connOf(r, protoUDP, 41000)
+				waitFor(t, "the cause", &lineLog{}, func() bool { return w.state.Load() == connDone })
+				*clock += connWaitMs
+			}
+			if c.refused+c.unanswered == 0 {
+				none(t, r)
+				return
+			}
+			counts(t, one(t, r), 0, c.refused, c.unanswered)
 		})
 	}
 }

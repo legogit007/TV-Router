@@ -635,6 +635,7 @@ func (r *Router) fromApps(b []byte) {
 			r.mu.Lock()
 			if r.flows[key] == f {
 				delete(r.flows, key)
+				r.ab.conns.dropped(f.conn)
 			}
 			r.mu.Unlock()
 			if changed {
@@ -787,6 +788,9 @@ func (r *Router) fromApps(b []byte) {
 		return
 	}
 	p.setSrc(src)
+	if p.proto == protoTCP && p.b[p.l4+13]&(tcpFIN|tcpRST) != 0 {
+		r.ab.conns.closed(f.conn) // before the server can answer it
+	}
 	if !t.pipe.pushCopy(b) {
 		t.dropped.Add(1)
 		return

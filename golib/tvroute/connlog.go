@@ -83,7 +83,8 @@ const (
 	connTrying int32 = iota
 	connOpen
 	connUnanswered
-	connDone // nothing more to learn
+	connUnreachable // counted as refused; the app isn't told, so it may yet get through
+	connDone        // nothing more to learn
 )
 
 // connWatch follows one connection. state and bytes are read without a lock;
@@ -101,6 +102,7 @@ type connWatch struct {
 	row     *connRow
 	at      int64
 	dcid    []byte // QUIC connection ID the server's keys come from
+	retried bool   // the server has sent its Retry
 	replies int    // QUIC packets read while open
 }
 
@@ -255,11 +257,12 @@ func (l *connLog) fromServer(w *connWatch, p pkt) {
 		l.opened(w)
 		w.state.Store(connDone)
 	case filter.QUICRetry:
-		if w.state.Load() == connOpen {
+		// The app acts on one Retry only, so another says nothing.
+		if w.retried || w.state.Load() == connOpen {
 			return
 		}
-		w.dcid = r.NextDCID
-		late := w.state.Load() == connUnanswered
+		w.retried, w.dcid = true, r.NextDCID
+		late := w.state.Load() != connTrying
 		w.began = l.now()
 		if late {
 			l.uncount(w)
@@ -273,7 +276,7 @@ func (l *connLog) fromServer(w *connWatch, p pkt) {
 // opened, refused, count, uncount and row need l.mu held.
 
 func (l *connLog) opened(w *connWatch) {
-	if s := w.state.Load(); s == connTrying || s == connUnanswered {
+	if s := w.state.Load(); s != connOpen && s != connDone {
 		w.state.Store(connOpen)
 		l.count(w, kindOpened, l.now())
 	}
@@ -416,6 +419,14 @@ func (l *connLog) looked(uid int, name string, addrs []netip.Addr) {
 	}
 }
 
+// closed notes that the app itself hung up: a RST the server sends after that
+// is no refusal. It takes no lock, as every closing packet comes here.
+func (l *connLog) closed(w *connWatch) {
+	if w != nil {
+		w.state.CompareAndSwap(connOpen, connDone)
+	}
+}
+
 // unreachable notes an ICMP "destination unreachable" about w's connection.
 func (l *connLog) unreachable(w *connWatch) {
 	if w == nil {
@@ -423,9 +434,24 @@ func (l *connLog) unreachable(w *connWatch) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if w.gen == l.gen && w.state.Load() != connOpen {
-		l.refused(w)
+	if s := w.state.Load(); w.gen == l.gen && s != connOpen && s != connDone {
+		w.state.Store(connUnreachable)
+		l.count(w, kindRefused, l.now())
 	}
+}
+
+// failed ends the watch on a connection known to have failed as k, before
+// the app is told in a way that doesn't say why.
+func (l *connLog) failed(w *connWatch, k connKind) {
+	if w == nil || w.state.Load() == connDone {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if w.gen == l.gen {
+		l.count(w, k, l.now())
+	}
+	w.state.Store(connDone)
 }
 
 // dropped ends the watch on a connection TV Router blocked or forgot:
