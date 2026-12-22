@@ -180,6 +180,7 @@ func (r *Router) setDirect(dns []netip.Addr, ipv6 bool, opts directOpts) error {
 		for k, f := range r.flows {
 			if f.t == old {
 				delete(r.flows, k)
+				r.ab.conns.dropped(f.conn)
 			}
 		}
 	}

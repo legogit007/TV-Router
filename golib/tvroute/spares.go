@@ -241,6 +241,7 @@ func (r *Router) switchConfig(t *tunnel) {
 		for key, f := range r.flows {
 			if f.t == t {
 				delete(r.flows, key)
+				r.ab.conns.dropped(f.conn)
 			}
 		}
 		r.mu.Unlock()

@@ -372,6 +372,7 @@ func (r *Router) SetUidMap(spec string) (err error) {
 	for k, f := range r.flows {
 		if r.tuns[next[f.uid]] != f.t {
 			delete(r.flows, k)
+			r.ab.conns.dropped(f.conn)
 		}
 	}
 	r.neg = map[flowKey]int64{}
@@ -425,6 +426,7 @@ func (r *Router) removeTunnel(name string) bool {
 	for k, f := range r.flows {
 		if f.t == t {
 			delete(r.flows, k)
+			r.ab.conns.dropped(f.conn)
 		}
 	}
 	r.mu.Unlock()

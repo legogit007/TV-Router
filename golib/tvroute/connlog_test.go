@@ -1,8 +1,10 @@
 package tvroute
 
 import (
+	"context"
 	"encoding/binary"
 	"fmt"
+	"net"
 	"net/netip"
 	"sync"
 	"testing"
@@ -20,6 +22,9 @@ const (
 
 // quicClose is a CONNECTION_CLOSE frame.
 var quicClose = []byte{0x1c, 0x02, 0x00, 0x00}
+
+// namelessInitial is a client Initial with no host name in it.
+var namelessInitial = quictest.SealInitial([]byte{1, 2, 3, 4, 5, 6, 7, 8}, nil)
 
 // connRouter is candRouter with the recorder on the same clock, and IPv6 in the tunnel.
 func connRouter(t *testing.T) (*Router, *tunnel, *int64) {
@@ -312,8 +317,9 @@ func TestConnUnreachable(t *testing.T) {
 			host, typ, code = HostIPv6, 1, 4
 		}
 		own := tunnelAddr(tn, v6)
-		r.fromApps(buildPacket(t, v6, protoUDP, host, server, 41000, 443, []byte("hello")))
-		quote := buildPacket(t, v6, protoUDP, own, server, 41000, 443, []byte("hello"))
+		r.fromApps(buildPacket(t, v6, protoUDP, host, server, 41000, 443, namelessInitial))
+		drain(tn)
+		quote := buildPacket(t, v6, protoUDP, own, server, 41000, 443, namelessInitial)
 		r.fromTunnel(tn, unreachableFor(t, own, typ, code, quote))
 		c := one(t, r)
 		counts(t, c, 0, 1, 0)
@@ -326,9 +332,9 @@ func TestConnUnreachable(t *testing.T) {
 func TestConnUnreachableIgnored(t *testing.T) {
 	r, tn, clock := connRouter(t)
 	own := tunnelAddr(tn, false)
-	r.fromApps(quicTo(t, 41000, []byte("hello")))
+	r.fromApps(quicTo(t, 41000, namelessInitial))
 	quote := func(src string, sport uint16) []byte {
-		return buildPacket(t, false, protoUDP, src, connServer, sport, 443, []byte("hello"))
+		return buildPacket(t, false, protoUDP, src, connServer, sport, 443, namelessInitial)
 	}
 	r.fromTunnel(tn, unreachableFor(t, own, 3, 4, quote(own, 41000)))        // packet too big
 	r.fromTunnel(tn, unreachableFor(t, own, 3, 3, quote(own, 41999)))        // unknown connection
@@ -624,11 +630,105 @@ func TestDeliveredWatchedPacketAllocatesNothing(t *testing.T) {
 	}
 }
 
+// A QUIC flow that carries on after a long pause isn't a new connection.
+func TestConnResumedQUICIsNotNew(t *testing.T) {
+	for name, payload := range map[string][]byte{"short header": {0x40, 1, 2, 3, 4, 5, 6, 7, 8}, "empty": nil} {
+		t.Run(name, func(t *testing.T) {
+			r, _, clock := connRouter(t)
+			r.fromApps(quicTo(t, 41000, payload))
+			*clock += connWaitMs
+			none(t, r)
+		})
+	}
+}
+
+// forgetting lists what makes the router forget an app's live flows. Each
+// prepares r and returns the change itself.
+var forgetting = map[string]func(t *testing.T, r *Router, tn *tunnel) (change func()){
+	"app map": func(t *testing.T, r *Router, _ *tunnel) func() {
+		fakeTunnel(r, "IN")
+		return func() {
+			if err := r.SetUidMap("10001=IN"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	},
+	"tunnel removed": func(t *testing.T, r *Router, _ *tunnel) func() {
+		return func() {
+			if err := r.RemoveTunnel("UK"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	},
+	"spare config": func(t *testing.T, r *Router, tn *tunnel) func() {
+		priv, pub, _, _ := genKey(t)
+		tn.confs = []string{"", fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = 10.0.0.2/32\n\n[Peer]\nPublicKey = %s\nAllowedIPs = 0.0.0.0/0\nEndpoint = 127.0.0.1:9\n", priv, pub)}
+		return func() {
+			r.switchConfig(tn)
+			if r.tuns["UK"] == tn {
+				t.Fatal("not switched")
+			}
+			t.Cleanup(func() { _ = r.RemoveTunnel("UK") })
+		}
+	},
+	"direct exit restarted": func(t *testing.T, r *Router, _ *tunnel) func() {
+		opts := defaultDirectOpts()
+		opts.dial = func(ctx context.Context, _, _ string) (net.Conn, error) { // a server that stays silent
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		start := func(ipv6 bool) {
+			if err := r.setDirect([]netip.Addr{netip4("203.0.113.53")}, ipv6, opts); err != nil {
+				t.Fatal(err)
+			}
+		}
+		start(false)
+		t.Cleanup(r.RemoveDirect)
+		if err := r.SetUidMap("10001=" + DirectExit); err != nil {
+			t.Fatal(err)
+		}
+		return func() { start(true) }
+	},
+}
+
+// The answer to a connection the router has forgotten can't be seen, so its
+// silence isn't the server's.
+func TestConnForgottenByUsIsNotUnanswered(t *testing.T) {
+	for name, prepare := range forgetting {
+		t.Run(name, func(t *testing.T) {
+			r, tn, clock := connRouter(t)
+			change := prepare(t, r, tn)
+			appSeg(t, r, tn, connServer, 41000, tcpSYN, nil)
+			change()
+			if len(r.flows) != 0 {
+				t.Fatal("the flow is still there")
+			}
+			*clock += connWaitMs
+			none(t, r)
+		})
+	}
+}
+
+// One that had already waited its full time counts, read or not: silence is
+// what makes the router switch configs, so this is the evidence.
+func TestConnUnansweredBeforeForgottenCounts(t *testing.T) {
+	for name, prepare := range forgetting {
+		t.Run(name, func(t *testing.T) {
+			r, tn, clock := connRouter(t)
+			change := prepare(t, r, tn)
+			appSeg(t, r, tn, connServer, 41000, tcpSYN, nil)
+			*clock += connWaitMs
+			change()
+			counts(t, one(t, r), 0, 0, 1)
+		})
+	}
+}
+
 // Traffic on UDP 443 that never looks like an established QUIC connection
 // must not be read for as long as it lasts.
 func TestConnStopsReadingOtherUDP(t *testing.T) {
 	r, tn, _ := connRouter(t)
-	r.fromApps(quicTo(t, 41000, []byte("not quic")))
+	r.fromApps(quicTo(t, 41000, namelessInitial))
 	for range maxQUICReplies {
 		quicServer(t, r, tn, 41000, []byte("\x80 not quic either"))
 	}

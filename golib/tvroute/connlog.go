@@ -136,13 +136,24 @@ func (l *connLog) nextTick() int64 {
 	return l.tick
 }
 
+// opensConn reports a packet that starts a connection worth watching: a TCP
+// SYN, except for DNS, or a QUIC long header on UDP 443. A short header
+// belongs to a connection made earlier, which the server may have forgotten.
+func opensConn(p pkt) bool {
+	if p.proto == protoUDP {
+		data := p.b[p.l4+8:]
+		return p.dport == 443 && len(data) > 0 && data[0]&0x80 != 0
+	}
+	return isSYN(p) && p.dport != 53
+}
+
 // start watches the connection that p opens, or returns nil if there is
 // nothing to watch. c is the config in force for that app.
 func (l *connLog) start(c *abConfig, uid int, p pkt) *connWatch {
 	if !l.on.Load() || !c.on {
 		return nil
 	}
-	if (!isSYN(p) || p.dport == 53) && (p.proto != protoUDP || p.dport != 443) {
+	if !opensConn(p) {
 		return nil
 	}
 	l.mu.Lock()
@@ -181,16 +192,18 @@ func (l *connLog) wait(w *connWatch) bool {
 // expire counts the connections that have waited too long as unanswered.
 func (l *connLog) expire(now int64) {
 	l.waiting = slices.DeleteFunc(l.waiting, func(w *connWatch) bool {
-		if w.state.Load() != connTrying {
-			return true
-		}
-		if now-w.began < connWaitMs {
-			return false
-		}
-		w.state.Store(connUnanswered)
-		l.count(w, kindUnanswered, w.began+connWaitMs)
-		return true
+		return l.overdue(w, now) || w.state.Load() != connTrying
 	})
+}
+
+// overdue counts w as unanswered if it has just run out of time.
+func (l *connLog) overdue(w *connWatch, now int64) bool {
+	if w.state.Load() != connTrying || now-w.began < connWaitMs {
+		return false
+	}
+	w.state.Store(connUnanswered)
+	l.count(w, kindUnanswered, w.began+connWaitMs)
+	return true
 }
 
 // fromServer notes a packet the server sent on w's connection.
@@ -415,14 +428,18 @@ func (l *connLog) unreachable(w *connWatch) {
 	}
 }
 
-// dropped ends the watch on a connection TV Router blocked: whatever comes
-// of it says nothing about the server.
+// dropped ends the watch on a connection TV Router blocked or forgot:
+// whatever comes of it now says nothing about the server. One that has
+// already waited its full time still counts as unanswered.
 func (l *connLog) dropped(w *connWatch) {
-	if w == nil {
+	if w == nil || w.state.Load() == connDone {
 		return
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if w.gen == l.gen {
+		l.overdue(w, l.now())
+	}
 	w.state.Store(connDone)
 }
 
