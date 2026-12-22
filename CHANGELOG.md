@@ -7,6 +7,11 @@ how things work.
 
 ## [Unreleased]
 
+### Added
+- *Find new trackers* also notes whether each filtered app's connections opened,
+  were refused or got no answer, to help find why an app stopped working. It
+  stays in memory and is read over adb.
+
 ### Fixed
 - Ad blocking now also checks a new connection that reuses the port of an earlier
   one to the same server. Before, it could skip the check.

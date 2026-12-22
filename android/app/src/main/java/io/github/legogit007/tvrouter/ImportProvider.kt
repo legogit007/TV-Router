@@ -38,7 +38,8 @@ import tvroute.Tvroute
  *   adb shell 'content write --uri content://io.github.legogit007.tvrouter.import/lists' < lists.tvrl
  *
  * "Find new trackers" (Blocking.finderEnabled, golib/tvroute/candidates.go):
- * read the candidate table as JSON (host names only, no times), or empty it:
+ * read the candidate table as JSON (host names, and connection results with
+ * the time each last happened and the size of the latest reply), or empty it:
  *
  *   adb shell content read --uri content://io.github.legogit007.tvrouter.import/candidates
  *   adb shell content delete --uri content://io.github.legogit007.tvrouter.import/candidates
@@ -170,7 +171,7 @@ class ImportProvider : ContentProvider() {
         val (readEnd, writeEnd) = ParcelFileDescriptor.createReliablePipe()
         Thread {
             try {
-                val json = org.json.JSONObject(RoutingState.router?.candidatesJSON() ?: """{"on":false,"dropped":0,"hosts":[]}""")
+                val json = org.json.JSONObject(RoutingState.router?.candidatesJSON() ?: """{"on":false,"dropped":0,"hosts":[],"connections":[]}""")
                 val pm = ctx.packageManager
                 val pkgByUid = RouteStore(ctx).read().keys.mapNotNull { pkg ->
                     try {
@@ -179,10 +180,12 @@ class ImportProvider : ContentProvider() {
                         null
                     }
                 }.toMap()
-                val hosts = json.optJSONArray("hosts") ?: org.json.JSONArray()
-                for (i in 0 until hosts.length()) {
-                    val h = hosts.getJSONObject(i)
-                    h.put("app", pkgByUid[h.optInt("uid")] ?: "")
+                for (name in listOf("hosts", "connections")) {
+                    val rows = json.optJSONArray(name) ?: continue
+                    for (i in 0 until rows.length()) {
+                        val row = rows.getJSONObject(i)
+                        row.put("app", pkgByUid[row.optInt("uid")] ?: "")
+                    }
                 }
                 ParcelFileDescriptor.AutoCloseOutputStream(writeEnd).use { it.write(json.toString(1).toByteArray()) }
             } catch (e: Exception) {

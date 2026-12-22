@@ -64,7 +64,7 @@ All URIs start with `content://io.github.legogit007.tvrouter.import/`.
 | `spare/CC` | Add a spare config | — | Remove all of the country's spares |
 | `lists` | Install a signed list bundle (`.tvrl`, up to 32 MiB) | — | — |
 | `status` | — | Routing status as JSON: `routing`, `router`, `blocking`, `exits` (exit-IP log), `routes`, `filteredHome`, `log`. No keys or configs. | — |
-| `candidates` | — | *Find new trackers* table as JSON (`on`, `dropped`, `hosts`) | Empty the table |
+| `candidates` | — | *Find new trackers* table as JSON (`on`, `dropped`, `hosts`, `connections`) | Empty the table |
 | `split` | Session split experiment, one line: `pkg=APP;mode=trace\|h2\|noh2;minutes=1–240;hosts=a.example,b.example` (up to 8 hosts) | Its state and trace as JSON | Turn it off |
 
 Example:

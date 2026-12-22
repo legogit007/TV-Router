@@ -106,7 +106,8 @@ Inside `tvroute`:
 - **Stitched ads**: `stitch.go` holds the rules and `split.go` the adb-only
   experiment.
 - **Staying up**: `tunnelwatch.go` and `spares.go`.
-- **Diagnostics**: `exitlog.go`, `blockedrecent.go` and `candidates.go`.
+- **Diagnostics**: `exitlog.go`, `blockedrecent.go`,
+  `candidates.go` and `connlog.go`.
 - **List updates**: `listupdate.go`.
 
 ### Android app
