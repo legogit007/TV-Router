@@ -37,6 +37,62 @@ func IsQUICLongHeader(b []byte) bool {
 	return len(b) >= 7 && b[0]&0xc0 == 0xc0
 }
 
+// QUICReplyKind is what a server's packet says about the connection.
+type QUICReplyKind int
+
+const (
+	QUICAnswered    QUICReplyKind = iota // the server is taking part in the handshake
+	QUICRefused                          // it closed the connection, or doesn't speak this version
+	QUICRetry                            // it asked the app to start again; NextDCID is set
+	QUICEstablished                      // a short-header packet: the handshake is over
+)
+
+// QUICReply is what ParseQUICReply read.
+type QUICReply struct {
+	Kind     QUICReplyKind
+	NextDCID []byte
+}
+
+// ParseQUICReply reads the first packet of a server's UDP payload. dcid is
+// the Destination Connection ID of the app's first Initial, or NextDCID
+// after a Retry. Anything it can't read counts as QUICAnswered, so only a
+// clear refusal is reported as one.
+func ParseQUICReply(b, dcid []byte) (r QUICReply) {
+	defer func() {
+		if recover() != nil {
+			r = QUICReply{}
+		}
+	}()
+	if len(b) > 0 && b[0]&0x80 == 0 {
+		return QUICReply{Kind: QUICEstablished}
+	}
+	// Version Negotiation has version 0 and only its top bit is certain.
+	if len(b) >= 7 && binary.BigEndian.Uint32(b[1:5]) == 0 {
+		return QUICReply{Kind: QUICRefused}
+	}
+	if !IsQUICLongHeader(b) {
+		return r
+	}
+	version, typ := binary.BigEndian.Uint32(b[1:5]), (b[0]>>4)&3
+	if version == QUICv1 && typ == 3 || version == QUICv2 && typ == 0 { // Retry
+		off := 6 + int(b[5]) // the Source Connection ID's length byte
+		if off >= len(b) || off+1+int(b[off]) > len(b) || b[off] > 20 {
+			return r
+		}
+		// Copied, and non-nil even when empty: b is the caller's buffer.
+		next := append([]byte{}, b[off+1:off+1+int(b[off])]...)
+		return QUICReply{Kind: QUICRetry, NextDCID: next}
+	}
+	_, plain, err := openInitial(b, dcid, "server in")
+	if err != nil {
+		return r
+	}
+	if closed, _ := readFrames(plain, map[uint64][]byte{}); closed {
+		r.Kind = QUICRefused
+	}
+	return r
+}
+
 // ParseQUICInitial removes header protection and decrypts one client
 // Initial packet (RFC 9001 5). Only the first packet in a UDP datagram is
 // read; coalesced packets after it are ignored.
@@ -49,6 +105,20 @@ func ParseQUICInitial(b []byte) (q QUICInitial, err error) {
 	if !IsQUICLongHeader(b) {
 		return q, errors.New("not a long header")
 	}
+	q, plain, err := openInitial(b, nil, "client in")
+	if err != nil {
+		return q, err
+	}
+	q.Crypto = map[uint64][]byte{}
+	_, err = readFrames(plain, q.Crypto)
+	return q, err
+}
+
+// openInitial decrypts the Initial packet at the start of b, which must
+// have a long header, and returns its frames. label says who sent it:
+// "client in" takes the keys from the packet's own Destination Connection
+// ID, "server in" from connID, which the client chose.
+func openInitial(b, connID []byte, label string) (q QUICInitial, plain []byte, err error) {
 	q.Version = binary.BigEndian.Uint32(b[1:5])
 	var salt []byte
 	var keyLabel, ivLabel, hpLabel string
@@ -60,64 +130,67 @@ func ParseQUICInitial(b []byte) (q QUICInitial, err error) {
 		salt, keyLabel, ivLabel, hpLabel = saltV2, "quicv2 key", "quicv2 iv", "quicv2 hp"
 		wantType = 1 // RFC 9369 3.2: Initial is type 0b01 in v2
 	default:
-		return q, errors.New("unknown version")
+		return q, nil, errors.New("unknown version")
 	}
 	if (b[0]>>4)&3 != wantType {
-		return q, errors.New("not an Initial")
+		return q, nil, errors.New("not an Initial")
 	}
 	off := 5
 	dl := int(b[off])
 	off++
 	if dl > 20 || off+dl > len(b) {
-		return q, errors.New("bad dcid")
+		return q, nil, errors.New("bad dcid")
 	}
 	q.DCID = append([]byte(nil), b[off:off+dl]...)
 	off += dl
 	if off >= len(b) {
-		return q, errors.New("short")
+		return q, nil, errors.New("short")
 	}
 	sl := int(b[off])
 	off += 1 + sl
 	tokLen, n := readVarint(b, off)
 	if n == 0 {
-		return q, errors.New("bad token")
+		return q, nil, errors.New("bad token")
 	}
 	off += n
 	if tokLen > uint64(len(b)) {
-		return q, errors.New("bad token")
+		return q, nil, errors.New("bad token")
 	}
 	off += int(tokLen)
 	length, n := readVarint(b, off)
 	if n == 0 {
-		return q, errors.New("bad length")
+		return q, nil, errors.New("bad length")
 	}
 	off += n
 	pnOff := off
 	if length < 20 || uint64(pnOff)+length > uint64(len(b)) {
-		return q, errors.New("bad length")
+		return q, nil, errors.New("bad length")
 	}
 	end := pnOff + int(length)
 
-	secret, err := hkdf.Extract(sha256.New, q.DCID, salt)
-	if err != nil {
-		return q, err
+	if label == "client in" {
+		connID = q.DCID
 	}
-	client, err := expandLabel(secret, "client in", 32)
+	secret, err := hkdf.Extract(sha256.New, connID, salt)
 	if err != nil {
-		return q, err
+		return q, nil, err
 	}
-	key, _ := expandLabel(client, keyLabel, 16)
-	iv, _ := expandLabel(client, ivLabel, 12)
-	hp, _ := expandLabel(client, hpLabel, 16)
+	side, err := expandLabel(secret, label, 32)
+	if err != nil {
+		return q, nil, err
+	}
+	key, _ := expandLabel(side, keyLabel, 16)
+	iv, _ := expandLabel(side, ivLabel, 12)
+	hp, _ := expandLabel(side, hpLabel, 16)
 
 	// Header protection (RFC 9001 5.4): sample starts 4 bytes after the
 	// packet number offset.
 	if pnOff+4+16 > len(b) {
-		return q, errors.New("short sample")
+		return q, nil, errors.New("short sample")
 	}
 	hb, err := aes.NewCipher(hp)
 	if err != nil {
-		return q, err
+		return q, nil, err
 	}
 	var mask [16]byte
 	hb.Encrypt(mask[:], b[pnOff+4:pnOff+20])
@@ -135,22 +208,23 @@ func ParseQUICInitial(b []byte) (q QUICInitial, err error) {
 	}
 	ab, err := aes.NewCipher(key)
 	if err != nil {
-		return q, err
+		return q, nil, err
 	}
 	aead, err := cipher.NewGCM(ab)
 	if err != nil {
-		return q, err
+		return q, nil, err
 	}
 	hdr := pkt[:pnOff+pnLen]
-	plain, err := aead.Open(nil, nonce, pkt[pnOff+pnLen:end], hdr)
+	plain, err = aead.Open(nil, nonce, pkt[pnOff+pnLen:end], hdr)
 	if err != nil {
-		return q, errors.New("decrypt failed")
+		return q, nil, errors.New("decrypt failed")
 	}
-	q.Crypto = map[uint64][]byte{}
-	return q, readFrames(plain, q.Crypto)
+	return q, plain, nil
 }
 
-func readFrames(p []byte, crypto map[uint64][]byte) error {
+// readFrames collects the CRYPTO data in an Initial's frames and reports
+// whether it met a CONNECTION_CLOSE.
+func readFrames(p []byte, crypto map[uint64][]byte) (closed bool, err error) {
 	for off := 0; off < len(p); {
 		t := p[off]
 		switch t {
@@ -161,29 +235,29 @@ func readFrames(p []byte, crypto map[uint64][]byte) error {
 			var n int
 			for range 2 { // largest, delay
 				if _, n = readVarint(p, off); n == 0 {
-					return errors.New("bad ack")
+					return false, errors.New("bad ack")
 				}
 				off += n
 			}
 			cnt, n := readVarint(p, off)
 			if n == 0 || cnt > 256 {
-				return errors.New("bad ack")
+				return false, errors.New("bad ack")
 			}
 			off += n
 			if _, n = readVarint(p, off); n == 0 { // first range
-				return errors.New("bad ack")
+				return false, errors.New("bad ack")
 			}
 			off += n
 			for range 2 * cnt { // gap and range length per ACK range
 				if _, n = readVarint(p, off); n == 0 {
-					return errors.New("bad ack")
+					return false, errors.New("bad ack")
 				}
 				off += n
 			}
 			if t == 0x03 {
 				for range 3 {
 					if _, n = readVarint(p, off); n == 0 {
-						return errors.New("bad ack")
+						return false, errors.New("bad ack")
 					}
 					off += n
 				}
@@ -192,28 +266,28 @@ func readFrames(p []byte, crypto map[uint64][]byte) error {
 			off++
 			o, n := readVarint(p, off)
 			if n == 0 {
-				return errors.New("bad crypto")
+				return false, errors.New("bad crypto")
 			}
 			off += n
 			l, n := readVarint(p, off)
 			if n == 0 || l > uint64(len(p)) || o > 1<<16 {
-				return errors.New("bad crypto")
+				return false, errors.New("bad crypto")
 			}
 			off += n
 			if off+int(l) > len(p) {
-				return errors.New("bad crypto")
+				return false, errors.New("bad crypto")
 			}
 			if len(crypto) < 64 {
 				crypto[o] = append([]byte(nil), p[off:off+int(l)]...)
 			}
 			off += int(l)
 		case 0x1c: // CONNECTION_CLOSE
-			return nil
+			return true, nil
 		default:
-			return nil // other frames aren't allowed in Initial; stop
+			return false, nil // other frames aren't allowed in Initial; stop
 		}
 	}
-	return nil
+	return false, nil
 }
 
 // AssembleCrypto joins CRYPTO data contiguous from offset 0.

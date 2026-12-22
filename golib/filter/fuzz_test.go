@@ -47,6 +47,6 @@ func FuzzQUIC(f *testing.F) {
 		if q, err := ParseQUICInitial(b); err == nil {
 			ParseHandshake(AssembleCrypto(q.Crypto))
 		}
-		_ = readFrames(b, map[uint64][]byte{}) // only "never panics" is checked
+		_, _ = readFrames(b, map[uint64][]byte{}) // only "never panics" is checked
 	})
 }
