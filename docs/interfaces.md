@@ -67,6 +67,10 @@ All URIs start with `content://io.github.legogit007.tvrouter.import/`.
 | `candidates` | — | *Find new trackers* table as JSON (`on`, `dropped`, `hosts`, `connections`) | Empty the table |
 | `split` | Session split experiment, one line: `pkg=APP;mode=trace\|h2\|noh2;minutes=1–240;hosts=a.example,b.example` (up to 8 hosts) | Its state and trace as JSON | Turn it off |
 
+In `connections`, `fromLookup` counts the connections named only from the app's
+latest lookup of that address, so for those the name is a guess. `lastBytes` is
+how much the server sent on the latest connection; times are unix seconds.
+
 Example:
 
 ```bash

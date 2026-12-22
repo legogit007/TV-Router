@@ -378,6 +378,22 @@ func TestConnDirectExitRefusalIsNotServerFailure(t *testing.T) {
 	counts(t, one(t, r), 0, 1, 0)
 }
 
+// A home-network address can't be reached through a country's tunnel. TV
+// Router still sends it there, so the silence says nothing about the server.
+func TestConnHomeAddressThroughTunnelIsNotServerFailure(t *testing.T) {
+	for name, home := range map[string]string{"ipv4": "192.168.1.9", "ipv6": "fd00::9"} {
+		t.Run(name, func(t *testing.T) {
+			r, tn, clock := connRouter(t)
+			appSeg(t, r, tn, home, 41000, tcpSYN, nil)
+			if n := tn.pushed.Load(); n != 1 {
+				t.Fatalf("%d packets sent into the tunnel, want 1", n)
+			}
+			*clock += connWaitMs
+			none(t, r)
+		})
+	}
+}
+
 func TestConnBlockedByUsIsNotServerFailure(t *testing.T) {
 	r, tn, _ := connRouter(t)
 	openConn(t, r, tn, connServer, 41000, "tracker.example")
@@ -406,7 +422,7 @@ func TestConnNamedAfterClear(t *testing.T) {
 }
 
 // connAddr is the i-th of many server addresses.
-func connAddr(i int) string { return fmt.Sprintf("198.18.%d.%d", i>>8, i&0xff) }
+func connAddr(i int) string { return fmt.Sprintf("198.51.%d.%d", i>>8, i&0xff) }
 
 func TestConnSettlesAfterEviction(t *testing.T) {
 	r, tn, _ := connRouter(t)
@@ -843,6 +859,7 @@ func TestConnDirectExitCauses(t *testing.T) {
 		{"host unreachable", protoTCP, errno(syscall.EHOSTUNREACH), 1, 0},
 		{"UDP limit", protoUDP, nil, 0, 0},
 		{"UDP no network", protoUDP, errno(syscall.ENETUNREACH), 0, 0},
+		{"UDP host unreachable", protoUDP, errno(syscall.EHOSTUNREACH), 0, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r, tn, clock := connRouter(t)

@@ -212,7 +212,10 @@ func (r *Router) directFailed(t *tunnel, proto uint8, id stack.TransportEndpoint
 	switch {
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, syscall.ETIMEDOUT):
 		r.ab.conns.failed(f.conn, kindUnanswered)
-	case errors.Is(err, syscall.ECONNREFUSED), errors.Is(err, syscall.ECONNRESET), errors.Is(err, syscall.EHOSTUNREACH):
+	case errors.Is(err, syscall.ECONNREFUSED), errors.Is(err, syscall.ECONNRESET),
+		// Connecting a UDP socket sends nothing, so there "no route to the
+		// host" is the TV's own finding.
+		proto == protoTCP && errors.Is(err, syscall.EHOSTUNREACH):
 		r.ab.conns.failed(f.conn, kindRefused)
 	default:
 		r.ab.conns.dropped(f.conn)

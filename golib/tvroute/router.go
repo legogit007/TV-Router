@@ -103,14 +103,15 @@ func (t *tunnel) close() {
 	}
 }
 
-// carries reports whether the exit sends p on. What TV Router refuses
-// itself, for lack of that IP version or because the direct exit opens only
-// internet addresses, says nothing about the server.
+// carries reports whether what comes of p says something about a server. What
+// TV Router refuses itself, for lack of that IP version, says nothing; nor
+// does an address outside the internet, which the direct exit refuses and a
+// country's tunnel can't reach.
 func (t *tunnel) carries(p pkt) bool {
 	if (p.v6 && !t.addr6.IsValid()) || (!p.v6 && !t.addr4.IsValid()) {
 		return false
 	}
-	return t.direct == nil || t.direct.opts.allow(p.dst)
+	return isPublic(p.dst)
 }
 
 type flowKey struct {
