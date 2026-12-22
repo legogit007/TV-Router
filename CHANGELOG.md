@@ -7,6 +7,10 @@ how things work.
 
 ## [Unreleased]
 
+### Fixed
+- Ad blocking now also checks a new connection that reuses the port of an earlier
+  one to the same server. Before, it could skip the check.
+
 ## [0.23.1] - 2026-12-22
 
 ### Fixed

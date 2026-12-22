@@ -17,6 +17,7 @@
 package tvroute
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -136,6 +137,10 @@ type flow struct {
 	// resolver's socket is usually closed then, and the next query with
 	// this key may come from another app that got the same port.
 	recheck atomic.Bool
+	// The opening SYN's sequence number, if the flow began with one (syn): a
+	// different one on the same key is a new connection, a repeat is not.
+	isn uint32
+	syn bool
 }
 
 // appStats counts one routed app's bytes through the router, so the app can
@@ -601,16 +606,29 @@ func (r *Router) fromApps(b []byte) {
 	// The key holds no uid: a port another app used a moment ago can be
 	// handed to a different app. Where that can have happened, look the
 	// owner up again, and start a new flow if it changed, so no app's
-	// traffic follows another app's route.
+	// traffic follows another app's route. A new TCP connection also starts
+	// a new flow, so the filter reads its first bytes again.
+	syn := isSYN(p)
+	var isn uint32
+	if syn {
+		isn = binary.BigEndian.Uint32(p.b[p.l4+4:])
+	}
 	uid := uidUnknown
 	if f != nil && ownerMayHaveChanged(f, p, now) {
-		if u := r.owner.OwnerUid(int(p.proto), p.src.String(), int(p.sport), p.dst.String(), int(p.dport)); u >= 0 && u != f.uid {
+		u := r.owner.OwnerUid(int(p.proto), p.src.String(), int(p.sport), p.dst.String(), int(p.dport))
+		changed := u >= 0 && u != f.uid
+		if changed || (syn && (!f.syn || isn != f.isn)) {
 			r.mu.Lock()
 			if r.flows[key] == f {
 				delete(r.flows, key)
 			}
 			r.mu.Unlock()
-			r.reowned.Add(1)
+			if changed {
+				r.reowned.Add(1)
+			}
+			if u < 0 {
+				u = f.uid
+			}
 			f, uid = nil, u
 		}
 	}
@@ -665,7 +683,7 @@ func (r *Router) fromApps(b []byte) {
 			st = &appStats{}
 			r.apps[uid] = st
 		}
-		f = &flow{t: t, uid: uid, dnsRedir: p.dst == dnsV4 && p.dport == 53, dns: p.dport == 53, st: st}
+		f = &flow{t: t, uid: uid, dnsRedir: p.dst == dnsV4 && p.dport == 53, dns: p.dport == 53, st: st, isn: isn, syn: syn}
 		// The flow is complete (ad-block state included) before it is
 		// published: tunnel goroutines read it as soon as it is in the table.
 		allowed, reply := r.ab.newFlow(p, f)
@@ -764,6 +782,11 @@ func (r *Router) fromApps(b []byte) {
 // for "no owner").
 const uidUnknown = -2
 
+// isSYN reports the packet that opens a TCP connection (SYN without ACK).
+func isSYN(p pkt) bool {
+	return p.proto == protoTCP && p.b[p.l4+13]&(tcpSYN|tcpACK) == tcpSYN
+}
+
 // ownerMayHaveChanged reports whether packet p, which matches existing flow
 // f, may come from a different socket (and so maybe another app) than the
 // one that opened f: a new TCP connection (SYN without ACK), a DNS query
@@ -772,8 +795,7 @@ const uidUnknown = -2
 func ownerMayHaveChanged(f *flow, p pkt, now int64) bool {
 	switch p.proto {
 	case protoTCP:
-		flags := p.b[p.l4+13]
-		return flags&0x02 != 0 && flags&0x10 == 0 // RFC 9293 3.1: SYN, no ACK
+		return isSYN(p)
 	case protoUDP:
 		again := f.recheck.Swap(false)
 		return again || now-f.lastSeen.Load() >= udpRecheck

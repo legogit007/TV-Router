@@ -522,3 +522,59 @@ func TestOwnerMayHaveChanged(t *testing.T) {
 		t.Error("re-check flag not cleared")
 	}
 }
+
+// connect opens a TCP connection from port 41000 at sequence number isn and
+// sends a ClientHello for sni. It reports whether the ClientHello was
+// forwarded, and returns what was written back to the app.
+func connect(t *testing.T, r *Router, tn *tunnel, h *hostCapture, isn uint32, sni string) (bool, [][]byte) {
+	t.Helper()
+	r.fromApps(tcpAt(t, "203.0.113.7", 41000, 443, 0x02, isn, nil))
+	drain(tn)
+	h.take()
+	r.fromApps(tcpAt(t, "203.0.113.7", 41000, 443, 0x18, isn+1, clientHello(t, sni)))
+	return len(drain(tn)) == 1, h.take()
+}
+
+func TestReusedPortIsFilteredAgain(t *testing.T) {
+	r, tn, h := labRouter(t, fullConf)
+	if sent, _ := connect(t, r, tn, h, 1000, "video.example.org"); !sent {
+		t.Fatal("first connection: allowed ClientHello dropped")
+	}
+	sent, back := connect(t, r, tn, h, 900000, "tracker.example")
+	if sent {
+		t.Fatal("listed ClientHello forwarded on a reused port")
+	}
+	if len(back) != 1 || back[0][20+13]&0x04 == 0 {
+		t.Fatal("no RST to the app")
+	}
+}
+
+func TestReusedPortAfterBlockIsOpen(t *testing.T) {
+	r, tn, h := labRouter(t, fullConf)
+	if sent, _ := connect(t, r, tn, h, 1000, "tracker.example"); sent {
+		t.Fatal("first connection: listed ClientHello forwarded")
+	}
+	if sent, _ := connect(t, r, tn, h, 900000, "video.example.org"); !sent {
+		t.Fatal("new connection on a reused port still blocked")
+	}
+}
+
+// A flow first seen mid-connection has no SYN to compare with.
+func TestReusedPortAfterMidStreamFlow(t *testing.T) {
+	r, tn, h := labRouter(t, fullConf)
+	r.fromApps(tcpAt(t, "203.0.113.7", 41000, 443, 0x18, 5000, clientHello(t, "video.example.org")))
+	if sent, _ := connect(t, r, tn, h, 900000, "tracker.example"); sent {
+		t.Fatal("listed ClientHello forwarded on a reused port")
+	}
+}
+
+func TestResentSYNKeepsFlow(t *testing.T) {
+	r, _, _ := labRouter(t, fullConf)
+	key := flowKey{protoTCP, 41000, netip4("203.0.113.7"), 443}
+	r.fromApps(tcpAt(t, "203.0.113.7", 41000, 443, 0x02, 1000, nil))
+	first := r.flows[key]
+	r.fromApps(tcpAt(t, "203.0.113.7", 41000, 443, 0x02, 1000, nil))
+	if first == nil || r.flows[key] != first {
+		t.Fatal("a resent SYN replaced the flow")
+	}
+}
