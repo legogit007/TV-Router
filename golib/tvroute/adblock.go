@@ -10,11 +10,11 @@ package tvroute
 //
 // Privacy: only per-app counters are kept, in memory. No host names, addresses
 // or times are stored (PRIVACY.md), except by the tracker candidate finder
-// (candidates.go), which is off by default, and the last few names blocked per
-// app (blockedrecent.go), shown so you can allow one. The one exception is a
-// bounded set of addresses of known encrypted-DNS servers (bundled, plus ones
-// learned from answers), used to refuse DNS bypass; it holds no app or user
-// data.
+// (candidates.go) and the connection recorder that is on with it (connlog.go),
+// off by default, and the last few names blocked per app (blockedrecent.go),
+// shown so you can allow one. The one exception is a bounded set of addresses
+// of known encrypted-DNS servers (bundled, plus ones learned from answers),
+// used to refuse DNS bypass; it holds no app or user data.
 //
 // Hooks:
 //   - DNS on port 53 to ANY address, UDP and TCP: blocked names are
@@ -200,6 +200,7 @@ type adblock struct {
 	loadMs atomic.Int64
 	n      atomic.Int64 // entries in the block list
 	cands  *candTable   // tracker candidate finder (candidates.go)
+	conns  *connLog     // connection recorder (connlog.go), on with cands
 	// blocked: names recently refused per app, for allowing on the TV (blockedrecent.go).
 	blocked *recentBlocked
 	split   splitState  // session-split experiment (split.go), off by default
@@ -236,7 +237,7 @@ const maxDoHIPs = 1024
 const ddrName = "_dns.resolver.arpa"
 
 func newAdblock() *adblock {
-	a := &adblock{apps: map[int]*abApp{}, dohIPs: map[netip.Addr]struct{}{}, cands: newCandTable(), blocked: newRecentBlocked()}
+	a := &adblock{apps: map[int]*abApp{}, dohIPs: map[netip.Addr]struct{}{}, cands: newCandTable(), conns: newConnLog(), blocked: newRecentBlocked()}
 	a.cfg.Store(&abConfig{})
 	return a
 }
@@ -486,6 +487,7 @@ func (a *adblock) judgeAnswer(c *abConfig, msg []byte, uid int) (answerVerdict, 
 		return ansDrop, resp
 	}
 	if _, allowed := c.allow.Match(resp.Q.Name); allowed {
+		a.conns.looked(uid, resp.Q.Name, resp.Addrs)
 		return ansDeliver, resp
 	}
 	if _, blocked := c.block.Match(resp.Q.Name); blocked {
@@ -499,6 +501,7 @@ func (a *adblock) judgeAnswer(c *abConfig, msg []byte, uid int) (answerVerdict, 
 		a.blockedName(c, uid, resp.Q.Name) // the name the app asked for is what you'd allow
 		return ansCNAME, resp
 	}
+	a.conns.looked(uid, resp.Q.Name, resp.Addrs)
 	return ansDeliver, resp
 }
 
@@ -624,6 +627,7 @@ func (a *adblock) onPacket(p pkt, f *flow) (forward bool, reply []byte) {
 			a.app(f.uid).sni.Add(1)
 			a.blockedName(c, f.uid, h.SNI)
 			ab.blocked = true
+			a.conns.dropped(f.conn)
 			return false, tcpReset(p)
 		}
 		if res == filter.HelloOK && h.SNI != "" {
@@ -631,17 +635,20 @@ func (a *adblock) onPacket(p pkt, f *flow) (forward bool, reply []byte) {
 				ab.split = ev
 				if reset {
 					ab.blocked = true
+					a.conns.dropped(f.conn)
 					return false, tcpReset(p)
 				}
 			}
 			if refuse, paused := a.stitch.refuse(f.uid, a.levelOf(f.uid) == LevelAds, h); refuse {
 				a.app(f.uid).stitch.Add(1)
 				ab.blocked = true
+				a.conns.dropped(f.conn)
 				return false, tcpReset(p)
 			} else if paused {
 				a.note(f.uid, h.SNI, "stitched-ad rule paused (too many refusals)")
 			}
 			a.cands.record(c, f.uid, h.SNI, true)
+			a.conns.named(f.conn, h.SNI)
 		}
 		return true, nil
 	}
@@ -653,6 +660,7 @@ func (a *adblock) onPacket(p pkt, f *flow) (forward bool, reply []byte) {
 		}
 		return true, nil
 	}
+	a.conns.quicID(f.conn, q.DCID)
 	if ab.quic == nil {
 		ab.quic = map[uint64][]byte{}
 	}
@@ -670,10 +678,12 @@ func (a *adblock) onPacket(p pkt, f *flow) (forward bool, reply []byte) {
 		a.app(f.uid).quic.Add(1)
 		a.blockedName(c, f.uid, h.SNI)
 		ab.blocked = true
+		a.conns.dropped(f.conn)
 		return false, nil
 	}
 	if res == filter.HelloOK && h.SNI != "" {
 		a.cands.record(c, f.uid, h.SNI, true)
+		a.conns.named(f.conn, h.SNI)
 	}
 	return true, nil
 }

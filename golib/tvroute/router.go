@@ -103,6 +103,16 @@ func (t *tunnel) close() {
 	}
 }
 
+// carries reports whether the exit sends p on. What TV Router refuses
+// itself, for lack of that IP version or because the direct exit opens only
+// internet addresses, says nothing about the server.
+func (t *tunnel) carries(p pkt) bool {
+	if (p.v6 && !t.addr6.IsValid()) || (!p.v6 && !t.addr4.IsValid()) {
+		return false
+	}
+	return t.direct == nil || t.direct.opts.allow(p.dst)
+}
+
 type flowKey struct {
 	proto  uint8
 	lport  uint16
@@ -141,6 +151,8 @@ type flow struct {
 	// different one on the same key is a new connection, a repeat is not.
 	isn uint32
 	syn bool
+	// conn notes how the connection went (connlog.go); nil if not watched.
+	conn *connWatch
 }
 
 // appStats counts one routed app's bytes through the router, so the app can
@@ -687,6 +699,9 @@ func (r *Router) fromApps(b []byte) {
 		// The flow is complete (ad-block state included) before it is
 		// published: tunnel goroutines read it as soon as it is in the table.
 		allowed, reply := r.ab.newFlow(p, f)
+		if allowed && t.carries(p) {
+			f.conn = r.ab.conns.start(r.ab.cfgFor(uid), uid, p)
+		}
 		f.lastSeen.Store(now)
 		r.flows[key] = f
 		r.mu.Unlock()
@@ -808,6 +823,7 @@ func (r *Router) fromTunnel(t *tunnel, b []byte) {
 	defer func() { _ = recover() }()
 	p, ok := parse(b)
 	if !ok {
+		r.noteUnreachable(t, b)
 		return
 	}
 	var host netip.Addr
@@ -871,9 +887,25 @@ func (r *Router) fromTunnel(t *tunnel, b []byte) {
 			return
 		}
 	}
+	r.ab.conns.fromServer(f.conn, p)
 	t.inOK.Add(1)
 	f.st.rx.Add(int64(len(b)))
 	r.writeHost(b)
+}
+
+// noteUnreachable records an ICMP error about one of t's connections. The
+// app isn't told.
+func (r *Router) noteUnreachable(t *tunnel, b []byte) {
+	key, addr, ok := parseUnreachable(b)
+	if !ok || (addr != t.addr4 && addr != t.addr6) {
+		return
+	}
+	r.mu.Lock()
+	f := r.flows[key]
+	r.mu.Unlock()
+	if f != nil && f.t == t {
+		r.ab.conns.unreachable(f.conn)
+	}
 }
 
 func (r *Router) writeHost(b []byte) {
