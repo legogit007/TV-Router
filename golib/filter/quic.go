@@ -70,7 +70,8 @@ func ParseQUICReply(b, dcid []byte) (r QUICReply) {
 	if len(b) >= 7 && binary.BigEndian.Uint32(b[1:5]) == 0 {
 		return QUICReply{Kind: QUICRefused}
 	}
-	if !IsQUICLongHeader(b) {
+	// Not IsQUICLongHeader: a server may clear the fixed bit it checks.
+	if len(b) < 7 {
 		return r
 	}
 	version, typ := binary.BigEndian.Uint32(b[1:5]), (b[0]>>4)&3
