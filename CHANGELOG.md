@@ -7,12 +7,16 @@ how things work.
 
 ## [Unreleased]
 
+## [0.23.1] - 2026-12-22
+
 ### Fixed
 - In *Countries*, the notes about preshared keys under *Location check* were cut
   off, and the remote couldn't scroll to them. Press Down to read them.
 - Text taller than its pane, such as long release notes under
   *Diagnostics › What's new*, now scrolls with Up and Down. Before, Down skipped
   the middle of it.
+- At the largest text size with a message showing, Down on the last note in a
+  pane could jump to the list on the left. It now stays in the pane.
 
 ## [0.23.0] - 2026-12-22
 
@@ -283,7 +287,8 @@ The first versions were a prototype: a Go router bound to Android with
 gomobile, one VPN carrying only chosen apps, one WireGuard tunnel per country,
 and the leak rule (an app whose country can't connect gets no network).
 
-[Unreleased]: https://github.com/legogit007/tv-router/compare/v0.23.0...HEAD
+[Unreleased]: https://github.com/legogit007/tv-router/compare/v0.23.1...HEAD
+[0.23.1]: https://github.com/legogit007/tv-router/compare/v0.23.0...v0.23.1
 [0.23.0]: https://github.com/legogit007/tv-router/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/legogit007/tv-router/compare/v0.21.1...v0.22.0
 [0.21.1]: https://github.com/legogit007/tv-router/compare/v0.20.0...v0.21.1
