@@ -124,6 +124,7 @@ Inside `tvroute`:
 | `AutoStart`, `GuardService`               | Bring routing back after a reboot, an update or the process being killed                                                                                   |
 | `LocalNetwork`, `Privacy`, `Permissions`  | Home-network exclusions, location-leak checks and the permissions pane                                                                                     |
 | `Updater`, `UpdateLogic`                  | In-app updates from immutable GitHub releases, checked before install                                                                                      |
+| `Licences`                                | Reads the bundled licence texts for the Licences screen                                                                                                    |
 
 ## How a packet travels
 

@@ -65,6 +65,7 @@ internal fun RightPane(
     reveal: RouteReveal,
     appsList: LazyListState,
     landOn: UiApp?,
+    from: Dest?,
     onOpen: (Dest) -> Unit,
     onAdded: (String) -> Unit,
     onRemoved: (String) -> Unit,
@@ -74,6 +75,9 @@ internal fun RightPane(
     // First entry lands on the chosen option (or the first row): every pane
     // marks exactly one item with it.
     val first = remember { Landing(if (dest == Dest.Apps) appsList else LazyListState()) }
+
+    // The level below this pane that Back came from, as it was on the way in.
+    val backFrom = remember { from }
     SideEffect { onLanding(first) }
 
     // The focused row's explanation, shown in the pane's info strip. RightPane
@@ -744,7 +748,11 @@ internal fun RightPane(
         // about; 0.17.8), then the log. What each setting does is no longer
         // repeated here: it's in the info strip on the setting itself.
         Dest.Diagnostics -> {
-            val updates = updatesGroup(state.update, actions, first, info)
+            val fromLicences = backFrom is Dest.Licences
+            // Back from Licences lands on its row. The updates then keep a landing
+            // of their own, which a check that finds an update moves focus to.
+            val updates = updatesGroup(state.update, actions, if (fromLicences) remember { Landing(first.list) } else first, info)
+            val openLicences = rememberOpenLicences(onOpen)
             PaneList(list, first, stringResource(R.string.diagnostics), info, stringResource(R.string.diagnostics_about)) {
                 updates()
                 item { SectionHeader(stringResource(R.string.tools)) }
@@ -772,6 +780,16 @@ internal fun RightPane(
                         selected = false,
                         onClick = actions::clearLog,
                         headlineContent = { Text(stringResource(R.string.clear_log)) }
+                    )
+                }
+                item(key = "licences") {
+                    ListItem(
+                        selected = false,
+                        onClick = openLicences,
+                        headlineContent = { Text(stringResource(R.string.licences)) },
+                        supportingContent = { Text(stringResource(R.string.licences_hint)) },
+                        modifier = (if (fromLicences) Modifier.landing(first) else Modifier)
+                            .info(info, stringResource(R.string.licences_about))
                     )
                 }
                 item { SectionHeader(stringResource(R.string.how_it_works)) }
@@ -813,6 +831,12 @@ internal fun RightPane(
                 }
             }
         }
+
+        is Dest.Licences -> LicencesPane(dest.all, (backFrom as? Dest.LicenceText)?.licence, first, list) {
+            onOpen(Dest.LicenceText(it, dest))
+        }
+
+        is Dest.LicenceText -> LicencePane(dest.licence, first, requester)
     }
 }
 

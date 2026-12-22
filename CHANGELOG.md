@@ -22,6 +22,8 @@ how things work.
 - In an app's pane, moving over the choices under *Connect through* shows the
   route each one would give, before you pick it.
 - An app that isn't connected says why, and what to do about it.
+- *Diagnostics › Licences* shows TV Router's licence and the licences of
+  everything included in it, readable with the remote and with TalkBack.
 
 ### Changed
 - *Your apps* is now one row on the left that opens the list of apps, each with

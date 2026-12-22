@@ -342,6 +342,18 @@
     <string name="routing_summary">Apps with a country connect through it. If it can’t connect, they get no network instead of your normal connection.</string>
     <string name="routing_summary_off">Routing is off. Every app uses your normal connection, so services see your real location.</string>
     <string name="routing_summary_starting">Routing is starting. Until it’s on, every app uses your normal connection.</string>
+    <!-- Licences (Diagnostics; Licences.kt reads the texts) -->
+    <string name="licences">Licences</string>
+    <string name="licences_hint">For TV Router and what’s included in it</string>
+    <string name="licences_about">TV Router is free software and comes with no warranty. You can use, share and change it under the GNU General Public License, version 3.</string>
+    <string name="licences_included">Included in TV Router</string>
+    <string name="licence_own">TV Router’s licence</string>
+    <string name="licence_own_notice">Copyright © 2026 legogit007\n\nTV Router is free software: you can redistribute it and modify it under the terms of the GNU General Public License, version 3 only. It comes with ABSOLUTELY NO WARRANTY; sections 15 and 16 below have the details.\n\nSource code: https://github.com/legogit007/tv-router\n\nThe name “TV Router” and its logo aren’t covered by this licence. See TRADEMARKS.md with the source code.</string>
+    <string name="licence_gpl">GNU General Public License, version 3</string>
+    <string name="licence_bsd">BSD 3-Clause License</string>
+    <string name="licence_mit">MIT License</string>
+    <string name="licence_apache">Apache License, version 2.0</string>
+    <string name="licence_lists">HaGeZi’s DNS blocklists</string>
     <string name="how_it_works">How it works</string>
     <string name="log_header">Log</string>
     <string name="app_stats">↓ %1$s ↑ %2$s now · %3$s used</string>

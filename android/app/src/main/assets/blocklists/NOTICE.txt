@@ -21,5 +21,5 @@ tv-ad-decision.txt  TV Router's own "Trackers and ads" list: ad-decision and
                     "Trackers and ads".
 The tv-* lists are part of TV Router (GPL-3.0-only).
 
-Licence texts for the HaGeZi lists (GPL-3.0) and for the software TV Router
-includes are in assets/licenses/.
+The GPL-3.0's full text comes with TV Router, in Diagnostics › Licences and in
+assets/licenses/GPL-3.0.txt.
