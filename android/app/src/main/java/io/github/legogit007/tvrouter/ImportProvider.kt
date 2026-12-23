@@ -178,7 +178,9 @@ class ImportProvider : ContentProvider() {
         val (readEnd, writeEnd) = ParcelFileDescriptor.createReliablePipe()
         Thread {
             try {
-                val json = org.json.JSONObject(RoutingState.router?.candidatesJSON() ?: """{"on":false,"dropped":0,"hosts":[],"connections":[]}""")
+                val json = org.json.JSONObject(
+                    RoutingState.router?.candidatesJSON() ?: """{"on":false,"dropped":0,"hosts":[],"connections":[]}"""
+                )
                 val pm = ctx.packageManager
                 val pkgByUid = (RouteStore(ctx).read().keys + Blocking.filteredHomeApps(ctx)).mapNotNull { pkg ->
                     try {
