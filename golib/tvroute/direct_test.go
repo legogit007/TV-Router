@@ -3,6 +3,7 @@ package tvroute
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"golang.zx2c4.com/wireguard/tun/netstack"
+	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
 )
 
 // directLab stands in for the normal network: dials to "public" test
@@ -227,6 +229,53 @@ func TestDirectExit(t *testing.T) {
 	r.mu.Unlock()
 	if mapped {
 		t.Error("uid still mapped to the removed exit")
+	}
+}
+
+// A connection asked for just as the exit closes is dropped: close waits for
+// every open one, so none may start behind its back.
+func TestDirectExitDropsConnectionWhileClosing(t *testing.T) {
+	r := NewRouter(nil, ownerAll(10001))
+	defer r.Stop()
+	asked, closed, handled, end := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+	defer close(end)
+	opts := defaultDirectOpts()
+	opts.allow = func(netip.Addr) bool {
+		close(asked)
+		<-closed // the stack handles a new connection in a goroutine of its own, which can be this late
+		return true
+	}
+	opts.dial = func(context.Context, string, string) (net.Conn, error) {
+		<-end
+		return nil, errors.New("closed")
+	}
+	if err := r.setDirect([]netip.Addr{netip.MustParseAddr("203.0.113.53")}, false, opts); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetUidMap("10001=" + DirectExit); err != nil {
+		t.Fatal(err)
+	}
+	d := r.tuns[DirectExit].direct
+	d.st.SetTransportProtocolHandler(tcp.ProtocolNumber, tcp.NewForwarder(d.st, 0, directTCPQueued, func(req *tcp.ForwarderRequest) {
+		defer close(handled)
+		d.onTCP(req)
+	}).HandlePacket)
+	apps := startRouter(t, r)
+	ctx, cancel := context.WithCancel(context.Background())
+	dialled := make(chan struct{})
+	go func() {
+		defer close(dialled)
+		if c, err := apps.DialContext(ctx, "tcp4", "198.51.100.7:80"); err == nil {
+			_ = c.Close()
+		}
+	}()
+	defer func() { cancel(); <-dialled }()
+	<-asked
+	r.Stop()
+	close(closed)
+	<-handled
+	if n := d.active.Load(); n != 0 {
+		t.Errorf("%d connections outlived the exit", n)
 	}
 }
 

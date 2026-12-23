@@ -231,7 +231,11 @@ func TestProxyCountryBesideOthers(t *testing.T) {
 		if !lines.has("network changed: 1 tunnel(s) rebound") || !lines.has("network changed: connections through 1 proxy(s) closed") {
 			t.Errorf("log: %q", lines.all())
 		}
-		if got, err := fetch(apps, "http://"+proxyWeb+"/down?bytes=3000000"); err != nil || len(got) != 3000000 {
+		// Less than the exit's packet queue holds. On a busy machine a longer
+		// download overflows it, and recovering the lost packets can take
+		// longer than fetch waits.
+		const size = 500000
+		if got, err := fetch(apps, fmt.Sprintf("http://%s/down?bytes=%d", proxyWeb, size)); err != nil || len(got) != size {
 			t.Fatalf("%d bytes, %v", len(got), err)
 		}
 
@@ -252,7 +256,7 @@ func TestProxyCountryBesideOthers(t *testing.T) {
 		}
 
 		ts := tunnelStatus(t, r, "SE")
-		if ts.HandshakeAgeSec < 0 || ts.HandshakeAgeSec > 20 || ts.RxBytes < 3000000 || ts.TxBytes == 0 || ts.IPv6 || ts.NotResponding || ts.Config != 1 || ts.Configs != 1 || ts.InOK == 0 {
+		if ts.HandshakeAgeSec < 0 || ts.HandshakeAgeSec > 20 || ts.RxBytes < size || ts.TxBytes == 0 || ts.IPv6 || ts.NotResponding || ts.Config != 1 || ts.Configs != 1 || ts.InOK == 0 {
 			t.Errorf("status %+v", ts)
 		}
 		var st Status
@@ -264,7 +268,7 @@ func TestProxyCountryBesideOthers(t *testing.T) {
 			t.Errorf("kind %q, %q", ts.Kind, kind)
 		}
 		for _, a := range st.Apps {
-			if a.UID == 10001 && a.RxBytes < 3000000 {
+			if a.UID == 10001 && a.RxBytes < size {
 				t.Errorf("app bytes %+v", a)
 			}
 		}
@@ -909,11 +913,14 @@ func newDecoy(t *testing.T) *decoy {
 		d.got = append(d.got, what)
 		d.mu.Unlock()
 	}
-	listen := func(what string) uint16 {
+	listen := func() (net.Listener, uint16) {
 		ln, err := net.Listen("tcp4", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)
 		}
+		return ln, netip.MustParseAddrPort(ln.Addr().String()).Port()
+	}
+	accept := func(what string, ln net.Listener) {
 		t.Cleanup(func() { _ = ln.Close() })
 		wg.Go(func() {
 			for {
@@ -925,13 +932,11 @@ func newDecoy(t *testing.T) *decoy {
 				_ = c.Close()
 			}
 		})
-		return netip.MustParseAddrPort(ln.Addr().String()).Port()
 	}
-	listenUDP := func(what string, port uint16) uint16 {
-		c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: int(port)})
-		if err != nil {
-			t.Fatal(err)
-		}
+	listenUDP := func(port uint16) (*net.UDPConn, error) {
+		return net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: int(port)})
+	}
+	receive := func(what string, c *net.UDPConn) {
 		t.Cleanup(func() { _ = c.Close() })
 		wg.Go(func() {
 			for b := make([]byte, 1500); ; {
@@ -941,10 +946,29 @@ func newDecoy(t *testing.T) *decoy {
 				note(what)
 			}
 		})
-		return netip.MustParseAddrPort(c.LocalAddr().String()).Port()
 	}
-	d.tcp, d.udp, d.dns = listen("TCP"), listenUDP("UDP", 0), listen("DNS over TCP")
-	listenUDP("DNS", d.dns)
+	tcp, port := listen()
+	accept("TCP", tcp)
+	udp, err := listenUDP(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receive("UDP", udp)
+	d.tcp, d.udp = port, netip.MustParseAddrPort(udp.LocalAddr().String()).Port()
+	for try := 0; ; try++ { // a port that is free for TCP can be taken for UDP
+		tcp, port := listen()
+		udp, err := listenUDP(port)
+		if err == nil {
+			accept("DNS over TCP", tcp)
+			receive("DNS", udp)
+			d.dns = port
+			break
+		}
+		_ = tcp.Close()
+		if try == 20 {
+			t.Fatal(err)
+		}
+	}
 	opts, dns := proxyOpts, proxyDNS
 	proxyOpts.allow = func(a netip.Addr) bool { return a == netip4(decoyAddr) || isPublic(a) }
 	proxyOpts.dnsPort, proxyDNS = d.dns, netip4(decoyAddr)

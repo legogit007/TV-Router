@@ -374,17 +374,28 @@ func (d *directNet) dest(addr tcpip.Address, port uint16) (netip.AddrPort, bool)
 	return netip.AddrPort{}, false
 }
 
-// reserve counts a new connection, or refuses it at the limit.
+// reserve counts a new connection, or refuses it at the limit or once closing.
+// Counting under mu means close, which sets closed under it, waits for every
+// connection that got in. Each one ends with release.
 func (d *directNet) reserve() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closed {
+		return false
+	}
 	if d.active.Add(1) > maxDirectConns {
 		d.active.Add(-1)
 		d.refused.Add(1)
 		return false
 	}
+	d.flows.Add(1)
 	return true
 }
 
-func (d *directNet) release() { d.active.Add(-1) }
+func (d *directNet) release() {
+	d.active.Add(-1)
+	d.flows.Done()
+}
 
 // track registers c to be closed by close; false (and c closed) once closing.
 func (d *directNet) track(c io.Closer) bool {
@@ -412,9 +423,7 @@ func (d *directNet) onTCP(req *tcp.ForwarderRequest) {
 		req.Complete(true) // RST: what a closed port looks like
 		return
 	}
-	d.flows.Add(1)
 	go func() {
-		defer d.flows.Done()
 		defer d.release()
 		// The app's SYN is answered only once the server accepted, so a
 		// refused or unreachable server looks the same to the app.
@@ -525,9 +534,7 @@ func (d *directNet) onUDP(req *udp.ForwarderRequest) bool {
 	if id.LocalPort == 53 {
 		idle = directDNSIdle
 	}
-	d.flows.Add(1)
 	go func() {
-		defer d.flows.Done()
 		defer d.release()
 		// A proxy may never answer. The limit is the dial's, not the flow's.
 		ctx, cancel := context.WithTimeout(d.ctx, directDialWait)
@@ -589,9 +596,9 @@ func (d *directNet) relayUDP(in, out net.Conn, idle time.Duration) {
 // close stops the exit and every connection through it, and waits for them.
 func (d *directNet) close() {
 	d.cancel()
-	_ = d.pipe.Close() // ends toStack; no new flows start after it returns
+	_ = d.pipe.Close() // ends toStack
 	d.mu.Lock()
-	d.closed = true
+	d.closed = true // no new flows from here on
 	conns := d.conns
 	d.conns = map[io.Closer]struct{}{}
 	d.mu.Unlock()
