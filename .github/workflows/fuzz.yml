@@ -1,10 +1,11 @@
 # Go native fuzzing (https://go.dev/doc/security/fuzz/) of every parser and
-# handler that reads untrusted input: WireGuard configs, DNS, TLS and QUIC
-# names, blocklists, list bundles, the Send from phone upload and the router's
-# packet paths. `go test` in CI only replays each target's seed corpus; this
-# workflow runs the fuzzing engine on new inputs, every week and on demand.
-# A crash fails the job, and the failing input is kept as an artifact so it
-# can be added to testdata/fuzz as a regression test.
+# handler that reads untrusted input: WireGuard configs, proxy links, what
+# proxies answer, DNS, TLS and QUIC names, blocklists, list bundles, the Send
+# from phone upload and the router's packet paths. `go test` in CI only
+# replays each target's seed corpus; this workflow runs the fuzzing engine on
+# new inputs, every week and on demand. A crash fails the job, and the failing
+# input is kept as an artifact so it can be added to testdata/fuzz as a
+# regression test.
 name: Fuzz
 
 on:
@@ -33,6 +34,8 @@ jobs:
           - { package: ./filter, target: FuzzTLS }
           - { package: ./filter, target: FuzzQUIC }
           - { package: ./internal/wgconf, target: FuzzParse }
+          - { package: ./internal/proxylink, target: FuzzProxyLink }
+          - { package: ./internal/proxyclient, target: FuzzProxyAnswers }
           - { package: ./internal/listbundle, target: FuzzInstall }
           - { package: ./phonesend, target: FuzzReadForm }
           - { package: ./phonesend, target: FuzzUnseal }

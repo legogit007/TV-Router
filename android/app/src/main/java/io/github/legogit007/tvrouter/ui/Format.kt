@@ -24,6 +24,13 @@ fun Speed?.shownDown(): String? = this?.downBps?.takeIf { it >= 1000 }?.let(::fo
 /** Log line [i] counting from the newest; "" if the log has since got shorter (Clear log). */
 fun List<String>.newestFirst(i: Int): String = getOrNull(size - 1 - i).orEmpty()
 
+/** For the log: how long ago the server was last heard. A proxy has no handshakes, only answers. */
+internal fun lastHeard(kind: String, ageSec: Long): String =
+    (if (isProxy(kind)) "last answer " else "handshake ") + if (ageSec < 0) "none" else "${ageSec}s ago"
+
+/** Whether a config of this kind (Tvroute.configKind) is a proxy link. */
+internal fun isProxy(kind: String): Boolean = kind == SHADOWSOCKS || kind == SOCKS5
+
 /** How many privacy checks need you. */
 fun PrivacyUi.toReview(routedCountries: Set<String>): Int = (if (locationOn) 1 else 0) +
     (if (tzMismatch(routedCountries)) 1 else 0) +

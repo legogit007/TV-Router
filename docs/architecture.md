@@ -8,7 +8,7 @@ in [building.md](building.md).
 ## Goals
 
 - **Per-app countries on one TV.** Each app the user picks leaves through the
-  WireGuard tunnel of its own country. Every other app stays on the normal
+  WireGuard tunnel, or the proxy, of its own country. Every other app stays on the normal
   connection.
 - **No leaks.** An app that has a country never falls back to the home
   connection. If its tunnel is down, its traffic is dropped.
@@ -31,7 +31,7 @@ golib/             Go library, bound to Android with gomobile
   wgprobe/         WireGuard tunnels, exit-IP check and speed test
   phonesend/       the Send from phone receiver
   filter/          DNS, TLS SNI and QUIC SNI parsing; blocklists
-  internal/        config parser, signed list bundles, test helpers
+  internal/        config and link parsers, proxy client, signed list bundles, test helpers
   cmd/listsign/    builds and signs list updates (desktop tool)
   cmd/exitcheck/   checks configs from a computer (desktop tool)
 android/           the Android TV app
@@ -64,6 +64,7 @@ flowchart LR
   end
   Apps -- "TUN packets" --> Router
   Router -- "WireGuard UDP<br/>(normal network)" --> Servers["WireGuard servers"]
+  Router -- "Shadowsocks, SOCKS5<br/>(normal network)" --> Proxies["Proxy servers"]
   Router -- "direct exit" --> Net["Normal connection"]
   UI --> VPN --> Router
   VPN --> State --> UI
@@ -94,9 +95,11 @@ TV Router has two halves:
 | `phonesend`                                       | A short-lived LAN http server for config upload and backup ([send-from-phone.md](send-from-phone.md))                                                                           |
 | `internal/wgconf`                                 | wg-quick `.conf` parser with AmneziaWG's settings, shared by the router and the prober. Its errors never include keys                                                          |
 | `internal/wgengine`                               | Runs a config on wireguard-go, or on amneziawg-go when it has AmneziaWG settings that are on                                                                                   |
+| `internal/proxylink`                              | Reads `ss://` and `socks5://` links. Its errors are fixed text, so they never repeat a password                                                                               |
+| `internal/proxyclient`                            | Shadowsocks and SOCKS5 client: TCP, UDP, DNS over TCP, and whether the proxy still answers. Connects to the proxy server only                                                 |
 | `internal/listbundle`                             | Builds and checks signed blocklist bundles, and checks the optional daily downloads                                                                                            |
 | `internal/geocheck`                               | IP-location lookups through a tunnel ([location-check.md](location-check.md))                                                                                                  |
-| `internal/leakcheck`, `internal/quictest`, `internal/wgtest` | Test helpers: goroutine leak detection, an independent QUIC Initial writer, and WireGuard and AmneziaWG servers                                                     |
+| `internal/leakcheck`, `internal/quictest`, `internal/wgtest`, `internal/proxytest` | Test helpers, never in the APK: goroutine leak detection, an independent QUIC Initial writer, and WireGuard, AmneziaWG, Shadowsocks and SOCKS5 servers |
 | `cmd/listsign`, `cmd/exitcheck`                   | Desktop tools. Not in the APK                                                                                                                                                  |
 
 Inside `tvroute`:
@@ -104,6 +107,7 @@ Inside `tvroute`:
 - **Routing core**: `router.go`, `packet.go`, `pipetun.go`, `ipv6.go`.
 - **Filtering**: `adblock.go` for the DNS, TLS SNI and QUIC SNI hooks, and
   `direct.go` for the direct exit.
+- **Proxy countries**: `proxy.go`, on the same stack as the direct exit.
 - **Stitched ads**: `stitch.go` holds the rules and `split.go` the adb-only
   experiment.
 - **Staying up**: `tunnelwatch.go` and `spares.go`.
@@ -132,7 +136,7 @@ Inside `tvroute`:
 1. `RouterVpnService` builds one VPN interface whose allowed list holds the
    apps that have a country, plus apps without one that the user set to a
    blocking level. TV Router itself is never on the list, so its own WireGuard
-   UDP uses the normal network and needs no `protect()`.
+   UDP and its connections to proxies use the normal network and need no `protect()`.
 2. A packet from an allowed app arrives on the TUN. For a new TCP or UDP flow
    the router asks Android which app owns it (`getConnectionOwnerUid`), then
    looks up that UID's country. The answer is cached in the flow table.
@@ -148,7 +152,12 @@ Inside `tvroute`:
 6. An app with no country but a blocking level maps to the **direct exit**
    instead. A gVisor stack ends each of its flows and opens it again with an
    ordinary socket on the normal connection, after the same filter.
-7. If an app's country config has no IPv6, AAAA lookups get NODATA, and IPv6
+7. A **proxy country** ends each flow in the same kind of stack, but opens it again
+   through the proxy: only the proxy server is ever connected to, so a proxy that
+   fails leaves nothing that could go out directly. UDP DNS becomes DNS over
+   TCP. While the proxy isn't known to carry UDP, other UDP is answered with
+   ICMP port unreachable, so apps change to TCP at once.
+8. If an app's country config has no IPv6, or is a proxy, AAAA lookups get NODATA, and IPv6
    packets get a RST or ICMPv6 at once. Without that, apps would wait for a
    timeout before falling back to IPv4.
 
@@ -157,8 +166,16 @@ Inside `tvroute`:
 - **Route changes without a gap.** A change builds and establishes the new
   interface first, hands it to the running router (`Router.replaceTUN`, which
   keeps the tunnels up), and only then closes the old descriptor.
+- **Network changes.** When the default network changes, `Router.Rebind` re-opens
+  WireGuard's sockets on it. A connection through a proxy can't move, so
+  `Router.ReconnectProxies` ends them all and apps connect again at once. It's
+  called only when the TV moves to another network that isn't a VPN
+  (`NetworkMoves.kt`): TV Router's own VPN, set up again on every route change,
+  can also be reported as the new default network.
 - **Dead servers.** `tunnelwatch` flags a country whose tunnel keeps sending
-  without getting a handshake back. `spares` first looks the endpoint name up
+  without getting a handshake back. A proxy has no handshakes: when nothing comes
+  back through it, it's asked for a DNS answer from `1.1.1.1`, so a dead proxy is told
+  from a site that doesn't answer. `spares` first looks the endpoint name up
   again (dynamic DNS), then moves the country to its next spare config. The
   app-to-country map stays the same.
 - **Process death.** `GuardService` runs in its own `:guard` process, bound
@@ -177,6 +194,8 @@ Inside `tvroute`:
 | One VPN interface, many WireGuard devices inside it       | Android runs one VPN at a time. Routing by owner UID gives per-app countries without root              | The app has to do NAT, DNS redirect and flow tracking itself                                 |
 | Userspace WireGuard (wireguard-go) and gVisor, in Go      | Runs without root or kernel modules; one tested stack for tunnels, the direct exit and probes          | More CPU than kernel WireGuard; a gomobile `.aar` in the build                               |
 | A second engine (amneziawg-go) only for AmneziaWG configs | Plain WireGuard configs keep running on wireguard-go itself                                            | About 0.4 MB more library per CPU type                                                       |
+| Proxy countries reuse the direct exit's stack             | The filter, speeds, checks and spares work the same for them                                           | No IPv6; UDP only where the proxy carries it; two more libraries                             |
+| DNS of a proxy country always goes over TCP               | Works on proxies without UDP, and a link names no DNS server                                           | `1.1.1.1` answers, not a resolver of the provider's                                           |
 | Leak rule: a routed app is always on the allowed list     | A broken tunnel must not reveal the real location                                                      | That app has no network until its tunnel works                                               |
 | Apps filtered on the normal connection fail open          | They'd use the normal connection anyway                                                                | If the direct exit can't start, they run unfiltered                                          |
 | Blocking by name on the TV (DNS, SNI) with bundled lists  | No server, no extra traffic, works for every app                                                       | Ads served from the same host as the content can't be told apart by name; `stitch.go` covers some cases by ALPN |
@@ -188,7 +207,8 @@ Inside `tvroute`:
 ## Security design
 
 - Configs are validated, then encrypted with AES-256-GCM under an Android
-  Keystore key (StrongBox when the TV has it). Error messages never contain keys.
+  Keystore key (StrongBox when the TV has it). Error messages never contain keys
+  or proxy passwords.
 - Send from phone and Back up with phone encrypt on the phone with hybrid
   post-quantum HPKE (X-Wing: ML-KEM-768 + X25519, ChaCha20-Poly1305), so a
   recorded upload can't be opened later by a quantum computer. The phone page's

@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Binder
 import android.os.ParcelFileDescriptor
 import android.os.Process
+import io.github.legogit007.tvrouter.ui.SOCKS5
 import java.io.ByteArrayOutputStream
 import tvroute.Tvroute
 
@@ -14,6 +15,9 @@ import tvroute.Tvroute
  * Config import for release builds (no run-as, no file picker on this TV):
  *
  *   adb shell 'content write --uri content://io.github.legogit007.tvrouter.import/IN' < IN.conf
+ *
+ * The file is a WireGuard or AmneziaWG config, or a text file with one ss://
+ * or socks5:// link.
  *
  * adb streams the file straight into this process; it is validated,
  * encrypted with the Keystore key and never written anywhere in plain text.
@@ -103,6 +107,8 @@ class ImportProvider : ContentProvider() {
                 }
                 val text = buf.toString(Charsets.UTF_8.name())
                 Tvroute.validateConfig(text)
+                // The TV asks nothing over adb, so what its question would warn about goes to the log.
+                if (Tvroute.configKind(text) == SOCKS5) RoutingState.log("[$country] ${ctx.getString(R.string.socks5_warning)}")
                 if (spare) {
                     val store = ConfigStore(ctx)
                     store.addSpare(country, text)

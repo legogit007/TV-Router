@@ -1,6 +1,6 @@
 # Security policy
 
-TV Router handles WireGuard and AmneziaWG private keys and decides which network every routed
+TV Router handles WireGuard and AmneziaWG private keys and proxy passwords, and decides which network every routed
 app's traffic uses, so security reports get priority.
 
 ## Supported versions
@@ -32,8 +32,8 @@ signed APK must be exactly that APK plus the release signature.
 ## In scope
 
 - Keys or config contents leaving the encrypted store, the logs or the TV
-- Traffic from a routed app leaving outside its tunnel (a leak), including when a
-  tunnel is down or routing restarts
+- Traffic from a routed app leaving outside its tunnel or proxy (a leak), including when
+  that is down or routing restarts
 - Blocking bypasses that let a routed app reach a host on a blocklist
 - The Send from phone page: anything that lets another device on the network read
   or replace a config
@@ -51,4 +51,6 @@ signed APK must be exactly that APK plus the release signature.
 
 - The security of your VPN provider's servers or of other apps on the TV
 - Attacks that need root, adb access or physical access to an unlocked TV
+- SOCKS5 traffic being readable between the TV and the proxy: SOCKS5 has no
+  encryption, and the app says so when you add a link
 - Streaming services detecting a VPN: that's a limitation, not a vulnerability

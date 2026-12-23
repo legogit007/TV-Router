@@ -1,6 +1,6 @@
 package tvroute
 
-// Tunnel watch: notices a WireGuard country that stopped answering.
+// Tunnel watch: notices a country that stopped answering.
 //
 // A tunnel that once completed a handshake can't be called connected for
 // good: its server may go away later. This watch notices that and logs it.
@@ -24,6 +24,9 @@ package tvroute
 // An AmneziaWG config can set other times: keyLife then replaces the 180 s.
 // notRespondingAfter stays: that long without an answer is silence,
 // however often the config retries.
+//
+// A proxy country follows the same rule with the proxy's last answer as its
+// handshake and proxyKeyLife as its keyLife.
 
 import (
 	"cmp"
@@ -85,7 +88,7 @@ func (h *tunnelHealth) update(now time.Time, hsAge, tx int64) (changed bool) {
 	return false
 }
 
-// watchTunnels samples every WireGuard tunnel until stop is closed.
+// watchTunnels samples every country's tunnel until stop is closed.
 func (r *Router) watchTunnels(stop <-chan struct{}) {
 	defer r.wg.Done()
 	defer func() {
@@ -105,7 +108,7 @@ func (r *Router) watchTunnels(stop <-chan struct{}) {
 		r.mu.Lock()
 		tuns := make([]*tunnel, 0, len(r.tuns))
 		for _, t := range r.tuns {
-			if t.dev != nil { // the direct exit has no WireGuard peer
+			if t.isCountry() { // the direct exit has no server to watch
 				tuns = append(tuns, t)
 			}
 		}
@@ -116,18 +119,26 @@ func (r *Router) watchTunnels(stop <-chan struct{}) {
 			seen[t] = true
 			h := health[t]
 			if h == nil {
-				h = &tunnelHealth{keyLife: keyLife(t.cfg)}
+				h = &tunnelHealth{keyLife: proxyKeyLife}
+				if t.proxy == nil {
+					h.keyLife = keyLife(t.cfg)
+				}
 				health[t] = h
 			}
-			hs, _, tx := deviceStats(t.dev)
+			hs, _, tx := t.stats()
 			if h.update(now, hs, tx) {
 				t.notResponding.Store(h.down)
 				if h.down {
-					hint := ""
-					if t.cfg.MustMatchServer() {
+					missing, hint := "WireGuard handshake reply", ""
+					if t.proxy != nil {
+						missing = "answer from the proxy"
+						if hint = t.proxy.Hint(); hint != "" {
+							hint = "; " + hint
+						}
+					} else if t.cfg.MustMatchServer() {
 						hint = "; its S1 to S4, H1 to H4, HeaderProtectionKey and RandomTrailers settings must match the server's"
 					}
-					r.logf("[%s] not responding: sent for %d s with no WireGuard handshake reply%s", t.country, int(now.Sub(h.trying).Seconds()), hint)
+					r.logf("[%s] not responding: sent for %d s with no %s%s", t.country, int(now.Sub(h.trying).Seconds()), missing, hint)
 				} else {
 					r.logf("[%s] responding again", t.country)
 				}

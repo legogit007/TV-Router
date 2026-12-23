@@ -53,7 +53,7 @@ func (r *Router) AddSpare(country, confText string) (err error) {
 	if country == "" || country == DirectExit {
 		return fmt.Errorf("no spares for %q", country)
 	}
-	if _, err := wgconf.ParseStored(confText); err != nil {
+	if _, err := parseConfig(confText, true); err != nil {
 		return fmt.Errorf("%s spare: %w", country, err)
 	}
 	r.mu.Lock()
@@ -76,8 +76,12 @@ func configName(i, n int) string {
 	return fmt.Sprintf("spare config %d of %d", i+1, n)
 }
 
-// hasNamedPeer reports whether a peer's Endpoint is a host name.
+// hasNamedPeer reports whether a peer's Endpoint, or the proxy, is a host name.
 func (t *tunnel) hasNamedPeer() bool {
+	if t.link != nil {
+		_, err := netip.ParseAddr(t.link.Host)
+		return err != nil
+	}
 	if t.cfg == nil {
 		return false
 	}
@@ -92,8 +96,12 @@ func (t *tunnel) hasNamedPeer() bool {
 }
 
 // lookupEvery is how long a silent tunnel keeps an address: at least until
-// the config's own retry time has sent it a handshake it can answer.
+// the config's own retry time has sent it a handshake it can answer. cfg is
+// nil for a proxy.
 func lookupEvery(cfg *wgconf.Config) time.Duration {
+	if cfg == nil {
+		return reresolveEvery
+	}
 	if d := cfg.RekeyTimeout(); d > 0 {
 		return max(reresolveEvery, d+5*time.Second)
 	}
@@ -143,6 +151,10 @@ func (r *Router) stillIn(t *tunnel) bool {
 // new or the next address. first: the first lookup since the country went
 // silent (only then is "no change" logged).
 func (r *Router) relookup(t *tunnel, first bool) {
+	if t.proxy != nil {
+		r.relookupProxy(t, first)
+		return
+	}
 	for _, p := range t.cfg.Peers {
 		host, port, err := net.SplitHostPort(p.Endpoint)
 		if err != nil {
@@ -177,12 +189,15 @@ func (r *Router) relookup(t *tunnel, first bool) {
 			r.logf("[%s] couldn't change its server address: %v", t.country, err)
 			continue
 		}
-		fam := "IPv4"
-		if next.Is6() {
-			fam = "IPv6"
-		}
-		r.logf("[%s] %s (%s)", t.country, why, fam)
+		r.logf("[%s] %s (%s)", t.country, why, family(next))
 	}
+}
+
+func family(a netip.Addr) string {
+	if a.Is6() {
+		return "IPv6"
+	}
+	return "IPv4"
 }
 
 // nextAddr picks the address to try after cur: the first one if cur isn't
@@ -234,7 +249,7 @@ func (r *Router) switchConfig(t *tunnel) {
 		if !r.stillIn(t) {
 			return
 		}
-		nt, err := r.newWGTunnel(t.country, t.confs[i])
+		nt, err := r.newTunnel(t.country, t.confs[i])
 		if err != nil {
 			r.logf("[%s] %s didn't start: %v", t.country, configName(i, n), err)
 			continue

@@ -1,15 +1,17 @@
-// Command exitcheck connects to each WireGuard config given on the command
-// line (one at a time, on a computer, through a userspace stack: nothing on the
-// computer is rerouted), reads the tunnel's exit IP from ipify through that
-// tunnel, then looks the exit IP up in two public IP-reputation services
-// (ip-api.com and proxycheck.io) over the normal connection.
+// Command exitcheck connects to each WireGuard config, or text file with a
+// Shadowsocks or SOCKS5 link, given on the command line (one at a time, on a
+// computer, through a userspace stack: nothing on the computer is rerouted),
+// reads the tunnel's exit IP from ipify through that tunnel, then looks the exit
+// IP up in two public IP-reputation services (ip-api.com and proxycheck.io) over
+// the normal connection.
 //
 // Purpose: before importing a config into TV Router, see where its exit IP
 // is and how public IP databases classify it (hosting, proxy or VPN, and the
 // network it belongs to).
 //
-// Only exit IPs are sent to the reputation services. Keys never leave the
-// config files and are never printed (wgprobe errors exclude key material).
+// Only exit IPs are sent to the reputation services. Keys
+// never leave the config files, a proxy's password goes only to that proxy, and
+// neither is ever printed (wgprobe errors exclude them).
 // Not part of the Android app (gomobile binds only wgprobe, tvroute and
 // phonesend).
 //
@@ -30,6 +32,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/legogit007/tv-router/golib/internal/proxylink"
 	"github.com/legogit007/tv-router/golib/internal/wgconf"
 	"github.com/legogit007/tv-router/golib/wgprobe"
 )
@@ -54,7 +57,9 @@ func main() {
 			continue
 		}
 		entry := "?"
-		if cfg, err := wgconf.Parse(string(text)); err == nil && len(cfg.Peers) > 0 {
+		if l, err := proxylink.Parse(string(text)); err == nil {
+			entry = l.Host
+		} else if cfg, err := wgconf.Parse(string(text)); err == nil && len(cfg.Peers) > 0 {
 			if h, _, err := net.SplitHostPort(cfg.Peers[0].Endpoint); err == nil {
 				entry = h
 			}

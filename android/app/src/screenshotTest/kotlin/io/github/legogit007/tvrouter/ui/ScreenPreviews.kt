@@ -188,6 +188,34 @@ fun CountriesQuantumResistant() = Screen(running().copy(psk = mapOf("NZ" to (2 t
 @Composable
 fun CountriesSomeWithoutPsk() = Screen(running().copy(psk = mapOf("NZ" to (1 to 2), "GB" to (1 to 1))), start = Dest.Countries)
 
+/** SOCKS5 as one country's only config and another's spare, beside a Shadowsocks one, which has no warning. */
+@PreviewTest
+@TallTvPreview
+@Composable
+fun CountriesWithProxies() = Screen(
+    running().copy(
+        psk = mapOf("NZ" to (1 to 1), "GB" to (0 to 0), "JP" to (0 to 0)),
+        proxies = mapOf(
+            "NZ" to ConfigCount(withPsk = 1, keyed = 1, socks5 = 1),
+            "GB" to ConfigCount(socks5 = 1),
+            "JP" to ConfigCount(shadowsocks = 1)
+        )
+    ),
+    start = Dest.Countries
+)
+
+/** The question before a SOCKS5 link is imported. */
+@PreviewTest
+@TvPreview
+@Composable
+fun ImportSocks5() {
+    val url = "http://192.168.1.20:34455"
+    val qr = remember { PhoneImport.qrBitmap(url, 520) }
+    val pending = PendingUi("NZ", listOf("192.0.2.9:1080"), emptyList(), "192.168.1.30", replaces = false, kind = SOCKS5)
+    // Not counted down here: the question replaces the countdown.
+    Screen(running().copy(phone = PhoneUi(url = url, qr = qr, expiresAtMillis = 0, pending = pending)))
+}
+
 @PreviewTest
 @TvPreview
 @Composable

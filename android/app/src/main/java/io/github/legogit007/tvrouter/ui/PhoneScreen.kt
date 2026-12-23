@@ -111,6 +111,14 @@ internal fun PhoneScreen(phone: PhoneUi, actions: UiActions) {
         }
         phone.restore?.let { r ->
             val sum = r.summary
+            val socks5 = if (sum.socks5.isEmpty()) {
+                emptyList()
+            } else {
+                listOf(
+                    stringResource(R.string.restore_socks5, sum.socks5.joinToString(", ") { countryName(it) }) to false,
+                    stringResource(R.string.socks5_warning) to false
+                )
+            }
             PhoneQuestion(
                 lines = listOf(
                     stringResource(R.string.restore_title) to true,
@@ -120,6 +128,7 @@ internal fun PhoneScreen(phone: PhoneUi, actions: UiActions) {
                         R.string.restore_countries,
                         sum.countries.entries.joinToString(", ") { (cc, n) -> "${countryName(cc)} ($n)" }
                     ) to false,
+                    *socks5.toTypedArray(),
                     pluralStringResource(R.plurals.restore_apps, sum.apps, sum.apps, sum.routes) to false,
                     stringResource(R.string.restore_replaces) to false
                 ),
@@ -145,8 +154,16 @@ internal fun PhoneScreen(phone: PhoneUi, actions: UiActions) {
                     )
                     PaneText(stringResource(R.string.phone_confirm_from, pending.fromIp))
                     PaneText(stringResource(R.string.phone_confirm_server, pending.endpoints.joinToString(", ")))
-                    PaneText(stringResource(R.string.phone_confirm_address, pending.addresses.joinToString(", ")))
-                    PaneText(stringResource(if (pending.psk) R.string.phone_confirm_psk_yes else R.string.phone_confirm_psk_no))
+                    when (pending.kind) {
+                        SHADOWSOCKS -> PaneText(stringResource(R.string.phone_confirm_shadowsocks))
+
+                        SOCKS5 -> PaneText(stringResource(R.string.socks5_warning), color = MaterialTheme.colorScheme.onSurface)
+
+                        else -> {
+                            PaneText(stringResource(R.string.phone_confirm_address, pending.addresses.joinToString(", ")))
+                            PaneText(stringResource(if (pending.psk) R.string.phone_confirm_psk_yes else R.string.phone_confirm_psk_no))
+                        }
+                    }
                     val canSpareText = pending.spares < ConfigStore.MAX_SPARES
                     if (pending.replaces) {
                         PaneText(

@@ -71,8 +71,8 @@ Then make the change and run the same into `new.txt`:
 cd golib && go test -run='^$' -bench=. -benchmem -count=10 ./filter ./tvroute > new.txt && go run golang.org/x/perf/cmd/benchstat@v0.0.0-20261209194708-331cfee220ce old.txt new.txt
 ```
 
-Fuzz the parsers that read untrusted input (configs, DNS and the phone upload)
-before a release. All twelve fuzz targets also run for 5 minutes each every
+Fuzz the parsers that read untrusted input (configs, proxy links and answers, DNS and the
+phone upload) before a release. All fourteen fuzz targets also run for 5 minutes each every
 week in the [Fuzz workflow](../.github/workflows/fuzz.yml), which can be
 started by hand from the Actions tab:
 

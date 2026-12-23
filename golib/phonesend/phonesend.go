@@ -1,4 +1,5 @@
-// Package phonesend receives a WireGuard config from a phone browser over the
+// Package phonesend receives a config (WireGuard, AmneziaWG or a
+// proxy link) from a phone browser over the
 // local network (see docs/send-from-phone.md for the design and threat model).
 //
 // A Receiver runs a short-lived plain-http server on one private LAN address,
@@ -37,6 +38,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/legogit007/tv-router/golib/internal/proxylink"
 	"github.com/legogit007/tv-router/golib/internal/wgconf"
 )
 
@@ -589,13 +591,42 @@ func (r *Receiver) status(w http.ResponseWriter, req *http.Request) {
 
 // Summary is shown on the TV for confirmation. No key material.
 type Summary struct {
-	Country   string   `json:"country"`
+	Country string `json:"country"`
+	// Kind: "wireguard", "amneziawg", "shadowsocks" or "socks5".
+	Kind      string   `json:"kind"`
 	Endpoints []string `json:"endpoints"`
 	Addresses []string `json:"addresses"`
 	// PSK: every peer has a preshared key, which keeps the tunnel's traffic
 	// safe from a later quantum computer even though WireGuard's handshake
 	// alone is not. It helps only if the key reached the user safely.
 	PSK bool `json:"psk"`
+}
+
+// summarize checks a config or proxy link. Its errors never contain key
+// text, a password or a username.
+func summarize(cc, text string) (Summary, error) {
+	if proxylink.Is(text) {
+		l, err := proxylink.Parse(text)
+		if err != nil {
+			return Summary{}, formError("Not a usable proxy link: " + err.Error())
+		}
+		return Summary{Country: cc, Kind: l.Kind, Endpoints: []string{l.Server()}, Addresses: []string{}}, nil
+	}
+	cfg, err := wgconf.Parse(text)
+	if err != nil {
+		return Summary{}, formError("Not a usable WireGuard or AmneziaWG config: " + err.Error())
+	}
+	sum := Summary{Country: cc, Kind: "wireguard", PSK: cfg.AllPeersHavePSK()}
+	if cfg.AmneziaWG() {
+		sum.Kind = "amneziawg"
+	}
+	for _, p := range cfg.Peers {
+		sum.Endpoints = append(sum.Endpoints, p.Endpoint)
+	}
+	for _, a := range cfg.Addresses {
+		sum.Addresses = append(sum.Addresses, a.String())
+	}
+	return sum, nil
 }
 
 func (r *Receiver) upload(w http.ResponseWriter, req *http.Request, from string) {
@@ -609,21 +640,14 @@ func (r *Receiver) upload(w http.ResponseWriter, req *http.Request, from string)
 		cc, text, err = unseal(sealed, priv)
 	}
 	if err != nil {
-		r.uploadError(w, req, err, "That file is too large for a WireGuard or AmneziaWG config.")
+		r.uploadError(w, req, err, "That file is too large for a WireGuard or AmneziaWG config or a proxy link.")
 		return
 	}
-	cfg, err := wgconf.Parse(text) // errors never contain key text
+	sum, err := summarize(cc, text)
 	if err != nil {
-		msg := "Not a usable WireGuard or AmneziaWG config: " + err.Error()
+		msg := err.Error()
 		r.reply(w, req, http.StatusUnprocessableEntity, 0, msg, pageData{Msg: msg, Class: "err", Form: true})
 		return
-	}
-	sum := Summary{Country: cc, PSK: cfg.AllPeersHavePSK()}
-	for _, p := range cfg.Peers {
-		sum.Endpoints = append(sum.Endpoints, p.Endpoint)
-	}
-	for _, a := range cfg.Addresses {
-		sum.Addresses = append(sum.Addresses, a.String())
 	}
 	sj, _ := json.Marshal(sum)
 
@@ -729,14 +753,14 @@ func unseal(sealed []byte, priv hpke.PrivateKey) (cc, text string, err error) {
 	}
 	cc = strings.ToUpper(strings.TrimSpace(p.Country))
 	if !country.MatchString(cc) {
-		return "", "", formError("Choose the country this file is for.")
+		return "", "", formError("Choose the country this is for.")
 	}
 	body := strings.TrimSpace(p.Config)
 	if body == "" {
-		return "", "", formError("Choose the .conf file or paste its contents.")
+		return "", "", formError("Choose the .conf file, or paste its contents or a proxy link.")
 	}
 	if !isText([]byte(body)) {
-		return "", "", formError("That file isn't a text WireGuard or AmneziaWG config.")
+		return "", "", formError("That isn't a text WireGuard or AmneziaWG config or proxy link.")
 	}
 	return cc, body, nil
 }

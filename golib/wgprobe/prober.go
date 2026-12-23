@@ -1,17 +1,20 @@
 // Package wgprobe runs several WireGuard tunnels at the same
 // time, each on its own userspace network stack (wireguard-go tun/netstack),
-// and probes the exit IP of each one. Config parsing is shared with the router
-// (internal/wgconf).
+// and probes the exit IP of each one. A config can also be a Shadowsocks or
+// SOCKS5 link, probed through that proxy. Config parsing is shared with the
+// router (internal/wgconf, internal/proxylink).
 //
 // It is exported to Android with gomobile bind, so every exported symbol uses
 // only gobind-supported types (string, bool, int, []byte, error, interfaces).
 package wgprobe
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/netip"
 	"sort"
@@ -20,6 +23,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/legogit007/tv-router/golib/internal/proxyclient"
+	"github.com/legogit007/tv-router/golib/internal/proxylink"
 	"github.com/legogit007/tv-router/golib/internal/wgconf"
 	"github.com/legogit007/tv-router/golib/internal/wgengine"
 	"golang.zx2c4.com/wireguard/tun/netstack"
@@ -38,12 +43,31 @@ const DefaultProbeURL = "https://api.ipify.org?format=json"
 // certificate covers the IP address. It answers plain text with an "ip=" line.
 const DirectProbeURL = "https://1.1.1.1/cdn-cgi/trace"
 
+// dialer connects through one tunnel; names are looked up through it too.
+type dialer func(ctx context.Context, network, address string) (net.Conn, error)
+
+// tunnel is a WireGuard tunnel (cfg, dev) or a proxy.
 type tunnel struct {
 	name  string
 	cfg   *wgconf.Config
 	dev   wgengine.Device
-	tnet  *netstack.Net
-	start time.Time
+	proxy *proxyclient.Client
+	dial  dialer
+}
+
+func (t *tunnel) close() {
+	if t.proxy != nil {
+		t.proxy.Close()
+		return
+	}
+	t.dev.Close()
+}
+
+func (t *tunnel) stats() (age, rx, tx int64) {
+	if t.proxy != nil {
+		return t.proxy.Stats()
+	}
+	return stats(t.dev)
 }
 
 // Prober holds any number of concurrently running tunnels.
@@ -73,25 +97,24 @@ func (s *Prober) logf(format string, args ...any) {
 	}
 }
 
-// AddTunnel parses a wg-quick .conf and brings the tunnel up immediately,
-// alongside any tunnels that are already running.
+// AddTunnel parses a wg-quick .conf or a proxy link and brings the tunnel up
+// immediately, alongside any tunnels that are already running.
 func (s *Prober) AddTunnel(name, confText string) (err error) {
 	defer recoverTo(&err)
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return errors.New("tunnel name is empty")
 	}
+	if proxylink.Is(confText) {
+		return s.addProxy(name, confText)
+	}
 	cfg, err := wgconf.ParseStored(confText)
 	if err != nil {
 		return fmt.Errorf("%s: %w", name, err)
 	}
-
-	s.mu.Lock()
-	if _, exists := s.tunnels[name]; exists {
-		s.mu.Unlock()
+	if s.running(name) {
 		return fmt.Errorf("%s: already running", name)
 	}
-	s.mu.Unlock()
 
 	uapi, err := cfg.UAPI(wgconf.ResolveOnHostNetwork)
 	if err != nil {
@@ -116,9 +139,42 @@ func (s *Prober) AddTunnel(name, confText string) (err error) {
 	}
 
 	s.mu.Lock()
-	s.tunnels[name] = &tunnel{name: name, cfg: cfg, dev: dev, tnet: tnet, start: time.Now()}
+	s.tunnels[name] = &tunnel{name: name, cfg: cfg, dev: dev, dial: tnet.DialContext}
 	s.mu.Unlock()
 	s.logf("[%s] up, address %s", name, joinAddrs(cfg.Addresses))
+	return nil
+}
+
+func (s *Prober) running(name string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.tunnels[name] != nil
+}
+
+func (s *Prober) addProxy(name, link string) error {
+	l, err := proxylink.Parse(link)
+	if err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	if s.running(name) {
+		return fmt.Errorf("%s: already running", name)
+	}
+	addr, err := netip.ParseAddr(l.Host)
+	if err != nil {
+		if addr, err = wgconf.ResolveOnHostNetwork(l.Host); err != nil {
+			return fmt.Errorf("%s: looking up the proxy's name: %w", name, proxyclient.Cause(err))
+		}
+	}
+	c, err := proxyclient.New(l, netip.AddrPortFrom(addr, l.Port), func(format string, args ...any) {
+		s.logf("[%s] "+format, append([]any{name}, args...)...)
+	})
+	if err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	s.mu.Lock()
+	s.tunnels[name] = &tunnel{name: name, proxy: c, dial: c.DialContext}
+	s.mu.Unlock()
+	s.logf("[%s] proxy set up", name)
 	return nil
 }
 
@@ -141,10 +197,11 @@ type ProbeResult struct {
 	// from "only the config's DNS server doesn't answer".
 	DirectIP    string `json:"directIp,omitempty"`
 	DirectError string `json:"directError,omitempty"`
-	// AllowedIPs and DNS as written in the config (no key material).
+	// AllowedIPs and DNS as written in the config (no key material); a proxy
+	// has neither, nor an InterfaceAddress.
 	AllowedIPs      string `json:"allowedIps"`
 	DNS             string `json:"dns"`
-	HandshakeAgeSec int64  `json:"handshakeAgeSec"` // -1 = no handshake yet
+	HandshakeAgeSec int64  `json:"handshakeAgeSec"` // -1 = no handshake yet; a proxy's last answer
 	RxBytes         int64  `json:"rxBytes"`
 	TxBytes         int64  `json:"txBytes"`
 }
@@ -184,29 +241,32 @@ func (s *Prober) ProbeAll(probeURL string, timeoutSec int) (out string) {
 					results[i] = ProbeResult{Name: t.name, Error: fmt.Sprintf("internal error: %v", p)}
 				}
 			}()
-			r := ProbeResult{Name: t.name, InterfaceAddress: joinAddrs(t.cfg.Addresses)}
+			r := ProbeResult{Name: t.name}
 			began := time.Now()
-			ip, err := probe(t.tnet, probeURL, time.Duration(timeoutSec)*time.Second)
+			ip, err := probe(t.dial, probeURL, time.Duration(timeoutSec)*time.Second)
 			if err != nil {
 				r.Error = err.Error()
 			} else {
 				r.ExitIP = ip
 				r.LatencyMs = time.Since(began).Milliseconds()
 			}
-			if ip, err := probe(t.tnet, DirectProbeURL, time.Duration(timeoutSec)*time.Second); err != nil {
+			if ip, err := probe(t.dial, DirectProbeURL, time.Duration(timeoutSec)*time.Second); err != nil {
 				r.DirectError = err.Error()
 			} else {
 				r.DirectIP = traceIP(ip)
 			}
-			var allowed []string
-			for _, p := range t.cfg.Peers {
-				for _, a := range p.AllowedIPs {
-					allowed = append(allowed, a.String())
+			if t.cfg != nil {
+				var allowed []string
+				for _, p := range t.cfg.Peers {
+					for _, a := range p.AllowedIPs {
+						allowed = append(allowed, a.String())
+					}
 				}
+				r.InterfaceAddress = joinAddrs(t.cfg.Addresses)
+				r.AllowedIPs = strings.Join(allowed, ", ")
+				r.DNS = joinAddrs(t.cfg.DNS)
 			}
-			r.AllowedIPs = strings.Join(allowed, ", ")
-			r.DNS = joinAddrs(t.cfg.DNS)
-			r.HandshakeAgeSec, r.RxBytes, r.TxBytes = stats(t.dev)
+			r.HandshakeAgeSec, r.RxBytes, r.TxBytes = t.stats()
 			results[i] = r
 		}(i, t)
 	}
@@ -261,7 +321,7 @@ func (s *Prober) SpeedTestAll(urlFmt string, sizeBytes int64, timeoutSec int) (o
 	results := make([]SpeedResult, 0, len(list))
 	for _, t := range list {
 		r := SpeedResult{Name: t.name}
-		n, latency, dur, err := download(t.tnet, fmt.Sprintf(urlFmt, sizeBytes), sizeBytes, time.Duration(timeoutSec)*time.Second)
+		n, latency, dur, err := download(t.dial, fmt.Sprintf(urlFmt, sizeBytes), sizeBytes, time.Duration(timeoutSec)*time.Second)
 		r.Bytes, r.LatencyMs = n, latency.Milliseconds()
 		switch {
 		case err != nil && n == 0:
@@ -278,14 +338,14 @@ func (s *Prober) SpeedTestAll(urlFmt string, sizeBytes int64, timeoutSec int) (o
 	return string(b)
 }
 
-// download fetches url through tnet and discards up to limit bytes. It
+// download fetches url through dial and discards up to limit bytes. It
 // returns the bytes read, the time to the response headers, and the time
 // spent reading the body (so TLS setup doesn't lower the speed figure).
-func download(tnet *netstack.Net, url string, limit int64, timeout time.Duration) (n int64, latency, dur time.Duration, err error) {
+func download(dial dialer, url string, limit int64, timeout time.Duration) (n int64, latency, dur time.Duration, err error) {
 	client := &http.Client{
 		Timeout: timeout,
 		Transport: &http.Transport{
-			DialContext:         tnet.DialContext, // DNS + TCP both go through this tunnel
+			DialContext:         dial, // DNS + TCP both go through this tunnel
 			TLSHandshakeTimeout: timeout,
 			DisableKeepAlives:   true,
 			DisableCompression:  true,
@@ -314,16 +374,16 @@ func (s *Prober) StopAll() {
 	s.tunnels = map[string]*tunnel{}
 	s.mu.Unlock()
 	for _, t := range list {
-		t.dev.Close()
+		t.close()
 		s.logf("[%s] stopped", t.name)
 	}
 }
 
-func probe(tnet *netstack.Net, url string, timeout time.Duration) (string, error) {
+func probe(dial dialer, url string, timeout time.Duration) (string, error) {
 	client := &http.Client{
 		Timeout: timeout,
 		Transport: &http.Transport{
-			DialContext:         tnet.DialContext, // DNS + TCP both go through this tunnel
+			DialContext:         dial, // DNS + TCP both go through this tunnel
 			TLSHandshakeTimeout: timeout,
 			DisableKeepAlives:   true,
 		},

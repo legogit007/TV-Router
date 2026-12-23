@@ -1,11 +1,14 @@
 package io.github.legogit007.tvrouter
 
+import io.github.legogit007.tvrouter.ui.ConfigCount
 import io.github.legogit007.tvrouter.ui.PrivacyUi
 import io.github.legogit007.tvrouter.ui.PskLine
 import io.github.legogit007.tvrouter.ui.Speed
+import io.github.legogit007.tvrouter.ui.countConfigs
 import io.github.legogit007.tvrouter.ui.countryName
 import io.github.legogit007.tvrouter.ui.formatBps
 import io.github.legogit007.tvrouter.ui.formatBytes
+import io.github.legogit007.tvrouter.ui.lastHeard
 import io.github.legogit007.tvrouter.ui.newestFirst
 import io.github.legogit007.tvrouter.ui.pskLine
 import io.github.legogit007.tvrouter.ui.shownDown
@@ -38,6 +41,37 @@ class PureLogicTest {
         assertEquals(PskLine(false, 1, 2), pskLine(1, 2))
         assertEquals(PskLine(false, 1, 1), pskLine(0, 1))
         assertEquals(PskLine(false, 3, 3), pskLine(0, 3))
+    }
+
+    /** Proxies have no preshared keys: they're not counted as missing one, and a country with one is never quantum-resistant. */
+    @Test fun pskLineBesideProxies() {
+        fun line(vararg c: Pair<String, Boolean>) = countConfigs(c.toList()).pskLine()
+        val keyed = "wireguard" to true
+        val plain = "amneziawg" to false
+        val ss = "shadowsocks" to false
+        val socks = "socks5" to false
+        assertNull(line(ss))
+        assertNull(line(socks, ss))
+        assertNull(line(keyed, ss))
+        assertEquals(PskLine(false, 1, 1), line(plain, socks))
+        assertEquals(PskLine(false, 1, 2), line(keyed, plain, ss))
+        assertEquals(PskLine(true, 0, 1), line(keyed))
+    }
+
+    @Test fun configsAreCountedByKind() {
+        assertEquals(
+            ConfigCount(withPsk = 1, keyed = 2, shadowsocks = 1, socks5 = 2),
+            countConfigs(listOf("wireguard" to true, "amneziawg" to false, "shadowsocks" to false, "socks5" to false, "socks5" to false))
+        )
+        assertEquals(5, ConfigCount(1, 2, 1, 2).total)
+    }
+
+    @Test fun proxiesHaveAnswersNotHandshakes() {
+        assertEquals("handshake 5s ago", lastHeard("wireguard", 5))
+        assertEquals("handshake none", lastHeard("amneziawg", -1))
+        assertEquals("handshake 5s ago", lastHeard("", 5))
+        assertEquals("last answer 5s ago", lastHeard("socks5", 5))
+        assertEquals("last answer none", lastHeard("shadowsocks", -1))
     }
 
     @Test fun countryCodes() {
@@ -97,4 +131,20 @@ class PureLogicTest {
         assertFalse("unknown region: no warning", PrivacyUi(tzRegion = null).tzMismatch(setOf("UK")))
         assertEquals(2, PrivacyUi(locationOn = true, tzRegion = "JP").toReview(setOf("UK")))
     }
+
+    /** What [NetworkMoves] says to each report; "vpn" is TV Router's own VPN. */
+    private fun moves(vararg networks: String) = NetworkMoves<String>().run { networks.map { moved(it, it == "vpn") } }
+
+    @Test fun firstNetworkIsNoMove() = assertEquals(listOf(false), moves("wifi"))
+
+    @Test fun sameNetworkAgainIsNoMove() = assertEquals(listOf(false, false, false), moves("wifi", "wifi", "wifi"))
+
+    @Test fun ownVpnComingAndGoingIsNoMove() {
+        assertEquals(listOf(false, false, false, false, false), moves("wifi", "vpn", "wifi", "vpn", "wifi"))
+        assertEquals("on at the start", listOf(false, false), moves("vpn", "wifi"))
+    }
+
+    @Test fun anotherNetworkIsAMove() = assertEquals(listOf(false, true, false, true), moves("wifi", "ethernet", "ethernet", "wifi"))
+
+    @Test fun anotherNetworkAfterTheVpnIsAMove() = assertEquals(listOf(false, false, true), moves("wifi", "vpn", "ethernet"))
 }

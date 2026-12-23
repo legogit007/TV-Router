@@ -63,7 +63,7 @@
 - A **WireGuard config file** (`.conf`) for each country, from your VPN provider
   or your own server. TV Router doesn't include servers or a VPN subscription.
   [AmneziaWG](https://docs.amnezia.org/documentation/amnezia-wg/) config files
-  work too.
+  work too, and so do [Shadowsocks and SOCKS5 proxy links](#good-to-know).
 
 ## Install
 
@@ -138,7 +138,8 @@ the signature.
 ## Set it up
 
 1. **Add a country.** Open *Countries › Add a country* and scan the QR code with
-   a phone on the same Wi-Fi. Choose your WireGuard or AmneziaWG `.conf` file on the phone. It's
+   a phone on the same Wi-Fi. Choose your WireGuard or AmneziaWG `.conf` file on the phone,
+   or paste a Shadowsocks (`ss://`) or SOCKS5 (`socks5://`) link. It's
    encrypted before it leaves the phone ([how it works](docs/send-from-phone.md)).
 2. **Give an app that country.** Open *Your apps*, choose *Add an app*, then pick
    the country under *Connect through*. Pick a blocking level there too.
@@ -179,12 +180,19 @@ where your TV offers it, but every app without a country then loses its internet
 too. As a fallback, a background check runs about every 15 minutes, though
 Android may run it later.
 
-- **It isn't a VPN service.** It routes through WireGuard or AmneziaWG servers
-  you already have.
+- **It isn't a VPN service.** It routes through WireGuard or AmneziaWG servers, or
+  proxies, you already have.
 - **AmneziaWG may help where WireGuard is blocked.** It changes how WireGuard's
   packets look, so a network that blocks WireGuard may let it through. It can't
   get past every block, and most of its settings only work with a server that uses
   the same ones. Check the rules that apply where you are.
+- **SOCKS5 isn't encrypted.** Your internet provider, and anyone else between the
+  TV and the proxy, can see which sites you use and anything an app doesn't
+  encrypt itself. The proxy's username and password are sent readable too.
+  Shadowsocks encrypts the traffic to the proxy server.
+- **Proxies carry less than a VPN.** A proxy country has no IPv6, and UDP other
+  than DNS works only if the proxy carries it.
+  [What proxy links support](docs/interfaces.md#proxy-links-input).
 - **It doesn't make you anonymous.** It changes where an app's traffic leaves
   from. An app can still know you from your sign-in, payment details or device.
 - **It isn't affiliated with any streaming service.** Some services' terms
@@ -195,7 +203,7 @@ Android may run it later.
 
 TV Router has no analytics, ads or account. While routing is on, it checks each
 country every 5 minutes with a small request to Cloudflare, sent through that
-country's tunnel, so Cloudflare sees the VPN server's address and not yours. Other
+country's tunnel or proxy, so Cloudflare sees that server's address and not yours. Other
 requests of its own are for things you turn on or start, such as a speed test or
 an update check, or to find a country's server by name.
 [PRIVACY.md](PRIVACY.md) lists each one, where it goes, and what every
@@ -232,6 +240,8 @@ privately: see [SECURITY.md](SECURITY.md).
 
 TV Router builds on [wireguard-go](https://git.zx2c4.com/wireguard-go/),
 [amneziawg-go](https://github.com/amnezia-vpn/amneziawg-go),
+[sing](https://github.com/SagerNet/sing) and
+[sing-shadowsocks2](https://github.com/SagerNet/sing-shadowsocks2),
 [gVisor](https://gvisor.dev/)'s network stack,
 [HaGeZi's DNS blocklists](https://github.com/hagezi/dns-blocklists),
 [Jetpack Compose for TV](https://developer.android.com/jetpack/androidx/releases/tv),
@@ -245,7 +255,8 @@ and in the app, under *Diagnostics › Licences*. The Obtainium badge
 "WireGuard" and the "WireGuard" logo are registered trademarks of
 [Jason A. Donenfeld](https://www.wireguard.com/). Android is a trademark of
 Google LLC. TV Router isn't affiliated with, endorsed by or sponsored by the
-WireGuard project, Amnezia, Google, YouTube or any VPN provider. Other names belong to
+WireGuard project, Amnezia, the Shadowsocks project, SagerNet, Google, YouTube or
+any VPN or proxy provider. Other names belong to
 their owners and only say what TV Router works with.
 
 ## Licence

@@ -172,7 +172,23 @@
   var fileSub = $('file-sub');
   var fileOk = false;
   var configText = '';
+  var isLink = false;
+  var socksWarn = $('socks-warn');
 
+  // What a pasted link is, from its shape only; the TV checks the rest. Only
+  // the server is ever shown: the link holds a password.
+  function readLink(t) {
+    var m = /^([a-z][a-z0-9+.-]*):\/\/([^]*)$/i.exec(t.trim());
+    if (!m) return null;
+    var kind = { ss: 'Shadowsocks', socks5: 'SOCKS5' }[m[1].toLowerCase()];
+    if (!kind) return { problem: 'Only ss:// and socks5:// links work.' };
+    if (/[\r\n]/.test(m[2])) return { problem: 'Paste one link at a time, on one line.' };
+    var main = m[2].split(/[?#]/)[0];
+    var server = main.slice(main.lastIndexOf('@') + 1).replace(/\/$/, '');
+    if (!/^([\w.-]+|\[[\da-f:.]+\]):\d{1,5}$/i.test(server) || (kind !== 'SOCKS5' && main.indexOf('@') < 0))
+      return { problem: 'This link isn’t complete. It needs the proxy’s address and port.' };
+    return { kind: kind, server: server };
+  }
   function looksLikeConfig(t) {
     return /^\s*\[Interface\]\s*$/im.test(t) && /^\s*PrivateKey\s*=/im.test(t) && /^\s*\[Peer\]\s*$/im.test(t);
   }
@@ -200,20 +216,33 @@
     drop.className = 'drop' + (ok ? ' has' : title ? ' bad' : '');
     fileTitle.textContent = title || 'Choose the .conf file';
     fileSub.textContent = sub || 'From Files or Downloads';
+    if (!ok) socksWarn.hidden = true;
   }
   function inspect(t, fileName) {
     configText = '';
-    if (!looksLikeConfig(t)) {
+    var link = readLink(t);
+    isLink = !!link;
+    if (link && link.problem) {
+      setFileState(false, fileName || 'Pasted link', link.problem);
+      return;
+    }
+    if (!link && !looksLikeConfig(t)) {
       setFileState(
         false,
         fileName || 'Pasted text',
-        'This doesn’t look like a WireGuard or AmneziaWG config. It needs [Interface], PrivateKey and [Peer].'
+        'This doesn’t look like a WireGuard or AmneziaWG config or a proxy link. A config needs [Interface], PrivateKey and [Peer].'
       );
       return;
     }
     configText = t;
-    var ep = endpointOf(t);
-    setFileState(true, fileName || 'Pasted config', ep ? 'Server ' + ep : 'WireGuard or AmneziaWG config');
+    if (link) {
+      setFileState(true, fileName || 'Pasted link', link.kind + ' proxy, server ' + link.server);
+      socksWarn.hidden = link.kind !== 'SOCKS5';
+    } else {
+      var ep = endpointOf(t);
+      setFileState(true, fileName || 'Pasted config', ep ? 'Server ' + ep : 'WireGuard or AmneziaWG config');
+      socksWarn.hidden = true;
+    }
     if (!userPicked) {
       var g = fileName ? guessCountry(fileName) : '';
       sel.value = g;
@@ -229,7 +258,7 @@
     }
     if (f.size > MAX) {
       configText = '';
-      setFileState(false, f.name, 'Too large to be a WireGuard or AmneziaWG config.');
+      setFileState(false, f.name, 'Too large to be a WireGuard or AmneziaWG config or a proxy link.');
       return;
     }
     text.value = '';
@@ -251,7 +280,7 @@
     }
     if (text.value.length > MAX) {
       configText = '';
-      setFileState(false, 'Pasted text', 'Too long to be a WireGuard or AmneziaWG config.');
+      setFileState(false, 'Pasted text', 'Too long to be a WireGuard or AmneziaWG config or a proxy link.');
       return;
     }
     inspect(text.value, '');
@@ -331,11 +360,11 @@
       return;
     }
     if (!fileOk || !configText) {
-      formError('Choose the WireGuard or AmneziaWG .conf file, or paste its contents.');
+      formError('Choose the WireGuard or AmneziaWG .conf file, or paste its contents or a proxy link.');
       return;
     }
     if (!sel.value) {
-      formError('Choose the country this file is for.');
+      formError('Choose the country this is for.');
       sel.focus();
       return;
     }
@@ -425,7 +454,9 @@
               'ok',
               nameOf(country) + ' added to your TV',
               j.message || '',
-              'Now delete the .conf file from this phone: it contains the key to your VPN connection.',
+              isLink
+                ? 'If the link is saved on this phone, delete it: it can hold your proxy’s password.'
+                : 'Now delete the .conf file from this phone: it contains the key to your VPN connection.',
               true
             );
           } else if (j.state === 'declined') {

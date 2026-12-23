@@ -19,6 +19,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -28,6 +29,7 @@ import (
 	"filippo.io/age"
 	"filippo.io/age/armor"
 
+	"github.com/legogit007/tv-router/golib/internal/proxylink"
 	"github.com/legogit007/tv-router/golib/internal/wgconf"
 )
 
@@ -95,6 +97,7 @@ type BackupSummary struct {
 	Created   string         `json:"created"`
 	AppVer    string         `json:"appVersion"`
 	Countries map[string]int `json:"countries"` // configs per country
+	SOCKS5    []string       `json:"socks5"`    // countries with a SOCKS5 link, in order
 	Apps      int            `json:"apps"`
 	Routes    int            `json:"routes"`
 	Allowed   int            `json:"allowed"`
@@ -158,7 +161,7 @@ func checkBackup(payload []byte) (*Backup, *BackupSummary, error) {
 		len(b.Allowed) > 5000 || len(b.Levels) > 1000 || len(b.Home) > 1000 || len(b.Created) > 40 || len(b.AppVer) > 40 {
 		return nil, nil, formError("This backup has nothing to restore, or more than TV Router keeps.")
 	}
-	sum := &BackupSummary{Created: b.Created, AppVer: b.AppVer, Countries: map[string]int{}}
+	sum := &BackupSummary{Created: b.Created, AppVer: b.AppVer, Countries: map[string]int{}, SOCKS5: []string{}}
 	for cc, confs := range b.Countries {
 		if !country.MatchString(cc) {
 			return nil, nil, formError("The backup has an unknown country code.")
@@ -168,7 +171,17 @@ func checkBackup(payload []byte) (*Backup, *BackupSummary, error) {
 		}
 		for _, c := range confs {
 			if len(c) > maxConfigBytes || !isText([]byte(c)) {
-				return nil, nil, formError(fmt.Sprintf("A %s config in the backup isn't a text WireGuard or AmneziaWG config.", cc))
+				return nil, nil, formError(fmt.Sprintf("A %s config in the backup isn't a text WireGuard or AmneziaWG config or proxy link.", cc))
+			}
+			if proxylink.Is(c) {
+				l, err := proxylink.Parse(c)
+				if err != nil {
+					return nil, nil, formError(fmt.Sprintf("A %s proxy link in the backup isn't usable: %v", cc, err))
+				}
+				if l.Kind == proxylink.SOCKS5 && !slices.Contains(sum.SOCKS5, cc) {
+					sum.SOCKS5 = append(sum.SOCKS5, cc)
+				}
+				continue
 			}
 			if _, err := wgconf.ParseStored(c); err != nil {
 				return nil, nil, formError(fmt.Sprintf("A %s config in the backup isn't usable: %v", cc, err))
@@ -176,6 +189,7 @@ func checkBackup(payload []byte) (*Backup, *BackupSummary, error) {
 		}
 		sum.Countries[cc] = len(confs)
 	}
+	slices.Sort(sum.SOCKS5)
 	for _, p := range b.Apps {
 		if len(p) > 255 || !pkgName.MatchString(p) {
 			return nil, nil, formError("The backup has an app name TV Router doesn't accept.")

@@ -41,7 +41,7 @@ func (s *Prober) CheckLocations(proxycheckKey string, timeoutSec int) (out strin
 	for _, t := range list {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutSec)*time.Second)
 		dial := func(ctx context.Context, ap netip.AddrPort) (net.Conn, error) {
-			return t.tnet.DialContext(ctx, "tcp", ap.String())
+			return t.dial(ctx, "tcp", ap.String())
 		}
 		res = append(res, locationResult{Name: t.name, Result: geocheck.Check(ctx, geocheck.DoHDial(dial), proxycheckKey)})
 		cancel()

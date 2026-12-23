@@ -22,6 +22,8 @@ import io.github.legogit007.tvrouter.ui.UiPermission
 import io.github.legogit007.tvrouter.ui.UiState
 import io.github.legogit007.tvrouter.ui.UpdatePhase
 import io.github.legogit007.tvrouter.ui.UpdateUi
+import io.github.legogit007.tvrouter.ui.isProxy
+import io.github.legogit007.tvrouter.ui.lastHeard
 import kotlin.coroutines.resume
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -235,7 +237,9 @@ class RouterViewModel(private val context: Application) : ViewModel() {
             }
             val countries = store.countries()
             val spares = countries.associateWith { store.spareCount(it) }.filterValues { it > 0 }
-            val psk = countries.associateWith { store.pskStatus(it) }
+            val configs = countries.associateWith { store.configs(it) }
+            val psk = configs.mapValues { (_, c) -> c.withPsk to c.keyed }
+            val proxies = configs.filterValues { it.proxies > 0 }
             // The demo's first country has a spare, so it has two configs.
             val demoPsk = DEMO_COUNTRIES.mapIndexed { i, cc -> cc to (if (i == 0) 2 else 1).let { it to it } }.toMap()
             val phase = when (RoutingState.phase) {
@@ -287,6 +291,7 @@ class RouterViewModel(private val context: Application) : ViewModel() {
                         // The demo puts its first country on spare 1, so it needs one to show.
                         spares = if (demoStats && countries.isEmpty()) DEMO_COUNTRIES.take(1).associateWith { 1 } else spares,
                         psk = if (demoStats && countries.isEmpty()) demoPsk else psk,
+                        proxies = proxies,
                         // "Check daily" as the screen has it: a toggle made while this
                         // refresh ran is newer than what it read.
                         update = updateUi(updateBase.copy(daily = s.update.daily.takeIf { dailyTouched } ?: updateBase.daily))
@@ -760,11 +765,11 @@ class RouterViewModel(private val context: Application) : ViewModel() {
             val rows = s.optJSONArray("tunnels") ?: JSONArray()
             for (i in 0 until rows.length()) {
                 val t = rows.getJSONObject(i)
-                val hs = t.getLong("handshakeAgeSec").let { if (it < 0) "none" else "${it}s ago" }
+                val heard = lastHeard(t.optString("kind"), t.getLong("handshakeAgeSec"))
                 val down = if (t.optBoolean("notResponding")) " | NOT RESPONDING" else ""
                 val cfg = t.optInt("configs", 1).let { n -> if (n > 1) " | config ${t.optInt("config", 1)} of $n" else "" }
                 append(
-                    "[${t.getString("country")}] handshake $hs$down$cfg | rx ${t.getLong("rxBytes")} B tx ${t.getLong("txBytes")} B" +
+                    "[${t.getString("country")}] $heard$down$cfg | rx ${t.getLong("rxBytes")} B tx ${t.getLong("txBytes")} B" +
                         " | flows ${t.getLong("flows")} (DNS ${t.optLong("dnsFlows")}) | dropped ${t.getLong("dropped")}" +
                         " | sent to tunnel ${t.optLong("pushed")} pkts | back: delivered ${t.optLong("inDelivered")}," +
                         " no flow ${t.optLong("inNoFlow")}, filtered ${t.optLong("inFiltered")}"
@@ -847,9 +852,12 @@ class RouterViewModel(private val context: Application) : ViewModel() {
         }
         worker.execute {
             if (store.countries().isEmpty()) append("No countries imported yet.")
+            val kinds = mutableMapOf<String, String>()
             for (cc in store.countries()) {
                 try {
-                    prober.addTunnel(cc, store.get(cc))
+                    val text = store.get(cc)
+                    prober.addTunnel(cc, text)
+                    kinds[cc] = Tvroute.configKind(text)
                 } catch (e: Exception) {
                     append("[$cc] ${e.message}")
                 }
@@ -866,12 +874,13 @@ class RouterViewModel(private val context: Application) : ViewModel() {
                 )
                 // Same check with no DNS (straight to 1.1.1.1): separates a
                 // dead tunnel from a config whose DNS server doesn't answer.
-                val hs = r.optLong("handshakeAgeSec", -1).let { if (it < 0) "none" else "${it}s ago" }
+                val kind = kinds[r.getString("name")].orEmpty()
                 append(
                     "[${r.getString("name")}] without DNS: " +
                         (r.optString("directIp").ifEmpty { "ERROR ${r.optString("directError")}" }) +
-                        " | handshake $hs | rx ${r.optLong("rxBytes")} B tx ${r.optLong("txBytes")} B" +
-                        " | DNS ${r.optString("dns")} | AllowedIPs ${r.optString("allowedIps")}"
+                        " | ${lastHeard(kind, r.optLong("handshakeAgeSec", -1))}" +
+                        " | rx ${r.optLong("rxBytes")} B tx ${r.optLong("txBytes")} B" +
+                        if (isProxy(kind)) "" else " | DNS ${r.optString("dns")} | AllowedIPs ${r.optString("allowedIps")}"
                 )
             }
             prober.stopAll()
@@ -1034,7 +1043,7 @@ class RouterViewModel(private val context: Application) : ViewModel() {
     private fun showPending(p: PendingConfig) {
         pendingConfig = p
         updatePhone {
-            it.copy(pending = PendingUi(p.country, p.endpoints, p.addresses, p.fromIp, p.replaces, p.spares, p.psk), message = null)
+            it.copy(pending = PendingUi(p.country, p.endpoints, p.addresses, p.fromIp, p.replaces, p.spares, p.psk, p.kind), message = null)
         }
     }
 

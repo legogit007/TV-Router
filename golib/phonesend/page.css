@@ -11,6 +11,8 @@
   --ok-bg: #e5f5ec;
   --err: #b3261e;
   --err-bg: #fdecea;
+  --warn: #704600;
+  --warn-bg: #fff2db;
   --field: #f7f8fb;
   --radius: 16px;
 }
@@ -27,6 +29,8 @@
     --ok-bg: #13291d;
     --err: #ff8a80;
     --err-bg: #33191a;
+    --warn: #ffcc80;
+    --warn-bg: #33270f;
     --field: #11141a;
   }
 }
@@ -115,6 +119,9 @@ h2 {
   padding: 16px;
   cursor: pointer;
   background: var(--field);
+}
+.hint + .drop {
+  margin-top: 10px;
 }
 .drop:focus-within {
   border-color: var(--accent);
@@ -242,6 +249,11 @@ textarea:focus {
 .banner.err {
   background: var(--err-bg);
   color: var(--err);
+}
+.banner.warn {
+  background: var(--warn-bg);
+  color: var(--warn);
+  margin: 14px 0 0;
 }
 .note {
   color: var(--muted);

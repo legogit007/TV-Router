@@ -89,6 +89,12 @@
     </plurals>
     <string name="country_psk_missing_single">No preshared key.</string>
     <string name="country_psk_howto">To add one, make a key on your server with wg genpsk, and add it as PresharedKey to this TV’s peer there and to the matching config here. Use a different key for each server.</string>
+    <string name="country_socks5">SOCKS5: not encrypted.</string>
+    <plurals name="country_socks5_some">
+        <item quantity="one">SOCKS5 on %1$d of %2$d configs: not encrypted.</item>
+        <item quantity="other">SOCKS5 on %1$d of %2$d configs: not encrypted.</item>
+    </plurals>
+    <string name="socks5_warning">SOCKS5 isn’t encrypted. Your internet provider, and anyone else between the TV and the proxy, can see which sites you use and anything an app doesn’t encrypt itself. The proxy’s username and password are sent readable too.</string>
     <string name="country_quantum_caveat">Quantum-resistant here means every config has a preshared key. That holds only if the key reached you safely.</string>
 
     <!-- Speed test -->
@@ -144,7 +150,7 @@
     </plurals>
     <string name="get_started_intro">Three steps to route your apps through other countries.</string>
     <string name="step_country">1. Add a country</string>
-    <string name="step_country_todo">Send a WireGuard config from your phone</string>
+    <string name="step_country_todo">Send a config file or proxy link from your phone</string>
     <string name="step_country_done">Done · %1$s</string>
     <string name="step_app">2. Give an app a country</string>
     <string name="step_app_todo_add">Add an app, then choose its country</string>
@@ -235,14 +241,14 @@
     <string name="country_not_responding">Not responding · its server doesn’t answer</string>
     <string name="country_routing_off">Ready</string>
     <string name="add_country">Add a country</string>
-    <string name="add_country_hint">Send its WireGuard file from your phone</string>
+    <string name="add_country_hint">Send its config file or link from your phone</string>
     <string name="countries_about">The countries your apps can connect through.</string>
     <string name="countries_in_use">In use</string>
     <string name="countries_not_used">Not used</string>
     <string name="country_used_by">Used by %1$s</string>
     <string name="tools">Tools</string>
     <string name="countries_howto_title">Add a country from a computer</string>
-    <string name="countries_howto">Download a WireGuard config, name it with the two-letter country code (for example IN.conf), and run this on your computer:</string>
+    <string name="countries_howto">Save a WireGuard config or a proxy link as a file named with the two-letter country code (for example IN.conf), and run this on your computer:</string>
     <!-- A shell command: the "-" characters must stay plain hyphens. -->
     <string name="countries_howto_cmd" tools:ignore="TypographyDashes,TypographyQuotes">adb shell \'content write --uri content://%1$s/IN\' &lt; IN.conf</string>
     <string name="countries_howto_after">Then delete the .conf file from your computer.</string>
@@ -287,9 +293,9 @@
     <string name="phone_connected">✓ Phone %1$s has the page open</string>
     <string name="phone_step1_title">1. Scan the code with your phone’s camera</string>
     <string name="phone_step1">The phone must be on the same Wi-Fi as the TV. Or type this address in its browser:</string>
-    <string name="phone_step2_title">2. Choose the file and the country</string>
-    <string name="phone_step2">Pick the WireGuard .conf file, check the country and tap Send to TV. Then choose Import here; nothing is saved before that.</string>
-    <string name="phone_encrypted">The page is a plain web page on your home network, so there’s no certificate warning; the file is encrypted on the phone before it is sent.</string>
+    <string name="phone_step2_title">2. Choose a file or link, and the country</string>
+    <string name="phone_step2">Pick the .conf file or paste a proxy link, check the country and tap Send to TV. Then choose Import here; nothing is saved before that.</string>
+    <string name="phone_encrypted">The page is a plain web page on your home network, so there’s no certificate warning; what you send is encrypted on the phone first.</string>
     <string name="phone_trouble">Page won’t open? Turn off any VPN on the phone (or allow local network connections in it) and check the phone isn’t on a guest Wi-Fi.</string>
     <string name="phone_time_left">Closes in %1$d:%2$02d, or when you press Back</string>
     <string name="phone_stop">Stop</string>
@@ -304,6 +310,7 @@
     </plurals>
     <string name="phone_confirm_psk_yes">Preshared key: yes</string>
     <string name="phone_confirm_psk_no">Preshared key: no</string>
+    <string name="phone_confirm_shadowsocks">Shadowsocks proxy: traffic is encrypted to the proxy server.</string>
     <string name="phone_replace">Replace it</string>
     <string name="phone_add_spare">Add as a spare</string>
     <plurals name="phone_spare_count">
@@ -311,7 +318,7 @@
         <item quantity="other">%1$d spares so far</item>
     </plurals>
     <string name="phone_spare_added">Added a spare %1$s config. Send another from the phone, or press Back.</string>
-    <string name="phone_confirm_check">Only import a file you just sent yourself.</string>
+    <string name="phone_confirm_check">Only import what you just sent yourself.</string>
     <string name="phone_reject">Don’t import</string>
     <string name="phone_accept">Import</string>
     <string name="phone_no_lan">Connect the TV to Wi-Fi or Ethernet first. Sending from a phone only works on your home network.</string>
@@ -431,7 +438,7 @@
     <string name="backup_encrypted">Your passphrase is encrypted on the phone before it is sent. The TV encrypts the backup with it (age, scrypt), so the file is never readable without the passphrase. Nobody can recover a lost passphrase.</string>
     <string name="backup_ask_title">A phone asked for a backup</string>
     <string name="backup_ask_code">Check the phone shows this code:</string>
-    <string name="backup_ask_check">The backup holds your WireGuard keys. Allow it only if you asked for it on your phone and the codes match.</string>
+    <string name="backup_ask_check">The backup holds your VPN keys and proxy passwords. Allow it only if you asked for it on your phone and the codes match.</string>
     <string name="backup_allow">Allow</string>
     <string name="backup_dont_allow">Don’t allow</string>
     <string name="backup_working">Working… this takes a few seconds.</string>
@@ -445,6 +452,7 @@
         <item quantity="one">%1$d app, %2$d with a country.</item>
         <item quantity="other">%1$d apps, %2$d with a country.</item>
     </plurals>
+    <string name="restore_socks5">SOCKS5 proxies in this backup: %1$s.</string>
     <string name="restore_replaces">Restoring replaces all countries, keys, apps and settings on this TV.</string>
     <string name="restore_do">Restore</string>
     <string name="restore_dont">Don’t restore</string>
@@ -453,9 +461,9 @@
     <string name="restore_failed">Couldn’t restore: %1$s. The TV kept its previous setup.</string>
     <string name="restore_failed_partly">Couldn’t restore everything: %1$s. Check your countries and apps.</string>
     <string name="restore_not_done">Not restored. Nothing changed.</string>
-    <string name="phone_send_info">Shows a QR code. Open it on a phone on the same Wi-Fi and send a WireGuard config. Nothing is saved until you choose Import on the TV.</string>
+    <string name="phone_send_info">Shows a QR code. Open it on a phone on the same Wi-Fi and send a WireGuard or AmneziaWG config, or a Shadowsocks or SOCKS5 link. Nothing is saved until you choose Import on the TV.</string>
     <string name="speed_test_info">Downloads 10 MB through each country, one at a time. The result shows under the country.</string>
-    <string name="routing_status_info">Writes each country’s handshake, traffic and dropped packets to the log below.</string>
+    <string name="routing_status_info">Writes each country’s last handshake (a proxy’s last answer), traffic and dropped packets to the log below.</string>
     <string name="check_exit_ips_info">Connects to each country on its own and writes the address websites see, and how long it took, to the log below.</string>
     <string name="privacy_location_info">With Location on, apps can find where the TV really is, whatever country they connect through. Select to change it.</string>
     <string name="privacy_tz_info">Apps can read the TV’s time zone. If it isn’t in one of your routed countries, it gives away where you are. Select to change it.</string>

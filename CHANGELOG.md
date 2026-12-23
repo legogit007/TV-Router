@@ -14,13 +14,23 @@ how things work.
   one. Most of its settings need a server that uses the same ones. The accepted
   settings are in [docs/interfaces.md](docs/interfaces.md#amneziawg-settings).
   Plain WireGuard configs run as before.
+- Shadowsocks (`ss://`) and SOCKS5 (`socks5://`) proxy links. A country, or a
+  spare, can use one instead of a config file: paste it on the phone page, or
+  import it over adb. Shadowsocks encrypts the traffic to the proxy server.
+  **SOCKS5 isn't encrypted**, and TV Router says so when you add one. If a
+  proxy stops answering, its apps get no network or move to a spare, as with
+  WireGuard. What works and what doesn't is in
+  [docs/interfaces.md](docs/interfaces.md#proxy-links-input).
 
 ### Changed
 - AmneziaWG settings in a config you already imported were ignored and are now
   used. If such a country stops connecting because its server is a plain
   WireGuard one, import the server's WireGuard config instead.
-- [PRIVACY.md](PRIVACY.md) and the licences in the app cover AmneziaWG. What
-  TV Router stores and sends is the same.
+- [PRIVACY.md](PRIVACY.md) and the licences in the app cover AmneziaWG and
+  proxies. For WireGuard and AmneziaWG countries, what TV Router stores and sends
+  is the same. A proxy country's DNS lookups go to Cloudflare's `1.1.1.1` through
+  the proxy, which is also asked now and then whether the proxy still works.
+- A backup that holds a proxy link can't be restored by an older TV Router.
 
 ## [0.23.1] - 2026-12-22
 

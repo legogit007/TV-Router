@@ -1,7 +1,7 @@
 # Send from phone: design and threat model
 
-Send from phone moves a WireGuard or AmneziaWG config from a phone to the TV over the home
-network, without a companion app and without typing a key on a remote. The
+Send from phone moves a WireGuard or AmneziaWG config, or a proxy link, from a phone to the TV over
+the home network, without a companion app and without typing a key on a remote. The
 config is encrypted on the phone before it leaves, and nothing is stored until
 someone confirms on the TV.
 
@@ -11,13 +11,16 @@ someone confirms on the TV.
    on the TV's own Wi-Fi or Ethernet address and shows a QR code, the address,
    two steps and a countdown. The TV shows when a phone has opened the page.
 2. On the phone, scanning the QR code opens a page in the browser. You pick or
-   paste a WireGuard or AmneziaWG `.conf` file. The page checks that it looks like a
-   WireGuard config, suggests a country from a two-letter code in the file
+   paste a WireGuard or AmneziaWG `.conf` file, or a Shadowsocks (`ss://`) or
+   SOCKS5 (`socks5://`) link. The page checks that it looks like one, shows a link's
+   server but not its username, password or name, warns that SOCKS5 isn't
+   encrypted, suggests a country from a two-letter code in the file
    name (`IN` in `tv-IN-12.conf`), and lists the countries already on the TV.
    **Send to TV** encrypts the country and config on the phone and sends only
    the encrypted blob.
 3. The TV shows the country, the server endpoint, the interface address and
-   whether the config has a preshared key, with focus on **Don't import**. Only **Import** stores it. For a
+   whether the config has a preshared key. For a proxy it shows the server, and for
+   SOCKS5 the same warning. Focus is on **Don't import**. Only **Import** stores it. For a
    country the TV already has, the choices are **Replace it** and **Add as a
    spare**. The phone shows the outcome as soon as you answer.
 4. The server stops when you leave the screen or the app, after 10 minutes,
@@ -97,7 +100,7 @@ same key is on the server. The confirmation shows **Preshared key: yes** or
 
 ## Threat model
 
-Assets: the WireGuard **private key** in the config, and the **integrity of
+Assets: the WireGuard **private key** in the config or the **password** in a proxy link, and the **integrity of
 routing** (a planted config would send apps through someone else's server).
 
 | Attacker | Outcome |
@@ -107,7 +110,7 @@ routing** (a planted config would send apps through someone else's server).
 | Another device on the network, guessing | Needs the 128-bit code. Ten bad requests end the session. |
 | A listener who copies the code and sends its own config | Possible, because the code and the page's public key cross the network. The TV shows the sender's address, the country, the server and the tunnel address, and stores nothing without **Import**. Only import a file you just sent. |
 | A website open on the phone (CSRF, DNS rebinding) | Needs the code. `Host` must equal the TV's `ip:port`, and a foreign `Origin` or `Sec-Fetch-Site` is refused. |
-| An active man-in-the-middle on the network (ARP spoofing, a compromised router) while you send | **Not prevented.** It can serve a changed page that sends the file elsewhere, and a changed page can also leave out the check that compares its key's hash with `#h=`, because that check is part of the page it serves over plain HTTP. So the key check only catches an attacker that swaps the key and leaves the script alone. What limits this attack: the window is 10 minutes while you watch, and the TV's confirmation shows the endpoint, address and sender, so a config swapped for another can be spotted before **Import**. Nothing on the TV can tell if the file was also copied. If you suspect this, revoke the WireGuard key where it was created. |
+| An active man-in-the-middle on the network (ARP spoofing, a compromised router) while you send | **Not prevented.** It can serve a changed page that sends the file elsewhere, and a changed page can also leave out the check that compares its key's hash with `#h=`, because that check is part of the page it serves over plain HTTP. So the key check only catches an attacker that swaps the key and leaves the script alone. What limits this attack: the window is 10 minutes while you watch, and the TV's confirmation shows the endpoint, address and sender, so a config swapped for another can be spotted before **Import**. Nothing on the TV can tell if the file was also copied. If you suspect this, revoke the WireGuard key where it was created, or change the proxy's password. |
 | Someone who can see the TV screen | Gets the code and the key hash, but still needs **Import** on the TV. |
 | Another app on the TV | Can connect like a LAN device, with the same code requirement. Can't read the config store, which is app-private and encrypted with a Keystore key. |
 
@@ -115,8 +118,8 @@ Residual risks:
 
 - Between upload and **Import**, the config is in plain text in the app's
   memory, as with an adb import.
-- The phone keeps the `.conf` file it downloaded; the page reminds you to
-  delete it.
+- The phone keeps the `.conf` file it downloaded, or the link where you copied it
+  from; the page reminds you to delete it.
 
 ## Implementation
 
@@ -131,7 +134,7 @@ would be new attack surface.
 | Bind | One private IPv4 LAN address and a random port, taken from the active non-VPN Wi-Fi or Ethernet network |
 | Lifetime | 10 minutes, or until the screen or app is left, 10 bad requests, or 2 minutes after the 10th config |
 | Limits | Body 64 KiB, headers 8 KiB, 4 concurrent connections, header timeout 10 s, read and write 30 s, idle 30 s |
-| Parsing | Multipart read in memory, never to temporary files; country `^[A-Z]{2}$`; config checked by the same parser as the adb import; errors never contain key text |
+| Parsing | Multipart read in memory, never to temporary files; country `^[A-Z]{2}$`; config or link checked by the same parser as the adb import; errors never contain key text |
 | Headers | `Content-Security-Policy: default-src 'none'; style-src 'sha256-…'; script-src 'sha256-…' 'sha256-…'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`, `Referrer-Policy: same-origin`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` |
 | Same-origin check | `Origin` must be absent, `http://<ip:port>`, or `null` together with `Sec-Fetch-Site: same-origin`. `Sec-Fetch-Site`, when present, must be `same-origin` (`none` only for opening the page). `Referrer-Policy: same-origin` keeps browsers from sending `Origin: null` on uploads |
 | Endpoints | `/<code>`: the page (GET) and upload (POST). `/<code>/status?id=N`: GET, JSON `waiting`, `imported`, `declined` or `failed` |
@@ -151,7 +154,7 @@ The QR code is drawn with [ZXing](https://github.com/zxing/zxing) core.
 *Countries › Back up with phone* opens the same kind of session in backup
 mode: the same server, code, session key, limits and checks, with a page that
 makes a backup or restores one. The backup holds every country's configs (the
-WireGuard private keys), the apps and their countries, the per-app blocking
+WireGuard private keys) and proxy links, the apps and their countries, the per-app blocking
 levels, the allowed sites and the settings (your proxycheck.io key for the
 location check is left out). It's JSON with a format name and
 version; the TV encrypts it, so the plain backup never leaves the TV.
@@ -193,10 +196,12 @@ strictly (format and version, unknown fields refused, every config through the
 config parser, country codes, at most 1 + 4 configs per country, app and site
 names, blocking levels 0 to 2, known setting names only, 1 MiB at most), then
 shows what it holds: when and with which version it was made, countries and
-config counts, apps and routes. No key material is shown. Nothing changes
+config counts, which countries have a SOCKS5 link (with the warning that it isn't
+encrypted), apps and routes. No key material is shown. Nothing changes
 before **Restore** (focus on **Don't restore**). Restore replaces everything:
 countries not in the backup are removed, and routing restarts if it's on.
 If writing fails part way, the TV writes its previous setup back.
+A TV Router too old to know proxy links refuses a backup that holds one.
 Five wrong passphrases end the session.
 
 Threat model, beyond the table above:

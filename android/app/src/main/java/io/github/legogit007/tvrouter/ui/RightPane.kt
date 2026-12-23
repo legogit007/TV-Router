@@ -730,14 +730,18 @@ internal fun RightPane(
             // The adb route is the empty state's how-to; once a country exists
             // it moves to Diagnostics › How it works.
             if (state.countries.isEmpty()) addCountryHowTo()
-            // Both lines are said once, not on every row; the caveat comes first
+            // These lines are said once, not on every row; the caveat comes first
             // so the label is never read without it. Focus stops, as no control
             // comes after them: the D-pad couldn't scroll them into view otherwise.
-            if (state.countries.any { cc -> state.psk[cc]?.let { (with, total) -> total > 0 && with >= total } == true }) {
+            val pskLines = state.countries.mapNotNull(state::pskLine)
+            if (pskLines.any { it.resistant }) {
                 item { ReadableText(stringResource(R.string.country_quantum_caveat), reference = true) }
             }
-            if (state.countries.any { cc -> state.psk[cc]?.let { (with, total) -> total > 0 && with < total } == true }) {
+            if (pskLines.any { !it.resistant }) {
                 item { ReadableText(stringResource(R.string.country_psk_howto), reference = true) }
+            }
+            if (state.countries.any { cc -> state.proxies[cc].let { it != null && it.socks5 > 0 } }) {
+                item { ReadableText(stringResource(R.string.socks5_warning), reference = true) }
             }
         }
 
@@ -887,8 +891,7 @@ private fun CountryRow(cc: String, apps: List<UiApp>, state: UiState, stats: () 
 
         else -> base
     }
-    val (withPsk, total) = state.psk[cc] ?: (0 to 0)
-    val quantumLine = pskLine(withPsk, total)
+    val quantumLine = state.pskLine(cc)
     val withPskNote = if (quantumLine?.resistant == true) {
         stringResource(R.string.country_quantum_resistant, withSpares)
     } else {
@@ -938,6 +941,17 @@ private fun CountryRow(cc: String, apps: List<UiApp>, state: UiState, stats: () 
                                 quantumLine.missing,
                                 quantumLine.total
                             )
+                        },
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+                // What that means is under the list.
+                state.proxies[cc]?.takeIf { it.socks5 > 0 }?.let {
+                    Text(
+                        if (it.socks5 == it.total) {
+                            stringResource(R.string.country_socks5)
+                        } else {
+                            pluralStringResource(R.plurals.country_socks5_some, it.socks5, it.socks5, it.total)
                         },
                         style = MaterialTheme.typography.bodyMedium
                     )
@@ -1026,6 +1040,17 @@ internal data class PskLine(val resistant: Boolean, val missing: Int, val total:
 /** Null when the country has no configs. */
 internal fun pskLine(withPsk: Int, total: Int): PskLine? =
     if (total <= 0) null else PskLine(withPsk >= total, (total - withPsk).coerceAtLeast(0), total)
+
+/**
+ * The same with proxies beside them. A proxy can't have a preshared key, so it
+ * isn't one that misses it, but the country isn't quantum-resistant either.
+ */
+internal fun ConfigCount.pskLine(): PskLine? = pskLine(withPsk, keyed)?.takeUnless { it.resistant && proxies > 0 }
+
+private fun UiState.pskLine(cc: String): PskLine? {
+    val mixed = proxies[cc]
+    return if (mixed != null) mixed.pskLine() else psk[cc]?.let { (with, total) -> pskLine(with, total) }
+}
 
 /**
  * A country's location check: where each service places the exit IP, in

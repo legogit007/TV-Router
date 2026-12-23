@@ -1,6 +1,6 @@
 package tvroute
 
-// Exit-IP log: while routing runs, each WireGuard tunnel is asked every few
+// Exit-IP log: while routing runs, each country's tunnel is asked every few
 // minutes which public IP address it leaves from, so an app error can be
 // matched against the exit IP and country the tunnel had at that moment.
 //
@@ -184,6 +184,9 @@ func (r *Router) withExitStack(t *tunnel, timeout time.Duration, fn func(ctx con
 	// The exit-IP log and the location check take turns on a tunnel.
 	t.checkMu.Lock()
 	defer t.checkMu.Unlock()
+	if t.proxy != nil {
+		t.direct.endChecks()
+	}
 	pr, err := newExitProbe(t.addr4, mtu)
 	if err != nil {
 		return err
@@ -329,12 +332,12 @@ func (l *exitLog) add(e exitEntry) (prev string, changed bool) {
 	return prev, !seen || prev != e.IP
 }
 
-// checkAllExits checks every WireGuard tunnel once, one after another.
+// checkAllExits checks every country's tunnel once, one after another.
 func (r *Router) checkAllExits() {
 	r.mu.Lock()
 	var ts []*tunnel
 	for _, t := range r.tuns {
-		if t.dev != nil { // not the direct exit
+		if t.isCountry() { // not the direct exit
 			ts = append(ts, t)
 		}
 	}

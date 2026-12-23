@@ -77,10 +77,58 @@ for the first kind.
   match the server's. TV Router doesn't try plain WireGuard by itself.
 - Only `.conf` files are read, not Amnezia's `vpn://` keys.
 
-### Countries and spares
+## Proxy links (input)
+
+Instead of a config file, a country or a spare can be one proxy link, pasted on
+the phone page or in a text file. It's read by
+[`golib/internal/proxylink`](../golib/internal/proxylink/proxylink.go).
+
+| Link | Form |
+|---|---|
+| Shadowsocks | `ss://METHOD:PASSWORD@host:port`, with the part before `@` percent-encoded or in base64. A 2022 cipher and its key must be percent-encoded. |
+| SOCKS5 | `socks5://host:port` or `socks5://USER:PASSWORD@host:port`, percent-encoded, each at most 255 bytes. |
+
+- **Host and port** are both required. The host is an IP address (IPv6 in
+  brackets) or a name, which is looked up on the normal network.
+- **Shadowsocks ciphers:** `aes-128-gcm`, `aes-256-gcm`,
+  `chacha20-ietf-poly1305`, `2022-blake3-aes-128-gcm`, `2022-blake3-aes-256-gcm`
+  and `2022-blake3-chacha20-poly1305`. The 2022 ones take a base64 key of 16
+  bytes (`2022-blake3-aes-128-gcm`) or 32 bytes instead of a password; the two AES
+  ones also take several, `KEY:KEY`. They need the TV's clock to be right.
+  Older stream ciphers and `none` are refused, because they don't protect the
+  traffic.
+- A name after `#` is ignored. Shadowsocks plugins (`plugin=`) are refused, and so
+  are other links (`http://`, `vmess://` and the like).
+- Error messages never repeat any part of the link.
+
+**Encryption.** Shadowsocks encrypts the traffic to the proxy server. SOCKS5
+doesn't: your internet provider, and anyone else between the TV and the proxy, can
+see which sites you use, anything an app doesn't encrypt itself, and the proxy's
+username and password.
+
+**What a proxy country carries**
+
+| Traffic | What happens |
+|---|---|
+| TCP over IPv4 | Goes through the proxy |
+| DNS (UDP port 53) | Goes through the proxy as DNS over TCP, so it works on a proxy without UDP. The country's DNS server is `1.1.1.1` |
+| Other UDP, such as QUIC | Goes through the proxy if it carries UDP. Otherwise it's refused at once, and apps use TCP. The log says which |
+| IPv6 | Refused at once; the proxy server itself may have an IPv6 address |
+| Ping and other protocols | Dropped, as for every country |
+
+A proxy that doesn't answer is treated like a WireGuard server that doesn't: the
+country shows *Not responding*, its apps get no network, and it moves to a spare if
+it has one. The same goes for a proxy the TV's network has no way to, such as an
+IPv6 address on an IPv4 network, but not while the TV has no network at all.
+Nothing is sent around the proxy.
+
+When the TV moves to another network, open connections through a proxy end and
+apps connect again.
+
+## Countries and spares
 
 Each country is named by a two-letter code (`A`–`Z`, for example `IN`). A
-country holds one config and up to four spares, of either kind.
+country holds one config or proxy link and up to four spares, of any kind.
 
 ## Send from phone and Back up with phone (input and output)
 
@@ -103,8 +151,8 @@ All URIs start with `content://io.github.legogit007.tvrouter.import/`.
 
 | Path | `content write` (stdin) | `content read` | `content delete` |
 |---|---|---|---|
-| `CC` (country code) | Import or replace the country's config | — | Remove it (refused while an app uses it) |
-| `spare/CC` | Add a spare config | — | Remove all of the country's spares |
+| `CC` (country code) | Import or replace the country's config or proxy link | — | Remove it (refused while an app uses it) |
+| `spare/CC` | Add a spare config or proxy link | — | Remove all of the country's spares |
 | `lists` | Install a signed list bundle (`.tvrl`, up to 32 MiB) | — | — |
 | `status` | — | Routing status as JSON: `routing`, `router`, `blocking`, `exits` (exit-IP log), `routes`, `filteredHome`, `log`. No keys or configs. | — |
 | `candidates` | — | *Find new trackers* table as JSON (`on`, `dropped`, `hosts`) | Empty the table |
@@ -115,6 +163,12 @@ Example:
 ```bash
 adb shell 'content write --uri content://io.github.legogit007.tvrouter.import/IN' < IN.conf
 ```
+
+For a proxy, `IN.conf` is a text file with the link in it. The TV asks nothing
+before an adb import, so for a SOCKS5 link the warning that it isn't encrypted is
+written to the log and shown in *Countries*. In `status`, each country has a `kind`
+(`wireguard`, `amneziawg`, `shadowsocks` or `socks5`), and a proxy's
+`handshakeAgeSec` is the time since its last answer.
 
 Writes run in the background; the result appears in *Diagnostics › Log*, and
 list updates also show a notice on the TV. Full steps are in
@@ -157,7 +211,8 @@ go run ./cmd/listsign build -key FILE (-fetch | -own-only | -from DIR) [-own DIR
 **`exitcheck`** connects to each config in turn through a userspace stack
 (nothing on the computer is rerouted) and prints one line per config: entry
 address, exit IP, network, and whether public IP databases list the exit as
-hosting or proxy. Keys are never printed.
+hosting or proxy. Files with a proxy link work too. Keys and passwords are
+never printed.
 
 ```
 go run ./cmd/exitcheck IN.conf DE.conf ...

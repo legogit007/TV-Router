@@ -7,7 +7,8 @@
 //     → {"sealed":"<base64>"}: phoneCrypto.seal alone.
 //   {"mode":"page","scripts":["<js>",…],"key":"<b64url>","hash":"#h=…",
 //    "backup":false,"crypto":true,"cc":"GB","conf":"…","pass":"…"}
-//     → {"sealed","error","code"}: the page filled in and submitted.
+//     → {"sealed","error","code","title","sub","warn"}: the page filled in and
+//     submitted, with what it said about the config.
 import { webcrypto } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
@@ -171,7 +172,10 @@ if (req.mode === 'bundle') {
     JSON.stringify({
       sealed: posted ? posted.sealed || '' : '',
       error: errEl ? errEl.textContent : '',
-      code: byId['res-code'] ? byId['res-code'].textContent : ''
+      code: byId['res-code'] ? byId['res-code'].textContent : '',
+      title: byId['file-title'] ? byId['file-title'].textContent : '',
+      sub: byId['file-sub'] ? byId['file-sub'].textContent : '',
+      warn: byId['socks-warn'] && !byId['socks-warn'].hidden ? 'shown' : ''
     })
   );
 }

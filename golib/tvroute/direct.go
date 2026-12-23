@@ -76,23 +76,30 @@ const (
 	// and memory; a TV app uses a few dozen.
 	maxDirectConns = 1024
 
-	directDialWait  = 10 * time.Second
 	directUDPIdle   = 60 * time.Second
 	directDNSIdle   = 10 * time.Second
 	directTCPQueued = 512 // TCP handshakes in progress (tcp.NewForwarder maxInFlight)
 	directUDPBuf    = 65535
 )
 
-// directOpts holds what the tests replace; SetDirect uses the defaults.
+// directDialWait bounds one dial. A variable so tests can run quickly.
+var directDialWait = 10 * time.Second
+
+// directOpts holds what the tests replace, and what a proxy country
+// (proxy.go) sets; SetDirect uses the defaults.
 type directOpts struct {
+	name    string // for the log
 	dnsPort uint16
 	allow   func(netip.Addr) bool
 	dial    func(ctx context.Context, network, address string) (net.Conn, error)
+	// passErrors resets the app's connection when the other side broke, so
+	// a cut-off download doesn't look finished.
+	passErrors bool
 }
 
 func defaultDirectOpts() directOpts {
 	var d net.Dialer // Go's default TCP keep-alive (15 s)
-	return directOpts{dnsPort: 53, allow: isPublic, dial: d.DialContext}
+	return directOpts{name: DirectExit, dnsPort: 53, allow: isPublic, dial: d.DialContext}
 }
 
 // notInternet lists IPv4 ranges that netip's IsGlobalUnicast/IsPrivate
@@ -429,8 +436,28 @@ func (d *directNet) onTCP(req *tcp.ForwarderRequest) {
 		}
 		req.Complete(false)
 		ep.SocketOptions().SetKeepAlive(true) // notices an app that went away
-		d.splice(gonet.NewTCPConn(&wq, ep), out)
+		var broke func()
+		if d.opts.passErrors {
+			broke = func() { ep.SocketOptions().SetLinger(tcpip.LingerOption{Enabled: true}) } // RST on close
+		}
+		d.splice(gonet.NewTCPConn(&wq, ep), out, broke)
 	}()
+}
+
+// endChecks drops what is left of earlier exit checks' connections. A check
+// goes away without closing them properly, and this stack would still hold
+// them when the next checks use the same few ports again.
+func (d *directNet) endChecks() {
+	for _, e := range d.st.RegisteredEndpoints() {
+		ep, ok := e.(*tcp.Endpoint)
+		if !ok {
+			continue
+		}
+		info, ok := ep.Info().(*stack.TransportEndpointInfo)
+		if ok && info.ID.RemotePort >= exitPortFirst && info.ID.RemotePort <= exitPortLast {
+			ep.Abort()
+		}
+	}
 }
 
 // maxDialErrorsLogged: the first few failures say why; more only add noise.
@@ -438,12 +465,13 @@ const maxDialErrorsLogged = 10
 
 func (d *directNet) dialError(network string, dst netip.AddrPort, err error) {
 	if n := d.dialFailed.Add(1); n <= maxDialErrorsLogged && d.logf != nil && d.ctx.Err() == nil {
-		d.logf("[%s] %s %s failed %d/%d: %v", DirectExit, network, dst, n, maxDialErrorsLogged, err)
+		d.logf("[%s] %s %s failed %d/%d: %v", d.opts.name, network, dst, n, maxDialErrorsLogged, err)
 	}
 }
 
-// splice copies both ways until both directions have ended.
-func (d *directNet) splice(in, out net.Conn) {
+// splice copies both ways until both directions have ended. broke, if set, is
+// called before in is closed because out failed.
+func (d *directNet) splice(in, out net.Conn, broke func()) {
 	if !d.track(in) {
 		_ = out.Close()
 		return
@@ -456,15 +484,20 @@ func (d *directNet) splice(in, out net.Conn) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		copyHalf(out, in)
+		copyHalf(out, in, nil)
 	}()
-	copyHalf(in, out)
+	copyHalf(in, out, broke)
 	<-done
 }
 
-// copyHalf copies src to dst, then passes the end of the stream on (FIN).
-func copyHalf(dst, src net.Conn) {
-	_, _ = io.Copy(dst, src)
+// copyHalf copies src to dst, then passes the end of the stream on (FIN), or
+// calls broke, if set, and closes dst when it ended with an error.
+func copyHalf(dst, src net.Conn, broke func()) {
+	if _, err := io.Copy(dst, src); err != nil && broke != nil {
+		broke()
+		_ = dst.Close()
+		return
+	}
 	if c, ok := dst.(interface{ CloseWrite() error }); ok {
 		_ = c.CloseWrite()
 	} else {
@@ -496,7 +529,10 @@ func (d *directNet) onUDP(req *udp.ForwarderRequest) bool {
 	go func() {
 		defer d.flows.Done()
 		defer d.release()
-		out, err := d.opts.dial(d.ctx, "udp", dst.String())
+		// A proxy may never answer. The limit is the dial's, not the flow's.
+		ctx, cancel := context.WithTimeout(d.ctx, directDialWait)
+		out, err := d.opts.dial(ctx, "udp", dst.String())
+		cancel()
 		if err != nil {
 			d.dialError("udp", dst, err)
 			_ = in.Close()
