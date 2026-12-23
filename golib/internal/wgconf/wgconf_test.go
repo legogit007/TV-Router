@@ -149,7 +149,7 @@ func TestParseRejects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.MTU != 1280 || len(cfg.Addresses) != 2 || cfg.Peers[0].Keepalive != 0 || cfg.Peers[0].PresharedKeyHex == "" {
+	if cfg.MTU != 1280 || len(cfg.Addresses) != 2 || cfg.Peers[0].Keepalive != (span{}) || cfg.Peers[0].PresharedKeyHex == "" {
 		t.Fatalf("%+v", cfg)
 	}
 }

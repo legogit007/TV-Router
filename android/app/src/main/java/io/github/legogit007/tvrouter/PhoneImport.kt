@@ -26,6 +26,8 @@ class PendingConfig(
     val spares: Int,
     /** The config has a preshared key for every peer (the Go summary's "psk"). */
     val psk: Boolean,
+    /** What kind of config it is (the summary's "kind", as Tvroute.configKind). */
+    val kind: String,
     /** Plaintext config. Never logged or shown; cleared from state after the decision. */
     val text: String
 )
@@ -123,6 +125,7 @@ class PhoneImport(
                     replaces = replaces,
                     spares = if (replaces) store.spareCount(cc) else 0,
                     psk = s.optBoolean("psk", false),
+                    kind = s.optString("kind"),
                     text = confText
                 )
                 pending = p

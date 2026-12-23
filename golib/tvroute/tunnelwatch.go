@@ -1,6 +1,6 @@
 package tvroute
 
-// Tunnel watch: notices a WireGuard country that stopped answering.
+// Tunnel watch: notices a country that stopped answering.
 //
 // A tunnel that once completed a handshake can't be called connected for
 // good: its server may go away later. This watch notices that and logs it.
@@ -20,14 +20,21 @@ package tvroute
 // again, and NotResponding in StatusJSON. WireGuard keeps retrying by itself
 // whenever the apps send. A silent country's server name is also looked up
 // again, and it can move to a spare config (spares.go).
+//
+// An AmneziaWG config can set other times: keyLife then replaces the 180 s.
+// notRespondingAfter stays: that long without an answer is silence,
+// however often the config retries.
+//
+// A proxy country follows the same rule with the proxy's last answer as its
+// handshake and proxyKeyLife as its keyLife.
 
 import (
+	"cmp"
 	"time"
 
+	"github.com/legogit007/tv-router/golib/internal/wgconf"
 	"golang.zx2c4.com/wireguard/device"
 )
-
-const rejectAfterSec = int64(device.RejectAfterTime / time.Second)
 
 // Package variables so tests can run the watch quickly.
 var (
@@ -37,6 +44,7 @@ var (
 
 // tunnelHealth follows one tunnel between samples. Used by one goroutine.
 type tunnelHealth struct {
+	keyLife    time.Duration // how long a handshake is good for (keyLife); 0 for WireGuard's 180 s
 	lastTx     int64
 	trying     time.Time // first sample that sent without a fresh handshake; zero if none
 	down       bool
@@ -44,12 +52,23 @@ type tunnelHealth struct {
 	lastLookup time.Time // last server-name lookup while down (spares.go); zero if none
 }
 
+// keyLife is how long after a handshake a sending tunnel may go without
+// another before that counts as silence. Keys that live longer than usual
+// don't extend it: a sending tunnel handshakes again after RekeyAfterTime,
+// and the margin of 60 s is WireGuard's own (120 s and 180 s). Keys too
+// short-lived to answer in don't make a tunnel silent.
+func keyLife(cfg *wgconf.Config) time.Duration {
+	life := cmp.Or(cfg.RejectAfter(), device.RejectAfterTime)
+	life = min(life, max(device.RejectAfterTime, cfg.RekeyAfter()+time.Minute))
+	return max(life, notRespondingAfter)
+}
+
 // update takes one sample (handshake age in seconds, -1 for none; bytes sent)
 // and reports whether down changed.
 func (h *tunnelHealth) update(now time.Time, hsAge, tx int64) (changed bool) {
 	sent := tx > h.lastTx
 	h.lastTx = tx
-	if hsAge >= 0 && hsAge < rejectAfterSec {
+	if hsAge >= 0 && time.Duration(hsAge)*time.Second < cmp.Or(h.keyLife, device.RejectAfterTime) {
 		h.trying = time.Time{}
 		h.lastLookup = time.Time{}
 		if h.down {
@@ -69,7 +88,7 @@ func (h *tunnelHealth) update(now time.Time, hsAge, tx int64) (changed bool) {
 	return false
 }
 
-// watchTunnels samples every WireGuard tunnel until stop is closed.
+// watchTunnels samples every country's tunnel until stop is closed.
 func (r *Router) watchTunnels(stop <-chan struct{}) {
 	defer r.wg.Done()
 	defer func() {
@@ -89,7 +108,7 @@ func (r *Router) watchTunnels(stop <-chan struct{}) {
 		r.mu.Lock()
 		tuns := make([]*tunnel, 0, len(r.tuns))
 		for _, t := range r.tuns {
-			if t.dev != nil { // the direct exit has no WireGuard peer
+			if t.isCountry() { // the direct exit has no server to watch
 				tuns = append(tuns, t)
 			}
 		}
@@ -100,14 +119,26 @@ func (r *Router) watchTunnels(stop <-chan struct{}) {
 			seen[t] = true
 			h := health[t]
 			if h == nil {
-				h = &tunnelHealth{}
+				h = &tunnelHealth{keyLife: proxyKeyLife}
+				if t.proxy == nil {
+					h.keyLife = keyLife(t.cfg)
+				}
 				health[t] = h
 			}
-			hs, _, tx := deviceStats(t.dev)
+			hs, _, tx := t.stats()
 			if h.update(now, hs, tx) {
 				t.notResponding.Store(h.down)
 				if h.down {
-					r.logf("[%s] not responding: sent for %d s with no WireGuard handshake reply", t.country, int(now.Sub(h.trying).Seconds()))
+					missing, hint := "WireGuard handshake reply", ""
+					if t.proxy != nil {
+						missing = "answer from the proxy"
+						if hint = t.proxy.Hint(); hint != "" {
+							hint = "; " + hint
+						}
+					} else if t.cfg.MustMatchServer() {
+						hint = "; its S1 to S4, H1 to H4, HeaderProtectionKey and RandomTrailers settings must match the server's"
+					}
+					r.logf("[%s] not responding: sent for %d s with no %s%s", t.country, int(now.Sub(h.trying).Seconds()), missing, hint)
 				} else {
 					r.logf("[%s] responding again", t.country)
 				}

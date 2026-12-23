@@ -76,23 +76,31 @@ const (
 	// and memory; a TV app uses a few dozen.
 	maxDirectConns = 1024
 
-	directDialWait  = 10 * time.Second
 	directUDPIdle   = 60 * time.Second
 	directDNSIdle   = 10 * time.Second
+	directQueue     = 512 // packets from the stack that the router hasn't taken yet
 	directTCPQueued = 512 // TCP handshakes in progress (tcp.NewForwarder maxInFlight)
 	directUDPBuf    = 65535
 )
 
-// directOpts holds what the tests replace; SetDirect uses the defaults.
+// directDialWait bounds one dial. A variable so tests can run quickly.
+var directDialWait = 10 * time.Second
+
+// directOpts holds what the tests replace, and what a proxy country
+// (proxy.go) sets; SetDirect uses the defaults.
 type directOpts struct {
+	name    string // for the log
 	dnsPort uint16
 	allow   func(netip.Addr) bool
 	dial    func(ctx context.Context, network, address string) (net.Conn, error)
+	// passErrors resets the app's connection when the other side broke, so
+	// a cut-off download doesn't look finished.
+	passErrors bool
 }
 
 func defaultDirectOpts() directOpts {
 	var d net.Dialer // Go's default TCP keep-alive (15 s)
-	return directOpts{dnsPort: 53, allow: isPublic, dial: d.DialContext}
+	return directOpts{name: DirectExit, dnsPort: 53, allow: isPublic, dial: d.DialContext}
 }
 
 // notInternet lists IPv4 ranges that netip's IsGlobalUnicast/IsPrivate
@@ -236,14 +244,38 @@ func joinAddrs(as []netip.Addr) string {
 	return strings.Join(s, ", ")
 }
 
+// directLink is the stack's link. gVisor's own channel link drops what its
+// queue can't hold, and TCP takes many seconds to recover from the hundreds of
+// packets a fast download can lose that way when the router falls behind.
+// This one has the stack wait. Nothing the router does with a packet waits
+// for the stack, so the queue always moves on.
+type directLink struct {
+	*channel.Endpoint // its queue isn't used
+	out               chan *stack.PacketBuffer
+	done              <-chan struct{} // closed when the exit closes: nothing waits any more
+}
+
+func (l *directLink) WritePackets(pkts stack.PacketBufferList) (int, tcpip.Error) {
+	for i, pkt := range pkts.AsSlice() {
+		p := pkt.Clone()
+		select {
+		case l.out <- p:
+		case <-l.done:
+			p.DecRef()
+			return i, &tcpip.ErrClosedForSend{}
+		}
+	}
+	return pkts.Len(), nil
+}
+
 // directNet is one direct exit: a gVisor stack fed from the tunnel's pipe.
 type directNet struct {
 	st     *stack.Stack
-	ep     *channel.Endpoint
+	ep     *directLink
 	pipe   *pipeTUN
 	opts   directOpts
 	dns    atomic.Pointer[[]netip.Addr]
-	ctx    context.Context // cancelled by close: ends dials and the pumps
+	ctx    context.Context // cancelled by close: ends dials, the pumps and waits for the queue
 	cancel context.CancelFunc
 	pumps  sync.WaitGroup // the two packet pumps
 	flows  sync.WaitGroup // one per open connection
@@ -264,10 +296,11 @@ func newDirectNet(p *pipeTUN, dns []netip.Addr, opts directOpts, logf func(strin
 		NetworkProtocols:   []stack.NetworkProtocolFactory{ipv4.NewProtocol, ipv6.NewProtocol},
 		TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol, udp.NewProtocol},
 	})
-	ep := channel.New(512, directMTU, "")
+	ctx, cancel := context.WithCancel(context.Background())
+	ep := &directLink{Endpoint: channel.New(0, directMTU, ""), out: make(chan *stack.PacketBuffer, directQueue), done: ctx.Done()}
 	fail := func(step string, e tcpip.Error) (*directNet, error) {
+		cancel()
 		st.Close()
-		ep.Close()
 		st.Wait()
 		return nil, fmt.Errorf("direct exit: %s: %s", step, e)
 	}
@@ -291,7 +324,6 @@ func newDirectNet(p *pipeTUN, dns []netip.Addr, opts directOpts, logf func(strin
 		return fail("TCP SACK", e)
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
 	d := &directNet{st: st, ep: ep, pipe: p, opts: opts, ctx: ctx, cancel: cancel, conns: map[io.Closer]struct{}{}, logf: logf}
 	d.setDNS(dns)
 	st.SetTransportProtocolHandler(tcp.ProtocolNumber, tcp.NewForwarder(st, 0, directTCPQueued, d.onTCP).HandlePacket)
@@ -332,9 +364,11 @@ func (d *directNet) toStack() {
 func (d *directNet) fromStack() {
 	defer d.pumps.Done()
 	for {
-		pkb := d.ep.ReadContext(d.ctx)
-		if pkb == nil {
-			return // closed
+		var pkb *stack.PacketBuffer
+		select {
+		case pkb = <-d.ep.out:
+		case <-d.ctx.Done():
+			return
 		}
 		v := pkb.ToView()
 		b := slices.Clone(v.AsSlice())
@@ -367,17 +401,28 @@ func (d *directNet) dest(addr tcpip.Address, port uint16) (netip.AddrPort, bool)
 	return netip.AddrPort{}, false
 }
 
-// reserve counts a new connection, or refuses it at the limit.
+// reserve counts a new connection, or refuses it at the limit or once closing.
+// Counting under mu means close, which sets closed under it, waits for every
+// connection that got in. Each one ends with release.
 func (d *directNet) reserve() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closed {
+		return false
+	}
 	if d.active.Add(1) > maxDirectConns {
 		d.active.Add(-1)
 		d.refused.Add(1)
 		return false
 	}
+	d.flows.Add(1)
 	return true
 }
 
-func (d *directNet) release() { d.active.Add(-1) }
+func (d *directNet) release() {
+	d.active.Add(-1)
+	d.flows.Done()
+}
 
 // track registers c to be closed by close; false (and c closed) once closing.
 func (d *directNet) track(c io.Closer) bool {
@@ -405,9 +450,7 @@ func (d *directNet) onTCP(req *tcp.ForwarderRequest) {
 		req.Complete(true) // RST: what a closed port looks like
 		return
 	}
-	d.flows.Add(1)
 	go func() {
-		defer d.flows.Done()
 		defer d.release()
 		// The app's SYN is answered only once the server accepted, so a
 		// refused or unreachable server looks the same to the app.
@@ -429,8 +472,28 @@ func (d *directNet) onTCP(req *tcp.ForwarderRequest) {
 		}
 		req.Complete(false)
 		ep.SocketOptions().SetKeepAlive(true) // notices an app that went away
-		d.splice(gonet.NewTCPConn(&wq, ep), out)
+		var broke func()
+		if d.opts.passErrors {
+			broke = func() { ep.SocketOptions().SetLinger(tcpip.LingerOption{Enabled: true}) } // RST on close
+		}
+		d.splice(gonet.NewTCPConn(&wq, ep), out, broke)
 	}()
+}
+
+// endChecks drops what is left of earlier exit checks' connections. A check
+// goes away without closing them properly, and this stack would still hold
+// them when the next checks use the same few ports again.
+func (d *directNet) endChecks() {
+	for _, e := range d.st.RegisteredEndpoints() {
+		ep, ok := e.(*tcp.Endpoint)
+		if !ok {
+			continue
+		}
+		info, ok := ep.Info().(*stack.TransportEndpointInfo)
+		if ok && info.ID.RemotePort >= exitPortFirst && info.ID.RemotePort <= exitPortLast {
+			ep.Abort()
+		}
+	}
 }
 
 // maxDialErrorsLogged: the first few failures say why; more only add noise.
@@ -438,12 +501,13 @@ const maxDialErrorsLogged = 10
 
 func (d *directNet) dialError(network string, dst netip.AddrPort, err error) {
 	if n := d.dialFailed.Add(1); n <= maxDialErrorsLogged && d.logf != nil && d.ctx.Err() == nil {
-		d.logf("[%s] %s %s failed %d/%d: %v", DirectExit, network, dst, n, maxDialErrorsLogged, err)
+		d.logf("[%s] %s %s failed %d/%d: %v", d.opts.name, network, dst, n, maxDialErrorsLogged, err)
 	}
 }
 
-// splice copies both ways until both directions have ended.
-func (d *directNet) splice(in, out net.Conn) {
+// splice copies both ways until both directions have ended. broke, if set, is
+// called before in is closed because out failed.
+func (d *directNet) splice(in, out net.Conn, broke func()) {
 	if !d.track(in) {
 		_ = out.Close()
 		return
@@ -456,15 +520,20 @@ func (d *directNet) splice(in, out net.Conn) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		copyHalf(out, in)
+		copyHalf(out, in, nil)
 	}()
-	copyHalf(in, out)
+	copyHalf(in, out, broke)
 	<-done
 }
 
-// copyHalf copies src to dst, then passes the end of the stream on (FIN).
-func copyHalf(dst, src net.Conn) {
-	_, _ = io.Copy(dst, src)
+// copyHalf copies src to dst, then passes the end of the stream on (FIN), or
+// calls broke, if set, and closes dst when it ended with an error.
+func copyHalf(dst, src net.Conn, broke func()) {
+	if _, err := io.Copy(dst, src); err != nil && broke != nil {
+		broke()
+		_ = dst.Close()
+		return
+	}
 	if c, ok := dst.(interface{ CloseWrite() error }); ok {
 		_ = c.CloseWrite()
 	} else {
@@ -492,11 +561,12 @@ func (d *directNet) onUDP(req *udp.ForwarderRequest) bool {
 	if id.LocalPort == 53 {
 		idle = directDNSIdle
 	}
-	d.flows.Add(1)
 	go func() {
-		defer d.flows.Done()
 		defer d.release()
-		out, err := d.opts.dial(d.ctx, "udp", dst.String())
+		// A proxy may never answer. The limit is the dial's, not the flow's.
+		ctx, cancel := context.WithTimeout(d.ctx, directDialWait)
+		out, err := d.opts.dial(ctx, "udp", dst.String())
+		cancel()
 		if err != nil {
 			d.dialError("udp", dst, err)
 			_ = in.Close()
@@ -553,9 +623,9 @@ func (d *directNet) relayUDP(in, out net.Conn, idle time.Duration) {
 // close stops the exit and every connection through it, and waits for them.
 func (d *directNet) close() {
 	d.cancel()
-	_ = d.pipe.Close() // ends toStack; no new flows start after it returns
+	_ = d.pipe.Close() // ends toStack
 	d.mu.Lock()
-	d.closed = true
+	d.closed = true // no new flows from here on
 	conns := d.conns
 	d.conns = map[io.Closer]struct{}{}
 	d.mu.Unlock()
@@ -563,7 +633,6 @@ func (d *directNet) close() {
 		_ = c.Close()
 	}
 	d.st.Close()
-	d.ep.Close()
 	d.pumps.Wait()
 	d.flows.Wait()
 	d.st.Wait()

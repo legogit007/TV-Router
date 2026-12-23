@@ -58,7 +58,7 @@ var page = template.Must(template.New("p").Parse(`<!doctype html>
 <div id="form-view">
 <form id="backup-form" method="post" enctype="multipart/form-data">
 <section class="card"><h2><span class="num">1</span>Make a backup</h2>
-<p class="hint">The TV encrypts your WireGuard configs, apps and settings with a passphrase you choose here. Only that passphrase opens the file: write it down somewhere safe. Nobody can recover it.</p>
+<p class="hint">The TV encrypts your VPN configs, apps and settings with a passphrase you choose here. Only that passphrase opens the file: write it down somewhere safe. Nobody can recover it.</p>
 <label for="pass1">Passphrase (at least 15 characters)</label>
 <input type="password" id="pass1" autocomplete="new-password" autocapitalize="off" spellcheck="false" minlength="15" maxlength="1024">
 <label class="gap" for="pass2">Type it again</label>
@@ -96,22 +96,24 @@ var page = template.Must(template.New("p").Parse(`<!doctype html>
 {{if .Form}}<noscript><p class="banner err">This page needs JavaScript: it encrypts the file on this phone before sending it to the TV.</p></noscript>
 <div id="form-view">
 <form id="form" method="post" enctype="multipart/form-data">
-<section class="card"><h2><span class="num">1</span>WireGuard config file</h2>
+<section class="card"><h2><span class="num">1</span>Config file or proxy link</h2>
+<p class="hint">A WireGuard or AmneziaWG .conf file, or a Shadowsocks (ss://) or SOCKS5 (socks5://) link.</p>
 <label class="drop" id="drop">` + fileIcon + `<div><b id="file-title">Choose the .conf file</b><span id="file-sub">From Files or Downloads</span></div>
 <input id="file" type="file" accept=".conf,text/plain,application/octet-stream" aria-describedby="file-sub"></label>
-<details><summary>Paste the text instead</summary>
-<label class="vh" for="text">WireGuard config text</label>
-<textarea id="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="[Interface]&#10;PrivateKey = …"></textarea></details>
+<details><summary>Paste the text or link instead</summary>
+<label class="vh" for="text">Config text or proxy link</label>
+<textarea id="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="[Interface]&#10;PrivateKey = …&#10;&#10;or ss://… or socks5://…"></textarea></details>
+<p class="banner warn" id="socks-warn" role="status" hidden>SOCKS5 isn’t encrypted. Your internet provider, and anyone else between the TV and the proxy, can see which sites you use and anything an app doesn’t encrypt itself. The proxy’s username and password are sent readable too.</p>
 </section>
 <section class="card"><h2><span class="num">2</span>Country</h2>
-<label for="cc">Which country is this file for?</label>
+<label for="cc">Which country is this for?</label>
 <input type="text" id="cc" required maxlength="2" pattern="[A-Za-z]{2}" autocapitalize="characters" autocomplete="off" placeholder="Two letters, e.g. IN">
 <p class="hint" id="cc-hint" aria-live="polite"></p>
 </section>
 <p class="banner err" id="form-err" role="alert" hidden></p>
 <button class="btn" id="send" type="submit">Send to TV</button>
 </form>
-<p class="note">Nothing is saved until you choose <b>Import</b> on the TV. Afterwards, delete the .conf file from this phone.</p>
+<p class="note">Nothing is saved until you choose <b>Import</b> on the TV. Afterwards, delete the .conf file or link from this phone.</p>
 </div>
 <section class="card result" id="result" hidden aria-live="polite">
 <div class="icon" id="res-icon"></div>

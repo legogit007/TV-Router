@@ -93,6 +93,23 @@ data class UpdateUi(
     val installFailed: Boolean = false
 )
 
+/** Config kinds that are proxy links, as Tvroute.configKind names them. */
+internal const val SHADOWSOCKS = "shadowsocks"
+internal const val SOCKS5 = "socks5"
+
+/** A country's configs, spares included: [keyed] are WireGuard and AmneziaWG ones, [withPsk] of them with a preshared key. */
+data class ConfigCount(val withPsk: Int = 0, val keyed: Int = 0, val shadowsocks: Int = 0, val socks5: Int = 0) {
+    val proxies: Int get() = shadowsocks + socks5
+    val total: Int get() = keyed + proxies
+}
+
+/** Counts [configs], each its kind and whether it has a preshared key. */
+internal fun countConfigs(configs: List<Pair<String, Boolean>>): ConfigCount {
+    val (proxies, keyed) = configs.partition { isProxy(it.first) }
+    val socks5 = proxies.count { it.first == SOCKS5 }
+    return ConfigCount(keyed.count { it.second }, keyed.size, proxies.size - socks5, socks5)
+}
+
 /** What routing is doing right now, as reported by the VPN service. */
 enum class RoutingPhase { OFF, STARTING, ON, UPDATING }
 
@@ -136,8 +153,10 @@ data class UiState(
     val allowed: List<String> = emptyList(),
     /** Country → spare configs it has (ConfigStore.spareCount); countries with none are left out. */
     val spares: Map<String, Int> = emptyMap(),
-    /** Country → (configs with a preshared key, configs it has), spares included (ConfigStore.pskStatus). */
+    /** Country → (configs with a preshared key, configs that can have one), spares included; proxies are in [proxies]. */
     val psk: Map<String, Pair<Int, Int>> = emptyMap(),
+    /** Country → its configs by kind, only for countries with a proxy link among them. */
+    val proxies: Map<String, ConfigCount> = emptyMap(),
     val update: UpdateUi = UpdateUi(),
     /** Location check (LocationCheck.kt): wanted, running, last results by country. */
     val locationOn: Boolean = false,
@@ -156,9 +175,9 @@ data class UiState(
  * "Defer reads as long as possible", "Use derivedStateOf to limit recompositions").
  */
 data class LiveStats(
-    /** Country code → seconds since last handshake (-1 = none yet), only while routing. */
+    /** Country code → seconds since last handshake, or a proxy's last answer (-1 = none yet), only while routing. */
     val tunnels: Map<String, Long> = emptyMap(),
-    /** Countries sending with no WireGuard handshake reply (golib/tvroute/tunnelwatch.go), sorted. */
+    /** Countries sending with no reply from their server (golib/tvroute/tunnelwatch.go), sorted. */
     val notResponding: List<String> = emptyList(),
     /** Country → config in use (2 = its first spare), only for countries running on a spare (golib/tvroute/spares.go). */
     val onSpare: Map<String, Int> = emptyMap(),
@@ -216,7 +235,9 @@ data class PendingUi(
     /** Spares the country already has; a new one can be added below ConfigStore.MAX_SPARES. */
     val spares: Int = 0,
     /** The config carries a preshared key for every peer. */
-    val psk: Boolean = false
+    val psk: Boolean = false,
+    /** What kind of config it is (Tvroute.configKind); "" for not known. */
+    val kind: String = ""
 )
 
 interface UiActions {

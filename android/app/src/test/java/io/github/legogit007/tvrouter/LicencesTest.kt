@@ -16,6 +16,7 @@ class LicencesTest {
         val titles = parseNotices(notices).map { it.title }
         val shipped = listOf(
             "Go standard library", "golang.org/x/crypto", "filippo.io/age", "filippo.io/hpke", "Protocol Buffers", "WireGuard-go",
+            "amneziawg-go", "sing", "sing-shadowsocks2", "blake3", "cpuid",
             "@noble/post-quantum", "gVisor", "google/btree", "AndroidX", "Kotlin", "Okio", "ListenableFuture", "JSpecify", "ZXing",
             "Material icons"
         )
@@ -25,7 +26,7 @@ class LicencesTest {
     @Test
     fun titlesNameTheSoftwareAndItsLicence() {
         val all = parseNotices(notices)
-        assertEquals(setOf("BSD-3-Clause", "MIT", "Apache-2.0"), all.map { it.name }.toSet())
+        assertEquals(setOf("BSD-3-Clause", "MIT", "Apache-2.0", "GPL-3.0-or-later"), all.map { it.name }.toSet())
         for (l in all) {
             assertFalse(l.title, "Copyright" in l.title || "\n" in l.title || "(" in l.title)
         }
@@ -37,6 +38,9 @@ class LicencesTest {
         val text = parseNotices(notices).associate { it.title to it.paragraphs.joinToString("\n") }
         assertTrue(text.entries.first { "WireGuard-go" in it.key }.value.contains("Copyright (C) 2017-2025 WireGuard LLC"))
         assertTrue(text.entries.first { "@noble" in it.key }.value.contains("Copyright (c) 2016 Thomas Pornin"))
+        assertTrue(text.entries.first { "sing-shadowsocks2" in it.key }.value.contains("Copyright (C) 2022 by nekohasekai"))
+        assertTrue(text.entries.first { "blake3" in it.key }.value.contains("Copyright (c) 2020 Luke Champine"))
+        assertTrue(text.entries.first { "cpuid" in it.key }.value.contains("Copyright (c) 2015 Klaus Post"))
         assertTrue(text.entries.first { "ZXing" in it.key }.value.contains("Copyright ZXing authors"))
     }
 

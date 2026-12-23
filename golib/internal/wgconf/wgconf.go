@@ -1,9 +1,11 @@
 // Package wgconf parses wg-quick .conf files (the standard WireGuard config
-// format) into wireguard-go UAPI text. Errors never include keys.
+// format), with or without AmneziaWG's extra settings (amnezia.go), into
+// wireguard-go UAPI text. Errors never include keys.
 package wgconf
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/hex"
@@ -24,6 +26,10 @@ type Config struct {
 	DNS           []netip.Addr
 	MTU           int
 	Peers         []Peer
+	// AmneziaIgnored says why the AmneziaWG settings are not used, if they
+	// aren't (ParseStored only).
+	AmneziaIgnored error
+	amnezia        amnezia
 }
 
 type Peer struct {
@@ -31,7 +37,7 @@ type Peer struct {
 	PresharedKeyHex string
 	Endpoint        string // host:port as written in the file
 	AllowedIPs      []netip.Prefix
-	Keepalive       int
+	Keepalive       span // seconds; a range only for AmneziaWG
 }
 
 // AllPeersHavePSK reports whether the config has at least one peer and every
@@ -58,8 +64,17 @@ func (c *Config) AllPeersHavePSK() bool {
 const DefaultMTU = 1500 - 80
 
 // Parse parses wg-quick syntax. Errors never include key material.
-func Parse(text string) (*Config, error) {
-	cfg := &Config{MTU: DefaultMTU}
+func Parse(text string) (*Config, error) { return parse(text, false) }
+
+// ParseStored is Parse for a config that was accepted before. Versions that
+// didn't know AmneziaWG's settings ignored them, so a stored config can hold
+// values Parse refuses: its AmneziaWG settings are then ignored as before,
+// and the country keeps working.
+func ParseStored(text string) (*Config, error) { return parse(text, true) }
+
+func parse(text string, stored bool) (*Config, error) {
+	cfg := &Config{}
+	var amneziaErr error
 	var peer *Peer
 	section := ""
 
@@ -97,7 +112,13 @@ func Parse(text string) (*Config, error) {
 		var err error
 		switch section {
 		case "interface":
-			err = cfg.setInterface(key, val)
+			var known bool
+			known, err = cfg.amnezia.set(key, val, lineNo)
+			if !known {
+				err = cfg.setInterface(key, val)
+			} else if err != nil && stored {
+				amneziaErr, err = fmt.Errorf("line %d (%s): %w", lineNo, key, err), nil
+			}
 		case "peer":
 			err = peer.set(key, val)
 		default:
@@ -124,6 +145,21 @@ func Parse(text string) (*Config, error) {
 			return nil, fmt.Errorf("peer %d: PublicKey and Endpoint are required", i+1)
 		}
 	}
+	mtu := cfg.MTU
+	if mtu == 0 {
+		mtu = cfg.amnezia.defaultMTU()
+	}
+	if amneziaErr == nil {
+		amneziaErr = cfg.amnezia.check(mtu)
+	}
+	if amneziaErr != nil {
+		if !stored {
+			return nil, amneziaErr
+		}
+		cfg.amnezia, cfg.AmneziaIgnored = amnezia{}, amneziaErr
+		mtu = cmp.Or(cfg.MTU, DefaultMTU)
+	}
+	cfg.MTU = mtu
 	return cfg, nil
 }
 
@@ -198,9 +234,16 @@ func (p *Peer) set(key, val string) error {
 		if val == "off" {
 			return nil
 		}
-		n, err := strconv.Atoi(val)
-		if err != nil || n < 0 || n > 65535 {
+		if n, err := strconv.Atoi(val); err == nil && n >= 0 && n <= 65535 {
+			p.Keepalive = span{uint32(n), uint32(n)}
+			return nil
+		}
+		n, err := parseSpan(val, 65535)
+		if err != nil {
 			return errors.New("invalid keepalive")
+		}
+		if n.lo == 0 {
+			return errZeroRange
 		}
 		p.Keepalive = n
 	}
@@ -212,7 +255,7 @@ func (p *Peer) set(key, val string) error {
 // WireGuard peer endpoint must be an IP address.
 func (c *Config) UAPI(resolve func(host string) (netip.Addr, error)) (string, error) {
 	var b strings.Builder
-	fmt.Fprintf(&b, "private_key=%s\nreplace_peers=true\n", c.PrivateKeyHex)
+	fmt.Fprintf(&b, "private_key=%s\nreplace_peers=true\n%s", c.PrivateKeyHex, c.amnezia.uapi())
 	for _, p := range c.Peers {
 		host, port, _ := net.SplitHostPort(p.Endpoint)
 		ip, err := netip.ParseAddr(host)
@@ -231,8 +274,8 @@ func (c *Config) UAPI(resolve func(host string) (netip.Addr, error)) (string, er
 			fmt.Fprintf(&b, "preshared_key=%s\n", p.PresharedKeyHex)
 		}
 		fmt.Fprintf(&b, "endpoint=%s\n", netip.AddrPortFrom(ip, uint16(portN)))
-		if p.Keepalive > 0 {
-			fmt.Fprintf(&b, "persistent_keepalive_interval=%d\n", p.Keepalive)
+		if p.Keepalive.hi > 0 {
+			fmt.Fprintf(&b, "persistent_keepalive_interval=%s\n", p.Keepalive)
 		}
 		b.WriteString("replace_allowed_ips=true\n")
 		for _, a := range p.AllowedIPs {

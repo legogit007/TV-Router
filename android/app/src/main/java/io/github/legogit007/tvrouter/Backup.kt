@@ -32,6 +32,8 @@ object Backup {
         val appVersion: String,
         /** Country → configs (main and spares). */
         val countries: Map<String, Int>,
+        /** Countries with a SOCKS5 link, which isn't encrypted. */
+        val socks5: List<String>,
         val apps: Int,
         val routes: Int,
         val allowed: Int
@@ -44,6 +46,7 @@ object Backup {
             o.optString("created"),
             o.optString("appVersion"),
             c.keys().asSequence().associateWith { c.getInt(it) }.toSortedMap(),
+            o.optJSONArray("socks5")?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty(),
             o.optInt("apps"),
             o.optInt("routes"),
             o.optInt("allowed")
@@ -150,7 +153,7 @@ object Backup {
         for ((cc, list) in configs) {
             ConfigStore.checkCountry(cc)
             require(list.isNotEmpty() && list.size <= 1 + ConfigStore.MAX_SPARES) { "$cc: wrong number of configs" }
-            list.forEach { tvroute.Tvroute.validateConfig(it) }
+            list.forEach { tvroute.Tvroute.validateStoredConfig(it) }
         }
     }
 

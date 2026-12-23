@@ -1,4 +1,5 @@
-// Package tvroute is the router: one Android VpnService TUN, many WireGuard tunnels.
+// Package tvroute is the router: one Android VpnService TUN, many countries'
+// tunnels.
 //
 // Packets that apps in the VPN's allowed list send arrive on the TUN. For
 // each new TCP/UDP flow the router asks Android which app owns it
@@ -8,6 +9,8 @@
 // address, so the source address is rewritten (NAT) to the tunnel's address
 // on the way out and back to the TUN address on the way in. DNS sent to the
 // VPN's DNS address is redirected to the chosen tunnel's own DNS server.
+//
+// A country can also leave through a Shadowsocks or SOCKS5 proxy (proxy.go).
 //
 // Apps with no country can still be filtered: their UID maps to the direct
 // exit (direct.go), which sends their traffic out over the normal
@@ -28,9 +31,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/legogit007/tv-router/golib/internal/proxyclient"
+	"github.com/legogit007/tv-router/golib/internal/proxylink"
 	"github.com/legogit007/tv-router/golib/internal/wgconf"
-	"golang.zx2c4.com/wireguard/conn"
-	"golang.zx2c4.com/wireguard/device"
+	"github.com/legogit007/tv-router/golib/internal/wgengine"
 	"golang.zx2c4.com/wireguard/tun"
 )
 
@@ -60,12 +64,14 @@ type OwnerLookup interface {
 	OwnerUid(protocol int, localIP string, localPort int, remoteIP string, remotePort int) int
 }
 
-// tunnel is one exit: a WireGuard device (dev, cfg) or the direct exit
-// (direct.go; dev and cfg are nil).
+// tunnel is one exit: a WireGuard device (dev, cfg), a proxy (proxy.go;
+// proxy, link and direct) or the direct exit (direct.go; direct alone).
 type tunnel struct {
 	country  string
 	cfg      *wgconf.Config
-	dev      *device.Device
+	dev      wgengine.Device
+	proxy    *proxyclient.Client
+	link     *proxylink.Link
 	direct   *directNet
 	pipe     *pipeTUN
 	addr4    netip.Addr
@@ -100,6 +106,29 @@ func (t *tunnel) close() {
 	if t.direct != nil {
 		t.direct.close()
 	}
+	if t.proxy != nil {
+		t.proxy.Close()
+	}
+}
+
+// isCountry tells a country's tunnel from the direct exit.
+func (t *tunnel) isCountry() bool { return t.dev != nil || t.proxy != nil }
+
+// kind is ConfigKind of the config in use, "" for the direct exit.
+func (t *tunnel) kind() string {
+	if !t.isCountry() {
+		return ""
+	}
+	return config{t.cfg, t.link}.kind()
+}
+
+// stats returns the seconds since the last handshake, or a proxy's last
+// answer (-1 for none), and the bytes received and sent.
+func (t *tunnel) stats() (age, rx, tx int64) {
+	if t.proxy != nil {
+		return t.proxy.Stats()
+	}
+	return deviceStats(t.dev)
 }
 
 type flowKey struct {
@@ -170,6 +199,7 @@ type Router struct {
 	dnsLocal      atomic.Int64 // DNS queries answered by the filter, not sent on
 	abHeld        atomic.Int64 // packets held back by the filter (blocked flow, out-of-order segment)
 	pktPanics     atomic.Int64 // app packets dropped because handling them panicked (fromAppsSafe)
+	udpRefused    atomic.Int64 // UDP packets refused (ICMP): the app's proxy doesn't carry UDP, or that isn't known yet
 	reowned       atomic.Int64 // flows found to belong to another app on a re-check, and re-routed
 	warned        map[int]bool
 	noOwnerLogged int
@@ -204,10 +234,11 @@ func (r *Router) logf(format string, a ...any) {
 	}
 }
 
-// AddTunnel parses a wg-quick config and brings its WireGuard device up.
+// AddTunnel parses a wg-quick config and brings its WireGuard device up, or
+// parses an ss:// or socks5:// link and sets its proxy up (proxy.go).
 // Call it before Start, while the app's own traffic is not yet affected
-// (the VPN's allowed list never includes this app, so its WireGuard UDP
-// always uses the normal network). Spares added before it (AddSpare) are
+// (the VPN's allowed list never includes this app, so its WireGuard UDP and
+// proxy connections always use the normal network). Spares added before it (AddSpare) are
 // tried in order if confText can't start, and later stand in for it when
 // the country stops answering (spares.go).
 func (r *Router) AddTunnel(country, confText string) (err error) {
@@ -228,7 +259,7 @@ func (r *Router) AddTunnel(country, confText string) (err error) {
 	}
 	var t *tunnel
 	for i, c := range confs {
-		nt, e := r.newWGTunnel(country, c)
+		nt, e := r.newTunnel(country, c)
 		if e != nil {
 			if i == 0 {
 				err = e
@@ -262,16 +293,26 @@ func (r *Router) AddTunnel(country, confText string) (err error) {
 	if t.addr6.IsValid() {
 		v6 = t.addr6.String()
 	}
-	r.logf("[%s] tunnel up: IPv4 %s, IPv6 %s, DNS %s", country, t.addr4, v6, t.dns4)
+	kind := ""
+	switch t.kind() {
+	case "amneziawg":
+		kind = ", AmneziaWG"
+	case proxylink.Shadowsocks, proxylink.SOCKS5:
+		name := "SOCKS5"
+		if t.link.Kind == proxylink.Shadowsocks {
+			name = "Shadowsocks"
+		}
+		r.logf("[%s] %s proxy set up: IPv6 none, DNS %s over TCP through it", country, name, proxyDNS)
+		return nil
+	}
+	r.logf("[%s] tunnel up: IPv4 %s, IPv6 %s, DNS %s%s", country, t.addr4, v6, t.dns4, kind)
 	return nil
 }
 
-// newWGTunnel parses confText and brings up a WireGuard device for it,
-// without adding it to the router. Errors start with the country.
-func (r *Router) newWGTunnel(country, confText string) (*tunnel, error) {
-	cfg, err := wgconf.Parse(confText)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", country, err)
+// newWGTunnel brings up a WireGuard device for cfg.
+func (r *Router) newWGTunnel(country string, cfg *wgconf.Config) (*tunnel, error) {
+	if cfg.AmneziaIgnored != nil {
+		r.logf("[%s] AmneziaWG settings ignored: %v", country, cfg.AmneziaIgnored)
 	}
 	uapi, err := cfg.UAPI(resolveEndpoint)
 	if err != nil {
@@ -292,13 +333,9 @@ func (r *Router) newWGTunnel(country, confText string) (*tunnel, error) {
 		}
 	}
 	t.pipe = newPipeTUN(cfg.MTU, func(b []byte) { r.fromTunnel(t, b) })
-	logger := &device.Logger{
-		Verbosef: device.DiscardLogf,
-		Errorf: func(f string, a ...any) {
-			r.logf("[%s] wireguard error: "+f, append([]any{country}, a...)...)
-		},
-	}
-	t.dev = device.NewDevice(t.pipe, conn.NewDefaultBind(), logger)
+	t.dev = wgengine.New(t.pipe, cfg.AmneziaWG(), func(f string, a ...any) {
+		r.logf("[%s] wireguard error: "+f, append([]any{country}, a...)...)
+	})
 	if err := t.dev.IpcSet(uapi); err != nil {
 		t.dev.Close()
 		return nil, fmt.Errorf("%s: configure: %w", country, err)
@@ -369,7 +406,7 @@ func (r *Router) Countries() string {
 	defer r.mu.Unlock()
 	cs := make([]string, 0, len(r.tuns))
 	for c, t := range r.tuns {
-		if t.direct == nil {
+		if t.direct == nil || t.proxy != nil {
 			cs = append(cs, c)
 		}
 	}
@@ -418,8 +455,8 @@ func (r *Router) removeTunnel(name string) bool {
 
 // MTU is the smallest tunnel MTU; use it for VpnService.Builder.setMtu so
 // packets never exceed what every tunnel can carry. Spare configs count too,
-// so a switch to one never needs a new VPN interface. The direct exit takes
-// any size (directMTU), so it doesn't count.
+// so a switch to one never needs a new VPN interface. The direct exit and
+// proxies take any size (directMTU), so they don't count.
 func (r *Router) MTU() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -434,8 +471,8 @@ func (r *Router) MTU() int {
 	}
 	for _, confs := range r.spares {
 		for _, c := range confs {
-			if cfg, err := wgconf.Parse(c); err == nil && (m == 0 || cfg.MTU < m) {
-				m = cfg.MTU
+			if cfg, err := parseConfig(c, true); err == nil && cfg.wg != nil && (m == 0 || cfg.wg.MTU < m) {
+				m = cfg.wg.MTU
 			}
 		}
 	}
@@ -704,6 +741,11 @@ func (r *Router) fromApps(b []byte) {
 		t.dropped.Add(1)
 		return
 	}
+	if t.proxy != nil && p.proto == protoUDP && !f.dns && !t.proxy.UDP() {
+		r.udpRefused.Add(1)
+		r.writeHost(icmp4PortUnreachable(p))
+		return
+	}
 	// Ad blocking runs before the DNS redirect, so local answers and RSTs
 	// come from the address the app wrote to.
 	if f.dns && p.proto == protoUDP {
@@ -913,7 +955,7 @@ func (r *Router) gcFlows(stop <-chan struct{}) {
 // TunnelStatus is one row of StatusJSON.
 type TunnelStatus struct {
 	Country         string `json:"country"`
-	HandshakeAgeSec int64  `json:"handshakeAgeSec"` // -1 = none yet
+	HandshakeAgeSec int64  `json:"handshakeAgeSec"` // -1 = none yet; a proxy's last answer
 	RxBytes         int64  `json:"rxBytes"`
 	TxBytes         int64  `json:"txBytes"`
 	Flows           int64  `json:"flows"`
@@ -927,6 +969,7 @@ type TunnelStatus struct {
 	NotResponding   bool   `json:"notResponding"` // sending with no handshake reply (tunnelwatch.go)
 	Config          int    `json:"config"`        // config in use: 1 = the main one, 2… = a spare (spares.go)
 	Configs         int    `json:"configs"`       // main + spares
+	Kind            string `json:"kind"`          // ConfigKind of the config in use; "" for the direct exit
 }
 
 // AppStatus is one routed app's byte counters in StatusJSON. The counters
@@ -957,7 +1000,8 @@ type Status struct {
 	DNSLocal      int64          `json:"dnsLocal"`
 	ABHeld        int64          `json:"filterHeld"`
 	RecentLocal   []string       `json:"recentLocal"`
-	Reowned       int64          `json:"reowned"` // flows re-routed because their port had passed to another app
+	UDPRefused    int64          `json:"udpRefused"` // UDP packets refused: the app's proxy doesn't carry UDP
+	Reowned       int64          `json:"reowned"`    // flows re-routed because their port had passed to another app
 }
 
 // StatusJSON returns a JSON Status snapshot.
@@ -970,7 +1014,7 @@ func (r *Router) StatusJSON() (out string) {
 	r.mu.Lock()
 	s := Status{ActiveFlows: len(r.flows), UnroutedPkts: r.unrout.Load(), UnsupportPkts: r.unsupp.Load(), DoTRefused: r.dotRst.Load(), FlowLimitPkts: r.flowFull.Load(),
 		V6Refused: r.v6Refused.Load(), AAAANoData: r.aaaaNoData.Load(),
-		RefusedFlows: r.refusedFlows.Load(), DNSLocal: r.dnsLocal.Load(), ABHeld: r.abHeld.Load(), RecentLocal: r.ab.recentLocal(), Reowned: r.reowned.Load()}
+		RefusedFlows: r.refusedFlows.Load(), DNSLocal: r.dnsLocal.Load(), ABHeld: r.abHeld.Load(), RecentLocal: r.ab.recentLocal(), UDPRefused: r.udpRefused.Load(), Reowned: r.reowned.Load()}
 	tuns := make([]*tunnel, 0, len(r.tuns))
 	for _, t := range r.tuns {
 		tuns = append(tuns, t)
@@ -981,11 +1025,11 @@ func (r *Router) StatusJSON() (out string) {
 	r.mu.Unlock()
 	sort.Slice(s.Apps, func(i, j int) bool { return s.Apps[i].UID < s.Apps[j].UID })
 	for _, t := range tuns {
-		hs, rx, tx := deviceStats(t.dev)
+		hs, rx, tx := t.stats()
 		ts := TunnelStatus{t.country, hs, rx, tx, t.flows.Load(), t.dnsFlows.Load(), t.dropped.Load(), t.addr6.IsValid(),
 			t.pushed.Load(), t.inOK.Load(), t.inNoFlow.Load(), t.inFilter.Load(), t.notResponding.Load(),
-			t.confIdx + 1, max(len(t.confs), 1)}
-		if t.direct != nil {
+			t.confIdx + 1, max(len(t.confs), 1), t.kind()}
+		if !t.isCountry() && t.direct != nil {
 			s.Direct = &ts
 			s.DirectRefused = t.direct.refused.Load()
 			s.DirectOpen = t.direct.active.Load()
@@ -1000,7 +1044,7 @@ func (r *Router) StatusJSON() (out string) {
 	return string(b)
 }
 
-func deviceStats(dev *device.Device) (hs, rx, tx int64) {
+func deviceStats(dev wgengine.Device) (hs, rx, tx int64) {
 	hs = -1
 	if dev == nil {
 		return
@@ -1054,21 +1098,53 @@ func (r *Router) Rebind() {
 	r.logf("network changed: %d tunnel(s) rebound", len(tuns))
 }
 
-// ValidateConfig checks that text is a usable wg-quick config without
-// touching the network. Errors never contain key material.
+// ReconnectProxies ends every connection through a proxy, so that apps connect
+// again at once. Call it when the TV moves to another network: connections
+// made on the old one would only time out. The TV's own VPN coming or going is
+// no such move.
+func (r *Router) ReconnectProxies() {
+	defer func() { _ = recover() }()
+	r.mu.Lock()
+	var proxies []*proxyclient.Client
+	for _, t := range r.tuns {
+		if t.proxy != nil {
+			proxies = append(proxies, t.proxy)
+		}
+	}
+	r.mu.Unlock()
+	for _, p := range proxies {
+		p.Reset()
+	}
+	if len(proxies) > 0 {
+		r.logf("network changed: connections through %d proxy(s) closed", len(proxies))
+	}
+}
+
+// ValidateConfig checks that text is a usable wg-quick config or proxy link
+// without touching the network. Errors never contain key material or anything
+// from a link.
 func ValidateConfig(text string) (err error) {
 	defer recoverTo(&err)
-	_, err = wgconf.Parse(text)
+	_, err = parseConfig(text, false)
+	return err
+}
+
+// ValidateStoredConfig is ValidateConfig for a config from a backup: like a
+// config already on the TV, it may have AmneziaWG settings that an import
+// would refuse. They are ignored when it runs.
+func ValidateStoredConfig(text string) (err error) {
+	defer recoverTo(&err)
+	_, err = parseConfig(text, true)
 	return err
 }
 
 // ConfigHasPSK reports whether every peer in the config carries a non-zero
-// preshared key. Errors never contain key material.
+// preshared key; a proxy has none. Errors never contain key material.
 func ConfigHasPSK(text string) (ok bool, err error) {
 	defer recoverTo(&err)
-	cfg, err := wgconf.Parse(text)
+	c, err := parseConfig(text, true)
 	if err != nil {
 		return false, err
 	}
-	return cfg.AllPeersHavePSK(), nil
+	return c.wg != nil && c.wg.AllPeersHavePSK(), nil
 }

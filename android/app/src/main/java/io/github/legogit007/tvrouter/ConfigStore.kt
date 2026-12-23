@@ -5,6 +5,8 @@ import android.content.pm.PackageManager
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
+import io.github.legogit007.tvrouter.ui.ConfigCount
+import io.github.legogit007.tvrouter.ui.countConfigs
 import java.io.File
 import java.io.RandomAccessFile
 import java.security.KeyStore
@@ -14,7 +16,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * WireGuard configs encrypted at rest with an AES-256-GCM key held in the
+ * WireGuard and AmneziaWG configs and proxy links, encrypted at rest with an AES-256-GCM key held in the
  * Android Keystore (developer.android.com/privacy-and-security/keystore;
  * KeyGenParameterSpec "AES key for encryption/decryption in GCM mode").
  * The key never enters this process; the Keystore generates each IV
@@ -41,8 +43,8 @@ class ConfigStore(private val context: Context) {
         private const val TAG_BITS = 128
         private val COUNTRY = Regex("^[A-Z]{2}$")
 
-        /** Country → (stamp when checked, [pskStatus]); shared because stores are made per call. */
-        private val pskCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Pair<Int, Int>>>()
+        /** Country → (stamp when checked, [configs]); shared because stores are made per call. */
+        private val countCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, ConfigCount>>()
 
         /** Spares a country can have besides its main config (golib tvroute.MaxSpares). */
         val MAX_SPARES = tvroute.Tvroute.MaxSpares.toInt()
@@ -180,29 +182,32 @@ class ConfigStore(private val context: Context) {
     }
 
     /**
-     * How many of [country]'s configs (main and spares) carry a preshared key,
-     * and how many it has. A config that can't be read or parsed counts as
-     * having none. Cached per [stamp] so the list doesn't decrypt every config
-     * each time it loads.
+     * [country]'s configs (main and spares) by kind, and how many carry a
+     * preshared key. A config that can't be read or parsed counts as a
+     * WireGuard one without. Cached per [stamp] so the list doesn't decrypt
+     * every config each time it loads.
      */
-    fun pskStatus(country: String): Pair<Int, Int> {
+    fun configs(country: String): ConfigCount {
         val cc = checkCountry(country)
         val stamp = stamp(cc)
-        if (stamp == 0L) return 0 to 0
-        pskCache[cc]?.let { if (it.first == stamp) return it.second }
+        if (stamp == 0L) return ConfigCount()
+        countCache[cc]?.let { if (it.first == stamp) return it.second }
         val names = listOf(cc) + spareNames(cc)
         var failed = false
-        val status = names.count { n ->
-            try {
-                tvroute.Tvroute.configHasPSK(read(n))
-            } catch (_: Exception) {
-                failed = true
-                false
+        val count = countConfigs(
+            names.map { n ->
+                try {
+                    val text = read(n)
+                    tvroute.Tvroute.configKind(text) to tvroute.Tvroute.configHasPSK(text)
+                } catch (_: Exception) {
+                    failed = true
+                    "" to false
+                }
             }
-        } to names.size
+        )
         // A Keystore hiccup shows as no key for now, but isn't remembered.
-        if (!failed) pskCache[cc] = stamp to status
-        return status
+        if (!failed) countCache[cc] = stamp to count
+        return count
     }
 
     /**

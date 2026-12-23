@@ -24,7 +24,7 @@ type locationResult struct {
 	geocheck.Result
 }
 
-// CheckLocations runs the location check through every WireGuard tunnel,
+// CheckLocations runs the location check through every country's tunnel,
 // one after another, and returns []locationResult as JSON. proxycheckKey is
 // optional ("" for none). Slow (seconds per country): call off the main
 // thread.
@@ -37,7 +37,7 @@ func (r *Router) CheckLocations(proxycheckKey string) (out string, err error) {
 	stop := r.stop
 	var ts []*tunnel
 	for _, t := range r.tuns {
-		if t.dev != nil { // not the direct exit
+		if t.isCountry() { // not the direct exit
 			ts = append(ts, t)
 		}
 	}

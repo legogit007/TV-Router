@@ -27,8 +27,8 @@ import tvroute.Tvroute
  * getConnectionOwnerUid which app owns each new flow and sends it through
  * that app's country tunnel.
  *
- * This app is never in the allowed list, so its own WireGuard UDP uses the
- * normal network ("un-added applications will use networking as if the VPN
+ * This app is never in the allowed list, so its own WireGuard UDP and its
+ * connections to proxy servers use the normal network ("un-added applications will use networking as if the VPN
  * wasn't running" — VpnService.Builder reference). No protect() is needed.
  *
  * Leak rule: an app with a country is ALWAYS put in the allowed list, even
@@ -699,10 +699,12 @@ class RouterVpnService : VpnService() {
 
     /**
      * When the default network changes (Wi-Fi reconnects, Ethernet plugged
-     * in), move WireGuard's sockets to it. Per the NetworkCallback reference,
+     * in), move WireGuard's sockets to it, and have apps connect again through
+     * proxies. Per the NetworkCallback reference,
      * no synchronous ConnectivityManager calls are made inside callbacks.
      */
     private fun watchNetwork(cm: ConnectivityManager) {
+        val moves = NetworkMoves<Network>()
         var current: Network? = null
         var currentIsVpn = false
         val cb = object : ConnectivityManager.NetworkCallback() {
@@ -724,7 +726,12 @@ class RouterVpnService : VpnService() {
             // changes (the callback's own LinkProperties, no blocking call).
             // The direct exit follows the network's DNS servers and IPv6 the same way.
             override fun onCapabilitiesChanged(network: Network, caps: android.net.NetworkCapabilities) {
-                if (network == current) currentIsVpn = caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)
+                if (network != current) return
+                currentIsVpn = caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)
+                // Not in onAvailable, which doesn't say whether it is a VPN: our
+                // own, set up again on every route change, would cut every
+                // connection through a proxy.
+                if (moves.moved(network, currentIsVpn)) runOnWorker { router?.reconnectProxies() }
             }
 
             override fun onLinkPropertiesChanged(network: Network, lp: android.net.LinkProperties) {

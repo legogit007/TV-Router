@@ -448,6 +448,17 @@ class RouterScreenTest {
         assertFocusOn("Location check")
     }
 
+    @Test
+    fun socks5CountrySaysItIsNotEncrypted() {
+        show(running().copy(proxies = mapOf("NZ" to ConfigCount(socks5 = 1), "GB" to ConfigCount(shadowsocks = 1))))
+        downTo("Countries")
+        press(Key.DirectionRight)
+        rule.onAllNodesWithText(rule.activity.getString(R.string.country_socks5), substring = true).assertCountEquals(1)
+        downTo("Location check")
+        press(Key.DirectionDown)
+        assertFocusOn(rule.activity.getString(R.string.socks5_warning))
+    }
+
     /**
      * Down through the focused [text], which is taller than its space, to its
      * end without skipping any of it; then Up to its start. Both ends come

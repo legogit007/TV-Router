@@ -5,3 +5,11 @@ useDefault = true
 [[allowlists]]
 description = "SHA-256 fingerprint of TV Router's release certificate, published in README.md"
 regexes = ['''06429726bc4c24beec2c38cf47051ebd98cd500de1f9875c0454a0a2f88d068d''']
+
+[[allowlists]]
+description = "Keys in golib's tests, made of the bytes 1, 2, 3 and so on"
+regexes = ['''^AQIDBAUGBwgJCgsMDQ4PE(A==|BESExQVFhcYGRobHB0eHyA=)$''']
+
+[[allowlists]]
+description = "WireGuard's keepalive setting in golib's tests"
+regexes = ['''^persistent_keepalive_interval=[0-9-]+\\n$''', '''^persistent_keepalive_interval=[0-9-]+$''']

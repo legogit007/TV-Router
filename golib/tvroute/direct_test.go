@@ -3,6 +3,7 @@ package tvroute
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -11,11 +12,15 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"golang.zx2c4.com/wireguard/tun/netstack"
+	"gvisor.dev/gvisor/pkg/buffer"
+	"gvisor.dev/gvisor/pkg/tcpip/stack"
+	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
 )
 
 // directLab stands in for the normal network: dials to "public" test
@@ -228,6 +233,115 @@ func TestDirectExit(t *testing.T) {
 	if mapped {
 		t.Error("uid still mapped to the removed exit")
 	}
+}
+
+// A connection asked for just as the exit closes is dropped: close waits for
+// every open one, so none may start behind its back.
+func TestDirectExitDropsConnectionWhileClosing(t *testing.T) {
+	r := NewRouter(nil, ownerAll(10001))
+	defer r.Stop()
+	asked, closed, handled, end := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+	defer close(end)
+	opts := defaultDirectOpts()
+	opts.allow = func(netip.Addr) bool {
+		close(asked)
+		<-closed // the stack handles a new connection in a goroutine of its own, which can be this late
+		return true
+	}
+	opts.dial = func(context.Context, string, string) (net.Conn, error) {
+		<-end
+		return nil, errors.New("closed")
+	}
+	if err := r.setDirect([]netip.Addr{netip.MustParseAddr("203.0.113.53")}, false, opts); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetUidMap("10001=" + DirectExit); err != nil {
+		t.Fatal(err)
+	}
+	d := r.tuns[DirectExit].direct
+	d.st.SetTransportProtocolHandler(tcp.ProtocolNumber, tcp.NewForwarder(d.st, 0, directTCPQueued, func(req *tcp.ForwarderRequest) {
+		defer close(handled)
+		d.onTCP(req)
+	}).HandlePacket)
+	apps := startRouter(t, r)
+	ctx, cancel := context.WithCancel(context.Background())
+	dialled := make(chan struct{})
+	go func() {
+		defer close(dialled)
+		if c, err := apps.DialContext(ctx, "tcp4", "198.51.100.7:80"); err == nil {
+			_ = c.Close()
+		}
+	}()
+	defer func() { cancel(); <-dialled }()
+	<-asked
+	r.Stop()
+	close(closed)
+	<-handled
+	if n := d.active.Load(); n != 0 {
+		t.Errorf("%d connections outlived the exit", n)
+	}
+}
+
+// busyExit is an exit whose stack sends many more packets than its queue
+// holds, while the router takes none until take is closed. It returns what
+// the router got, and a channel closed once all were sent.
+func busyExit(t *testing.T, packets int, take <-chan struct{}) (d *directNet, got *atomic.Int64, sent <-chan struct{}) {
+	t.Helper()
+	got = &atomic.Int64{}
+	pipe := newPipeTUN(directMTU, func(b []byte) {
+		<-take
+		if int64(b[0])<<8|int64(b[1]) == got.Load() { // in order
+			got.Add(1)
+		}
+	})
+	d, err := newDirectNet(pipe, []netip.Addr{netip.MustParseAddr("203.0.113.53")}, defaultDirectOpts(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := range packets {
+			var l stack.PacketBufferList
+			l.PushBack(stack.NewPacketBuffer(stack.PacketBufferOptions{Payload: buffer.MakeWithData([]byte{byte(i >> 8), byte(i)})}))
+			_, _ = d.ep.WritePackets(l)
+			l.Reset()
+		}
+	}()
+	return d, got, done
+}
+
+// A router that falls behind slows the exit down and loses nothing: TCP takes
+// many seconds to recover from a queue's worth of lost packets.
+func TestDirectExitLosesNothingWhenBusy(t *testing.T) {
+	const packets = 3000
+	take := make(chan struct{})
+	d, got, sent := busyExit(t, packets, take)
+	defer d.close()
+	select {
+	case <-sent:
+		t.Error("the stack didn't wait")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(take)
+	<-sent
+	waitFor(t, "the packets", &lineLog{}, func() bool { return got.Load() == packets })
+}
+
+// Closing doesn't wait for a router that takes nothing.
+func TestDirectExitClosesWhenBusy(t *testing.T) {
+	take := make(chan struct{})
+	d, _, sent := busyExit(t, 3000, take)
+	time.Sleep(50 * time.Millisecond) // the queue fills up
+	closed := make(chan struct{})
+	go func() { defer close(closed); d.close() }()
+	select {
+	case <-sent:
+	case <-time.After(5 * time.Second):
+		t.Error("the stack is still waiting")
+	}
+	close(take)
+	<-closed
 }
 
 func TestDirectExitNotACountry(t *testing.T) {
