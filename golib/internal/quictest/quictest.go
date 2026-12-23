@@ -1,8 +1,8 @@
-// Package quictest builds protected QUIC client Initial packets (versions 1
-// and 2) for the tests of code that reads them (filter, tvroute). It derives
-// the keys and applies packet and header protection itself, as a client
-// does, so the parsers are checked against a writer that shares none of
-// their code.
+// Package quictest builds protected QUIC Initial packets (versions 1 and 2),
+// a client's and a server's, for the tests of code that reads them (filter,
+// tvroute). It derives the keys and applies packet and header protection
+// itself, as an endpoint does, so the parsers are checked against a writer
+// that shares none of their code.
 package quictest
 
 import (
@@ -37,30 +37,62 @@ func SealInitial(dcid, frames []byte) []byte { return SealInitialVersion(V1, dci
 // SealInitialVersion is SealInitial for version V1 or V2. It panics on any
 // other version, or on a crypto error, which only a broken build could cause.
 func SealInitialVersion(version uint32, dcid, frames []byte) []byte {
-	salt, prefix, first := saltV1, "quic ", byte(0xc3) // long header, Initial (type 0), 4-byte packet number
-	switch version {
-	case V1:
-	case V2:
-		salt, prefix, first = saltV2, "quicv2 ", 0xd3 // the Initial type is 0b01 in version 2
-	default:
-		panic("quictest: unknown version")
-	}
-	secret, err := hkdf.Extract(sha256.New, dcid, salt)
-	must(err)
-	client := expandLabel(secret, "client in", 32)
-	key := expandLabel(client, prefix+"key", 16)
-	iv := expandLabel(client, prefix+"iv", 12)
-	hp := expandLabel(client, prefix+"hp", 16)
-
 	frames = append([]byte(nil), frames...)
 	for len(frames) < minFrames {
 		frames = append(frames, 0)
 	}
+	return seal(version, dcid, "client in", firstByte(version), dcid, nil, frames)
+}
+
+// SealServerInitial returns a protected server Initial of version V1 or V2
+// holding frames, unpadded, answering a client whose Initial was sent to
+// dcid. It panics as SealInitialVersion does.
+func SealServerInitial(version uint32, dcid, frames []byte) []byte {
+	return seal(version, dcid, "server in", firstByte(version), nil, serverID, frames)
+}
+
+// SealServerInitialGreased is SealServerInitial with the fixed bit (0x40)
+// cleared, as a server may send it to a client that allows that.
+func SealServerInitialGreased(version uint32, dcid, frames []byte) []byte {
+	return seal(version, dcid, "server in", firstByte(version)&^0x40, nil, serverID, frames)
+}
+
+// serverID is the connection ID a server's packet names itself by.
+var serverID = []byte{9, 9, 9, 9}
+
+// firstByte starts a long header Initial with a 4-byte packet number.
+func firstByte(version uint32) byte {
+	if version == V2 {
+		return 0xd3 // the Initial type is 0b01 in version 2
+	}
+	return 0xc3 // and 0b00 in version 1
+}
+
+// seal protects frames with the keys that label and keyID give. first, dstID
+// and srcID go into the header, which the protection authenticates.
+func seal(version uint32, keyID []byte, label string, first byte, dstID, srcID, frames []byte) []byte {
+	salt, prefix := saltV1, "quic "
+	switch version {
+	case V1:
+	case V2:
+		salt, prefix = saltV2, "quicv2 "
+	default:
+		panic("quictest: unknown version")
+	}
+	secret, err := hkdf.Extract(sha256.New, keyID, salt)
+	must(err)
+	side := expandLabel(secret, label, 32)
+	key := expandLabel(side, prefix+"key", 16)
+	iv := expandLabel(side, prefix+"iv", 12)
+	hp := expandLabel(side, prefix+"hp", 16)
+
 	const pn = uint32(2)
 	hdr := binary.BigEndian.AppendUint32([]byte{first}, version)
-	hdr = append(hdr, byte(len(dcid)))
-	hdr = append(hdr, dcid...)
-	hdr = append(hdr, 0, 0) // SCID length 0, token length 0
+	hdr = append(hdr, byte(len(dstID)))
+	hdr = append(hdr, dstID...)
+	hdr = append(hdr, byte(len(srcID)))
+	hdr = append(hdr, srcID...)
+	hdr = append(hdr, 0) // token length 0
 	plen := 4 + len(frames) + 16
 	hdr = append(hdr, 0x40|byte(plen>>8), byte(plen))
 	pnOff := len(hdr)

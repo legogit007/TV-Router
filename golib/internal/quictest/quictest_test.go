@@ -23,3 +23,17 @@ func TestSealInitialShape(t *testing.T) {
 	}()
 	SealInitialVersion(3, dcid, nil)
 }
+
+// The greased packet must really have the fixed bit cleared, or the tests
+// that use it check nothing.
+func TestSealServerInitialFixedBit(t *testing.T) {
+	dcid := []byte{1, 2, 3, 4, 5, 6, 7, 8}
+	for _, v := range []uint32{V1, V2} {
+		if p := SealServerInitial(v, dcid, nil); p[0]&0xc0 != 0xc0 {
+			t.Errorf("version %#x: first byte %#x", v, p[0])
+		}
+		if p := SealServerInitialGreased(v, dcid, nil); p[0]&0xc0 != 0x80 {
+			t.Errorf("version %#x greased: first byte %#x", v, p[0])
+		}
+	}
+}

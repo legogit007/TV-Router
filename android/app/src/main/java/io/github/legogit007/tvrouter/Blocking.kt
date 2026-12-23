@@ -223,8 +223,9 @@ object Blocking {
     /**
      * "Find new trackers" (golib/tvroute/candidates.go).
      * Off by default: while on, the router keeps the names of
-     * hosts routed apps reach that no list knows, in memory, for review over
-     * adb (ImportProvider, path "candidates"). It never blocks anything.
+     * hosts routed apps reach that no list knows, and how filtered apps'
+     * connections went (connlog.go), in memory, for review over adb
+     * (ImportProvider, path "candidates"). It never blocks anything.
      */
     fun finderEnabled(ctx: Context): Boolean = settings(ctx)[KEY_FINDER] ?: false
 

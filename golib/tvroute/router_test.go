@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/legogit007/tv-router/golib/filter"
 	"golang.org/x/crypto/curve25519"
 	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
@@ -520,5 +521,117 @@ func TestOwnerMayHaveChanged(t *testing.T) {
 	}
 	if ownerMayHaveChanged(f, udp, now) {
 		t.Error("re-check flag not cleared")
+	}
+}
+
+// connect opens a TCP connection from port 41000 at sequence number isn and
+// sends a ClientHello for sni. It reports whether the ClientHello was
+// forwarded, and returns what was written back to the app.
+func connect(t *testing.T, r *Router, tn *tunnel, h *hostCapture, isn uint32, sni string) (bool, [][]byte) {
+	t.Helper()
+	r.fromApps(tcpAt(t, "203.0.113.7", 41000, 443, 0x02, isn, nil))
+	drain(tn)
+	h.take()
+	r.fromApps(tcpAt(t, "203.0.113.7", 41000, 443, 0x18, isn+1, clientHello(t, sni)))
+	return len(drain(tn)) == 1, h.take()
+}
+
+func TestReusedPortIsFilteredAgain(t *testing.T) {
+	r, tn, h := labRouter(t, fullConf)
+	if sent, _ := connect(t, r, tn, h, 1000, "video.example.org"); !sent {
+		t.Fatal("first connection: allowed ClientHello dropped")
+	}
+	sent, back := connect(t, r, tn, h, 900000, "tracker.example")
+	if sent {
+		t.Fatal("listed ClientHello forwarded on a reused port")
+	}
+	if len(back) != 1 || back[0][20+13]&0x04 == 0 {
+		t.Fatal("no RST to the app")
+	}
+}
+
+func TestReusedPortAfterBlockIsOpen(t *testing.T) {
+	r, tn, h := labRouter(t, fullConf)
+	if sent, _ := connect(t, r, tn, h, 1000, "tracker.example"); sent {
+		t.Fatal("first connection: listed ClientHello forwarded")
+	}
+	if sent, _ := connect(t, r, tn, h, 900000, "video.example.org"); !sent {
+		t.Fatal("new connection on a reused port still blocked")
+	}
+}
+
+// A flow first seen mid-connection has no SYN to compare with.
+func TestReusedPortAfterMidStreamFlow(t *testing.T) {
+	r, tn, h := labRouter(t, fullConf)
+	r.fromApps(tcpAt(t, "203.0.113.7", 41000, 443, 0x18, 5000, clientHello(t, "video.example.org")))
+	if sent, _ := connect(t, r, tn, h, 900000, "tracker.example"); sent {
+		t.Fatal("listed ClientHello forwarded on a reused port")
+	}
+}
+
+func TestResentSYNKeepsFlow(t *testing.T) {
+	r, _, _ := labRouter(t, fullConf)
+	key := flowKey{protoTCP, 41000, netip4("203.0.113.7"), 443}
+	r.fromApps(tcpAt(t, "203.0.113.7", 41000, 443, 0x02, 1000, nil))
+	first := r.flows[key]
+	r.fromApps(tcpAt(t, "203.0.113.7", 41000, 443, 0x02, 1000, nil))
+	if first == nil || r.flows[key] != first {
+		t.Fatal("a resent SYN replaced the flow")
+	}
+}
+
+// The first message of a TCP connection is read as DNS on port 53, afresh for
+// every connection a resolver's reused port carries.
+func TestReusedPortDNSOverTCPIsFilteredAgain(t *testing.T) {
+	r, tn, h := labRouter(t, fullConf)
+	ask := func(isn uint32, name string) (bool, [][]byte) {
+		t.Helper()
+		r.fromApps(tcpAt(t, DNSIPv4, 41000, 53, tcpSYN, isn, nil))
+		drain(tn)
+		h.take()
+		m := dnsQuery(name, filter.TypeA)
+		data := append(binary.BigEndian.AppendUint16(nil, uint16(len(m))), m...)
+		r.fromApps(tcpAt(t, DNSIPv4, 41000, 53, 0x18, isn+1, data))
+		return len(drain(tn)) == 1, h.take()
+	}
+	refused := func(isn uint32) {
+		t.Helper()
+		sent, back := ask(isn, "tracker.example")
+		if sent {
+			t.Fatal("listed name forwarded")
+		}
+		if len(back) != 1 || back[0][20+13]&0x04 == 0 {
+			t.Fatal("no RST to the app")
+		}
+	}
+	refused(1000)
+	if sent, _ := ask(900000, "video.example.org"); !sent {
+		t.Fatal("clean name on a reused port not forwarded")
+	}
+	refused(1800000)
+}
+
+// A lookup that finds no owner says nothing about a change of owner, so the
+// new connection stays with the app that had the port.
+func TestReusedPortKeepsOwnerWhenLookupFails(t *testing.T) {
+	r, tn, _ := labRouter(t, fullConf)
+	owner := &swapOwner{}
+	owner.uid.Store(10001)
+	r.owner = owner
+	key := flowKey{protoTCP, 41000, netip4("203.0.113.7"), 443}
+	r.fromApps(tcpAt(t, "203.0.113.7", 41000, 443, tcpSYN, 1000, nil))
+	first := r.flows[key]
+	drain(tn)
+	owner.uid.Store(-1)
+	r.fromApps(tcpAt(t, "203.0.113.7", 41000, 443, tcpSYN, 900000, nil))
+	f := r.flows[key]
+	if first == nil || f == nil || f == first {
+		t.Fatal("no new flow for the new connection")
+	}
+	if f.uid != 10001 || len(drain(tn)) != 1 {
+		t.Fatalf("uid %d, want 10001 with its SYN forwarded", f.uid)
+	}
+	if n := r.reowned.Load(); n != 0 {
+		t.Fatalf("reowned = %d, want 0", n)
 	}
 }

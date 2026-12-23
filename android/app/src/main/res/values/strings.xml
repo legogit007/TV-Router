@@ -195,7 +195,7 @@
         <item quantity="one">%1$d server noted</item>
         <item quantity="other">%1$d servers noted</item>
     </plurals>
-    <string name="finder_explainer">Notes servers that routed apps reach but no list knows, and marks those seen only around YouTube ads. It never blocks anything; the list is erased when you turn this off or routing stops. Read it from a computer: %1$s</string>
+    <string name="finder_explainer">Notes servers no list knows, marks those seen only around YouTube ads, and counts connections opened, refused or unanswered. Blocks nothing; erased when you turn this off or routing stops. Read it from a computer: %1$s</string>
     <string name="finder_read_cmd" translatable="false">adb shell content read --uri content://%1$s/candidates</string>
     <string name="adjump_service_label">TV Router ad jump</string>
     <string name="adjump_allow">Allow notification access</string>

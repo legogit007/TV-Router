@@ -26,6 +26,9 @@ how things work.
   carries it over UDP, so it doesn't work on a network that blocks UDP. Links
   that turn off the certificate check work only with a certificate pin
   (`pinSHA256`).
+- *Find new trackers* also notes whether each filtered app's connections opened,
+  were refused or got no answer, to help find why an app stopped working. It
+  stays in memory and is read over adb.
 
 ### Changed
 - AmneziaWG settings in a config you already imported were ignored and are now
@@ -40,6 +43,8 @@ how things work.
 ### Fixed
 - A fast download through the normal connection, in an app with no country, could
   slow to a crawl when the TV was busy.
+- Ad blocking now also checks a new connection that reuses the port of an earlier
+  one to the same server. Before, it could skip the check.
 
 ## [0.23.1] - 2026-12-22
 

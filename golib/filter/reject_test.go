@@ -226,7 +226,7 @@ func TestReadFrames(t *testing.T) {
 		"crypto without offset":    {[]byte{0x06}, false, false},
 	} {
 		m := map[uint64][]byte{}
-		err := readFrames(tc.p, m)
+		_, err := readFrames(tc.p, m)
 		if (err == nil) != tc.ok || bytes.Equal(m[0], cryptoHello) != tc.hasData {
 			t.Errorf("%s: err %v, crypto %q", name, err, m[0])
 		}
@@ -237,7 +237,7 @@ func TestReadFrames(t *testing.T) {
 		many = append(many, quictest.CryptoFrame(i, []byte{1})...)
 	}
 	m := map[uint64][]byte{}
-	if err := readFrames(many, m); err != nil || len(m) != 64 {
+	if _, err := readFrames(many, m); err != nil || len(m) != 64 {
 		t.Fatalf("kept %d frames (%v)", len(m), err)
 	}
 }
