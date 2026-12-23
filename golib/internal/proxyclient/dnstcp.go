@@ -79,11 +79,13 @@ func (d *dnsConn) Write(q []byte) (int, error) {
 func (c *Client) exchange(ctx context.Context, to netip.AddrPort, q []byte) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, Times.DNSWait)
 	defer cancel()
+	c.asking(to)
 	if conn := c.takeIdle(to); conn != nil {
 		rctx, rcancel := context.WithTimeout(ctx, Times.DNSReused)
 		a, err := roundTrip(rctx, conn, q)
 		rcancel()
 		if err == nil {
+			c.told(to)
 			c.keepIdle(to, conn)
 			return a, nil
 		}
@@ -98,6 +100,7 @@ func (c *Client) exchange(ctx context.Context, to netip.AddrPort, q []byte) ([]b
 		_ = conn.Close()
 		return nil, err
 	}
+	c.told(to)
 	c.keepIdle(to, conn)
 	return a, nil
 }

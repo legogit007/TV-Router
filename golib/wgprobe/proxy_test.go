@@ -73,6 +73,33 @@ func TestProxies(t *testing.T) {
 	}
 }
 
+// A link's DNS server looks the names up, so Check exit IPs fails where the
+// apps' lookups do.
+func TestProxyWithDNSServer(t *testing.T) {
+	n := proxytest.NewNet(t, "203.0.113.50")
+	s := NewProber(nil)
+	defer s.StopAll()
+	if err := s.AddTunnel("SE", proxytest.NewSOCKS5(t, n, "", "").LinkWithDNS("192.168.77.5")); err != nil {
+		t.Fatal(err)
+	}
+	probe := func() (r []ProbeResult) {
+		if err := json.Unmarshal([]byte(s.ProbeAll("http://web.example/", 5)), &r); err != nil || len(r) != 1 {
+			t.Fatalf("%+v, %v", r, err)
+		}
+		return r
+	}
+	if r := probe()[0]; r.ExitIP != "203.0.113.50" || n.Count("tcp 192.168.77.5:53") == 0 {
+		t.Errorf("%+v, asked %q", r, n.Asked())
+	}
+	n.RefuseDNS.Store(true)
+	if r := probe()[0]; !strings.Contains(r.Error, "the DNS server in its link") || strings.Contains(r.Error, "192.168") {
+		t.Errorf("%+v", r)
+	}
+	if n.Count("tcp web.example:80") != 0 {
+		t.Error("the proxy was given the name")
+	}
+}
+
 func TestProxyErrors(t *testing.T) {
 	n := proxytest.NewNet(t, "x")
 	gone := proxytest.NewSOCKS5(t, n, "someuser", "somepass")

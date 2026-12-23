@@ -397,6 +397,7 @@ internal fun RightPane(
             // through" (Settings guidelines: "If the settings in a group
             // are closely related, you can add a group heading").
             val silent by rememberLive(stats) { it.notResponding }
+            val dnsDown by rememberLive(stats, app.country) { app.country in it.dnsNotResponding }
             val route = app.routeState(state.routingOn, state.phase, silent)
             val traffic = state.routingOn && ((app.country != null && !app.blocked) || app.filteredHome)
             val privacyBlock = route == RouteState.BLOCKED_PRIVACY
@@ -405,13 +406,13 @@ internal fun RightPane(
             // Scrolled down to the chosen country, the route and its explanation are
             // out of sight: the info strip says why it isn't connected.
             val scrolled by remember { derivedStateOf { first.list.firstVisibleItemIndex > 0 } }
-            val why = if (scrolled && route.lineStyle() == LineStyle.BROKEN) routeHelp(app, route) else null
+            val why = if (scrolled && route.lineStyle() == LineStyle.BROKEN) routeHelp(app, route, dnsDown) else null
             PaneList(list, first, app.label, info, why ?: stringResource(R.string.app_about)) {
                 item(key = "route") {
                     val filtered = state.routingOn && state.blockingOn && (app.country != null || app.filteredHome)
                     val blocked by rememberLive(stats, app.pkg) { it.blockedByPkg[app.pkg] ?: 0L }
                     val count = if (filtered) blocked.coerceAtMost(Int.MAX_VALUE.toLong()).toInt() else 0
-                    AppRoute(app, route, aim, count) { reveal.progress(0) }
+                    AppRoute(app, route, dnsDown, aim, count) { reveal.progress(0) }
                 }
                 if (privacyBlock) {
                     item(key = "access") {
@@ -858,6 +859,7 @@ private fun CountryRow(cc: String, apps: List<UiApp>, state: UiState, stats: () 
         Triple(s.tunnels[cc]?.let { it < 0 }, cc in s.notResponding, s.countrySpeeds[cc].shownDown())
     }
     val (waiting, down, liveSpeed) = live
+    val dnsDown by rememberLive(stats, cc) { cc in it.dnsNotResponding }
     val inUse by rememberLive(stats, cc) { it.onSpare[cc] }
     val spareCount = state.spares[cc] ?: 0
     // Its tunnel never started, so its apps are blocked.
@@ -874,7 +876,7 @@ private fun CountryRow(cc: String, apps: List<UiApp>, state: UiState, stats: () 
 
         // Before "waiting": a tunnel that never got a handshake while
         // sending is not waiting for traffic, it isn't answered.
-        down -> stringResource(R.string.country_not_responding)
+        down -> stringResource(if (dnsDown) R.string.country_dns_not_responding else R.string.country_not_responding)
 
         waiting -> stringResource(R.string.country_waiting)
 
@@ -1020,16 +1022,16 @@ private fun AppRow(app: UiApp, state: UiState, stats: () -> LiveStats, progress:
 
 /** An app's route at the top of its pane. A focus stop only with a screen reader on, as [PaneText] is. */
 @Composable
-private fun AppRoute(app: UiApp, route: RouteState, aim: Aim?, trackersBlocked: Int, progress: () -> Float) {
+private fun AppRoute(app: UiApp, route: RouteState, dnsDown: Boolean, aim: Aim?, trackersBlocked: Int, progress: () -> Float) {
     if (LocalScreenReader.current) {
         Readable {
             val focused = LocalContentColor.current == MaterialTheme.colorScheme.inverseOnSurface
             // Always the real route here: it's read as a fact, not seen next to the choice.
-            RouteLineDetail(app, route, null, trackersBlocked, focused, progress)
+            RouteLineDetail(app, route, dnsDown, null, trackersBlocked, focused, progress)
         }
     } else {
         Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-            RouteLineDetail(app, route, aim, trackersBlocked, focused = false, progress)
+            RouteLineDetail(app, route, dnsDown, aim, trackersBlocked, focused = false, progress)
         }
     }
 }

@@ -310,6 +310,7 @@ class RouterViewModel(private val context: Application) : ViewModel() {
                             blockedByPkg = emptyMap(),
                             recentBlocked = emptyMap(),
                             notResponding = emptyList(),
+                            dnsNotResponding = emptyList(),
                             onSpare = emptyMap()
                         )
                     }
@@ -360,6 +361,7 @@ class RouterViewModel(private val context: Application) : ViewModel() {
             }
             val tunnels = mutableMapOf<String, Long>()
             val notResponding = mutableListOf<String>()
+            val dnsNotResponding = mutableListOf<String>()
             val onSpare = mutableMapOf<String, Int>()
             val cBytes = mutableMapOf<String, Pair<Long, Long>>()
             var dns = 0L
@@ -370,7 +372,10 @@ class RouterViewModel(private val context: Application) : ViewModel() {
                 val cc = t.getString("country")
                 if (!t.optBoolean("ipv6", true)) noIpv6 += cc
                 tunnels[cc] = t.getLong("handshakeAgeSec")
-                if (t.optBoolean("notResponding")) notResponding += cc
+                if (t.optBoolean("notResponding")) {
+                    notResponding += cc
+                    if (t.optBoolean("dnsNotResponding")) dnsNotResponding += cc
+                }
                 t.optInt("config", 1).let { if (it > 1) onSpare[cc] = it }
                 cBytes[cc] = t.optLong("rxBytes") to t.optLong("txBytes")
                 dns += t.optLong("dnsFlows")
@@ -427,6 +432,7 @@ class RouterViewModel(private val context: Application) : ViewModel() {
                     it.copy(
                         tunnels = tunnels,
                         notResponding = notResponding.sorted(),
+                        dnsNotResponding = dnsNotResponding.sorted(),
                         onSpare = onSpare,
                         appSpeeds = appSpeeds,
                         countrySpeeds = countrySpeeds,
@@ -766,7 +772,11 @@ class RouterViewModel(private val context: Application) : ViewModel() {
             for (i in 0 until rows.length()) {
                 val t = rows.getJSONObject(i)
                 val heard = lastHeard(t.optString("kind"), t.getLong("handshakeAgeSec"))
-                val down = if (t.optBoolean("notResponding")) " | NOT RESPONDING" else ""
+                val down = when {
+                    !t.optBoolean("notResponding") -> ""
+                    t.optBoolean("dnsNotResponding") -> " | NOT RESPONDING (DNS server in its link)"
+                    else -> " | NOT RESPONDING"
+                }
                 val cfg = t.optInt("configs", 1).let { n -> if (n > 1) " | config ${t.optInt("config", 1)} of $n" else "" }
                 append(
                     "[${t.getString("country")}] $heard$down$cfg | rx ${t.getLong("rxBytes")} B tx ${t.getLong("txBytes")} B" +

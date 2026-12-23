@@ -67,6 +67,10 @@ var (
 	errPassword    = message("the link's password can't be read")
 	errNoUser      = message("the link has a password but no username")
 	errLongUserPwd = message("the username and the password can be at most 255 bytes each")
+	errDNS         = message("the link's DNS server (dns) must be one IP address that can be asked, with no port")
+	errDNSTwice    = message("the link can name only one DNS server (dns)")
+	errDNSInName   = message("the link has its DNS server (dns) after the #, where only a name goes; put it before the #")
+	errSOCKSSet    = message("a socks5:// link can have only the dns setting after the ?")
 	errVersion1    = message("this is a Hysteria version 1 link; only version 2 (hysteria2://) works")
 	errRealm       = message("Hysteria realm links aren't supported; use a hysteria2:// link")
 	errSettings    = message("the link's settings, after the ?, can't be read")
@@ -83,9 +87,10 @@ type Link struct {
 	Kind     string // Shadowsocks, SOCKS5 or Hysteria2
 	Host     string // an IP address or a DNS name
 	Port     uint16
-	Method   string // Shadowsocks only
-	Password string // for Hysteria 2 all of its sign-in, such as user:password
-	Username string // SOCKS5 only; "" for none
+	Method   string     // Shadowsocks only
+	Password string     // for Hysteria 2 all of its sign-in, such as user:password
+	Username string     // SOCKS5 only; "" for none
+	DNS      netip.Addr // the DNS server to ask through the proxy; not valid for none
 
 	// Hysteria 2 only.
 	SNI          string // the name its certificate must have: a DNS name or an IP address
@@ -189,7 +194,10 @@ func Parse(text string) (*Link, error) {
 	if strings.ContainsFunc(text, unicode.IsControl) {
 		return nil, errControl
 	}
-	rest, _, _ = strings.Cut(rest, "#") // the tag is only a name
+	rest, tag, _ := strings.Cut(rest, "#") // the tag is only a name
+	if tag = strings.ToLower(tag); strings.Contains(tag, "?dns=") || strings.Contains(tag, "&dns=") {
+		return nil, errDNSInName // added at the end of a link with a name: ignoring it would use another server
+	}
 	rest, query, _ := strings.Cut(rest, "?")
 	userinfo, server := "", rest
 	if i := strings.LastIndexByte(rest, '@'); i >= 0 {
@@ -205,7 +213,10 @@ func Parse(text string) (*Link, error) {
 	if err := l.setServer(server); err != nil {
 		return nil, err
 	}
-	var err error
+	err := l.setDNS(query)
+	if err != nil {
+		return nil, err
+	}
 	switch kind {
 	case Shadowsocks:
 		if hasPlugin(query) {
@@ -231,6 +242,42 @@ func hasPlugin(query string) bool {
 		}
 	}
 	return false
+}
+
+// setDNS reads the dns setting, which every kind of link can have. Other
+// settings are left to the kind. SOCKS5 has none, so there a mistyped dns is
+// refused rather than ignored.
+func (l *Link) setDNS(query string) error {
+	seen := false
+	for kv := range strings.SplitSeq(query, "&") {
+		if kv == "" {
+			continue // a stray & names no setting
+		}
+		k, v, _ := strings.Cut(kv, "=")
+		if k, err := url.QueryUnescape(k); err != nil || !strings.EqualFold(k, "dns") {
+			if l.Kind == SOCKS5 {
+				return errSOCKSSet
+			}
+			continue
+		}
+		if seen {
+			return errDNSTwice
+		}
+		seen = true
+		v, err := url.QueryUnescape(v)
+		if err != nil {
+			return errDNS
+		}
+		a, err := netip.ParseAddr(v)
+		a = a.Unmap()
+		// An IPv6 link-local address means nothing without its zone, and a zone
+		// nothing to the proxy.
+		if err != nil || !usable(a) || a.Zone() != "" || a.Is6() && a.IsLinkLocalUnicast() || a == netip.AddrFrom4([4]byte{255, 255, 255, 255}) {
+			return errDNS
+		}
+		l.DNS = a
+	}
+	return nil
 }
 
 func (l *Link) setServer(s string) error {

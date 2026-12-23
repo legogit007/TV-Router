@@ -77,6 +77,7 @@ func (c *Client) socks5(raw *sock, cmd byte, to M.Socksaddr) (port uint16, err e
 		c.authFailed.Store(true)
 		return 0, errAuth
 	}
+	c.heard()
 	if _, err := raw.Write(appendAddr([]byte{5, cmd, 0}, to)); err != nil {
 		return 0, err
 	}
