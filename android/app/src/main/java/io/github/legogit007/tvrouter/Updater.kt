@@ -542,8 +542,16 @@ object Updater {
         error("too many redirects")
     }
 
+    /**
+     * Android's answer is about a session given up earlier, and something else
+     * runs now. Abandoning a session makes Android report it as cancelled, which
+     * can arrive when the next download has already started.
+     */
+    private fun fromEarlierSession(id: Int) = id != session && status.phase != Phase.IDLE
+
     /** UpdateReceiver: Android needs the user to confirm. Main thread. */
-    internal fun needsConfirm(intent: Intent) {
+    internal fun needsConfirm(id: Int, intent: Intent) {
+        if (fromEarlierSession(id)) return
         confirm = intent
         RoutingState.log("Android asks you to confirm the update.")
         notifyListeners()
@@ -570,7 +578,7 @@ object Updater {
                 ctx.packageManager.packageInstaller.abandonSession(id)
             } catch (_: Exception) {}
         }
-        finished(false, message)
+        finished(id, false, message)
     }
 
     /**
@@ -590,7 +598,8 @@ object Updater {
     }
 
     /** UpdateReceiver: the install finished without TV Router being replaced (it failed or was declined). */
-    internal fun finished(ok: Boolean, message: String) {
+    internal fun finished(id: Int, ok: Boolean, message: String) {
+        if (fromEarlierSession(id)) return
         if (status.phase == Phase.IDLE && session == -1) return // already ended (abandoned, then Android's answer)
         session = -1
         confirmShown = false
@@ -607,6 +616,7 @@ object Updater {
  */
 class UpdateReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        val id = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
         when (val s = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 // The typed overload only from API 34, as AndroidX IntentCompat does:
@@ -618,13 +628,13 @@ class UpdateReceiver : BroadcastReceiver() {
                     intent.getParcelableExtra(Intent.EXTRA_INTENT)
                 }
                 if (confirm == null) {
-                    Updater.finished(false, "Android asked for confirmation but gave no screen for it")
+                    Updater.finished(id, false, "Android asked for confirmation but gave no screen for it")
                 } else {
-                    Updater.needsConfirm(confirm)
+                    Updater.needsConfirm(id, confirm)
                 }
             }
 
-            PackageInstaller.STATUS_SUCCESS -> Updater.finished(true, "")
+            PackageInstaller.STATUS_SUCCESS -> Updater.finished(id, true, "")
 
             else -> {
                 val why = when (s) {
@@ -637,7 +647,7 @@ class UpdateReceiver : BroadcastReceiver() {
                     else -> "Android reported status $s"
                 }
                 val detail = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
-                Updater.finished(false, if (detail.isNullOrBlank()) why else "$why ($detail)")
+                Updater.finished(id, false, if (detail.isNullOrBlank()) why else "$why ($detail)")
             }
         }
     }
