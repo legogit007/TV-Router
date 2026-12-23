@@ -16,8 +16,8 @@ import tvroute.Tvroute
  *
  *   adb shell 'content write --uri content://io.github.legogit007.tvrouter.import/IN' < IN.conf
  *
- * The file is a WireGuard or AmneziaWG config, or a text file with one ss://
- * or socks5:// link.
+ * The file is a WireGuard or AmneziaWG config, or a text file with one ss://,
+ * socks5:// or hysteria2:// link.
  *
  * adb streams the file straight into this process; it is validated,
  * encrypted with the Keystore key and never written anywhere in plain text.

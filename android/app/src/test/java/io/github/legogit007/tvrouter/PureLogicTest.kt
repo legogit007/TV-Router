@@ -50,9 +50,11 @@ class PureLogicTest {
         val plain = "amneziawg" to false
         val ss = "shadowsocks" to false
         val socks = "socks5" to false
+        val hy2 = "hysteria2" to false
         assertNull(line(ss))
         assertNull(line(socks, ss))
         assertNull(line(keyed, ss))
+        assertNull(line(keyed, hy2))
         assertEquals(PskLine(false, 1, 1), line(plain, socks))
         assertEquals(PskLine(false, 1, 2), line(keyed, plain, ss))
         assertEquals(PskLine(true, 0, 1), line(keyed))
@@ -64,6 +66,9 @@ class PureLogicTest {
             countConfigs(listOf("wireguard" to true, "amneziawg" to false, "shadowsocks" to false, "socks5" to false, "socks5" to false))
         )
         assertEquals(5, ConfigCount(1, 2, 1, 2).total)
+        val hy2 = countConfigs(listOf("hysteria2" to false, "socks5" to false))
+        assertEquals(ConfigCount(socks5 = 1, hysteria2 = 1), hy2)
+        assertEquals(2, hy2.proxies)
     }
 
     @Test fun proxiesHaveAnswersNotHandshakes() {
@@ -72,6 +77,7 @@ class PureLogicTest {
         assertEquals("handshake 5s ago", lastHeard("", 5))
         assertEquals("last answer 5s ago", lastHeard("socks5", 5))
         assertEquals("last answer none", lastHeard("shadowsocks", -1))
+        assertEquals("last answer 5s ago", lastHeard("hysteria2", 5))
     }
 
     @Test fun countryCodes() {

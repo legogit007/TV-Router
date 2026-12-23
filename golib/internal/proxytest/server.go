@@ -31,7 +31,7 @@ type Server struct {
 	Addr netip.AddrPort
 	// Mute keeps the server from answering anything, like one that went away.
 	Mute atomic.Bool
-	// NoUDP turns UDP off: SOCKS5 refuses it, Shadowsocks says nothing.
+	// NoUDP turns UDP off: SOCKS5 refuses it, the others say nothing.
 	NoUDP atomic.Bool
 	// Mangle, if set, returns the UDP answers to send for one: the plain
 	// packet, address first. SOCKS5 packets start with the three bytes before it.
@@ -43,6 +43,7 @@ type Server struct {
 	conns connSet
 	wg    sync.WaitGroup
 	seen  atomic.Int64
+	stop  func() // Hysteria 2, which has no listener here
 }
 
 // start listens on one port for TCP and UDP.
@@ -73,10 +74,11 @@ func (s *Server) start(t testing.TB, handle func(net.Conn)) {
 	t.Cleanup(s.Stop)
 }
 
-// Conns is how many TCP connections the server has now.
+// Conns is how many TCP connections the server has now. A Hysteria 2 server's
+// are those to what it was asked to reach.
 func (s *Server) Conns() int { return s.conns.count() }
 
-// Accepted is how many TCP connections the server ever had.
+// Accepted is how many TCP connections, or QUIC ones, the server ever had.
 func (s *Server) Accepted() int { return int(s.seen.Load()) }
 
 // Kill closes the server's connections. It takes new ones.
@@ -84,6 +86,10 @@ func (s *Server) Kill() { s.conns.closeNow() }
 
 // Stop ends the server: its port then refuses connections.
 func (s *Server) Stop() {
+	if s.stop != nil {
+		s.stop()
+		return
+	}
 	_ = s.ln.Close()
 	_ = s.udp.Close()
 	s.conns.closeAll()

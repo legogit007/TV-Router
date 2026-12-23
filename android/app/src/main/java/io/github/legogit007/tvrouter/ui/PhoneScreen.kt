@@ -157,6 +157,8 @@ internal fun PhoneScreen(phone: PhoneUi, actions: UiActions) {
                     when (pending.kind) {
                         SHADOWSOCKS -> PaneText(stringResource(R.string.phone_confirm_shadowsocks))
 
+                        HYSTERIA2 -> PaneText(stringResource(R.string.phone_confirm_hysteria2))
+
                         SOCKS5 -> PaneText(stringResource(R.string.socks5_warning), color = MaterialTheme.colorScheme.onSurface)
 
                         else -> {

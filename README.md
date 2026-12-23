@@ -63,7 +63,7 @@
 - A **WireGuard config file** (`.conf`) for each country, from your VPN provider
   or your own server. TV Router doesn't include servers or a VPN subscription.
   [AmneziaWG](https://docs.amnezia.org/documentation/amnezia-wg/) config files
-  work too, and so do [Shadowsocks and SOCKS5 proxy links](#good-to-know).
+  work too, and so do [Shadowsocks, SOCKS5 and Hysteria 2 proxy links](#good-to-know).
 
 ## Install
 
@@ -139,8 +139,9 @@ the signature.
 
 1. **Add a country.** Open *Countries › Add a country* and scan the QR code with
    a phone on the same Wi-Fi. Choose your WireGuard or AmneziaWG `.conf` file on the phone,
-   or paste a Shadowsocks (`ss://`) or SOCKS5 (`socks5://`) link. It's
-   encrypted before it leaves the phone ([how it works](docs/send-from-phone.md)).
+   or paste a Shadowsocks (`ss://`), SOCKS5 (`socks5://`) or Hysteria 2
+   (`hysteria2://`) link. It's encrypted before it leaves the phone
+   ([how it works](docs/send-from-phone.md)).
 2. **Give an app that country.** Open *Your apps*, choose *Add an app*, then pick
    the country under *Connect through*. Pick a blocking level there too.
 3. **Turn routing on.** Select *Routing*. Android asks once to allow the VPN.
@@ -189,9 +190,10 @@ Android may run it later.
 - **SOCKS5 isn't encrypted.** Your internet provider, and anyone else between the
   TV and the proxy, can see which sites you use and anything an app doesn't
   encrypt itself. The proxy's username and password are sent readable too.
-  Shadowsocks encrypts the traffic to the proxy server.
+  Shadowsocks and Hysteria 2 encrypt the traffic to the proxy server.
 - **Proxies carry less than a VPN.** A proxy country has no IPv6, and UDP other
   than DNS works only if the proxy carries it.
+  Hysteria 2 itself runs over UDP, so a network that blocks UDP blocks it.
   [What proxy links support](docs/interfaces.md#proxy-links-input).
 - **It doesn't make you anonymous.** It changes where an app's traffic leaves
   from. An app can still know you from your sign-in, payment details or device.
@@ -242,6 +244,7 @@ TV Router builds on [wireguard-go](https://git.zx2c4.com/wireguard-go/),
 [amneziawg-go](https://github.com/amnezia-vpn/amneziawg-go),
 [sing](https://github.com/SagerNet/sing) and
 [sing-shadowsocks2](https://github.com/SagerNet/sing-shadowsocks2),
+[Hysteria](https://github.com/apernet/hysteria),
 [gVisor](https://gvisor.dev/)'s network stack,
 [HaGeZi's DNS blocklists](https://github.com/hagezi/dns-blocklists),
 [Jetpack Compose for TV](https://developer.android.com/jetpack/androidx/releases/tv),
@@ -255,7 +258,7 @@ and in the app, under *Diagnostics › Licences*. The Obtainium badge
 "WireGuard" and the "WireGuard" logo are registered trademarks of
 [Jason A. Donenfeld](https://www.wireguard.com/). Android is a trademark of
 Google LLC. TV Router isn't affiliated with, endorsed by or sponsored by the
-WireGuard project, Amnezia, the Shadowsocks project, SagerNet, Google, YouTube or
+WireGuard project, Amnezia, the Shadowsocks project, SagerNet, the Hysteria project, Google, YouTube or
 any VPN or proxy provider. Other names belong to
 their owners and only say what TV Router works with.
 

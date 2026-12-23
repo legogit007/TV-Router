@@ -10,7 +10,8 @@
 // on the way out and back to the TUN address on the way in. DNS sent to the
 // VPN's DNS address is redirected to the chosen tunnel's own DNS server.
 //
-// A country can also leave through a Shadowsocks or SOCKS5 proxy (proxy.go).
+// A country can also leave through a Shadowsocks, SOCKS5 or Hysteria 2
+// proxy (proxy.go).
 //
 // Apps with no country can still be filtered: their UID maps to the direct
 // exit (direct.go), which sends their traffic out over the normal
@@ -235,7 +236,7 @@ func (r *Router) logf(format string, a ...any) {
 }
 
 // AddTunnel parses a wg-quick config and brings its WireGuard device up, or
-// parses an ss:// or socks5:// link and sets its proxy up (proxy.go).
+// parses a proxy link and sets its proxy up (proxy.go).
 // Call it before Start, while the app's own traffic is not yet affected
 // (the VPN's allowed list never includes this app, so its WireGuard UDP and
 // proxy connections always use the normal network). Spares added before it (AddSpare) are
@@ -297,11 +298,8 @@ func (r *Router) AddTunnel(country, confText string) (err error) {
 	switch t.kind() {
 	case "amneziawg":
 		kind = ", AmneziaWG"
-	case proxylink.Shadowsocks, proxylink.SOCKS5:
-		name := "SOCKS5"
-		if t.link.Kind == proxylink.Shadowsocks {
-			name = "Shadowsocks"
-		}
+	case proxylink.Shadowsocks, proxylink.SOCKS5, proxylink.Hysteria2:
+		name := map[string]string{proxylink.Shadowsocks: "Shadowsocks", proxylink.SOCKS5: "SOCKS5", proxylink.Hysteria2: "Hysteria 2"}[t.link.Kind]
 		r.logf("[%s] %s proxy set up: IPv6 none, DNS %s over TCP through it", country, name, proxyDNS)
 		return nil
 	}

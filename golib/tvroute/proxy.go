@@ -1,6 +1,6 @@
 package tvroute
 
-// Countries that leave through a Shadowsocks or SOCKS5 proxy.
+// Countries that leave through a Shadowsocks, SOCKS5 or Hysteria 2 proxy.
 //
 // Such a country works like the direct exit (direct.go): a user-space TCP/IP
 // stack ends the app's connections, and each is opened again. Here that is
@@ -69,8 +69,8 @@ func (c config) kind() string {
 	return "wireguard"
 }
 
-// ConfigKind says what a config is: "wireguard", "amneziawg", "shadowsocks"
-// or "socks5". Errors never contain key material or passwords.
+// ConfigKind says what a config is: "wireguard", "amneziawg", "shadowsocks",
+// "socks5" or "hysteria2". Errors never contain key material or passwords.
 func ConfigKind(text string) (kind string, err error) {
 	defer recoverTo(&err)
 	c, err := parseConfig(text, true)

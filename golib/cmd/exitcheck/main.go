@@ -1,5 +1,5 @@
 // Command exitcheck connects to each WireGuard config, or text file with a
-// Shadowsocks or SOCKS5 link, given on the command line (one at a time, on a
+// Shadowsocks, SOCKS5 or Hysteria 2 link, given on the command line (one at a time, on a
 // computer, through a userspace stack: nothing on the computer is rerouted),
 // reads the tunnel's exit IP from ipify through that tunnel, then looks the exit
 // IP up in two public IP-reputation services (ip-api.com and proxycheck.io) over

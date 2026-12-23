@@ -11,8 +11,8 @@ someone confirms on the TV.
    on the TV's own Wi-Fi or Ethernet address and shows a QR code, the address,
    two steps and a countdown. The TV shows when a phone has opened the page.
 2. On the phone, scanning the QR code opens a page in the browser. You pick or
-   paste a WireGuard or AmneziaWG `.conf` file, or a Shadowsocks (`ss://`) or
-   SOCKS5 (`socks5://`) link. The page checks that it looks like one, shows a link's
+   paste a WireGuard or AmneziaWG `.conf` file, or a Shadowsocks (`ss://`),
+   SOCKS5 (`socks5://`) or Hysteria 2 (`hysteria2://`) link. The page checks that it looks like one, shows a link's
    server but not its username, password or name, warns that SOCKS5 isn't
    encrypted, suggests a country from a two-letter code in the file
    name (`IN` in `tv-IN-12.conf`), and lists the countries already on the TV.

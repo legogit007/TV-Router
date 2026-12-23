@@ -592,7 +592,7 @@ func (r *Receiver) status(w http.ResponseWriter, req *http.Request) {
 // Summary is shown on the TV for confirmation. No key material.
 type Summary struct {
 	Country string `json:"country"`
-	// Kind: "wireguard", "amneziawg", "shadowsocks" or "socks5".
+	// Kind: "wireguard", "amneziawg", "shadowsocks", "socks5" or "hysteria2".
 	Kind      string   `json:"kind"`
 	Endpoints []string `json:"endpoints"`
 	Addresses []string `json:"addresses"`
