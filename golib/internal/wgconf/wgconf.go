@@ -37,8 +37,7 @@ type Peer struct {
 	PresharedKeyHex string
 	Endpoint        string // host:port as written in the file
 	AllowedIPs      []netip.Prefix
-	Keepalive       int
-	KeepaliveMax    int // above Keepalive when the config gives a range (AmneziaWG only)
+	Keepalive       span // seconds; a range only for AmneziaWG
 }
 
 // AllPeersHavePSK reports whether the config has at least one peer and every
@@ -236,7 +235,7 @@ func (p *Peer) set(key, val string) error {
 			return nil
 		}
 		if n, err := strconv.Atoi(val); err == nil && n >= 0 && n <= 65535 {
-			p.Keepalive, p.KeepaliveMax = n, n
+			p.Keepalive = span{uint32(n), uint32(n)}
 			return nil
 		}
 		n, err := parseSpan(val, 65535)
@@ -246,7 +245,7 @@ func (p *Peer) set(key, val string) error {
 		if n.lo == 0 {
 			return errZeroRange
 		}
-		p.Keepalive, p.KeepaliveMax = int(n.lo), int(n.hi)
+		p.Keepalive = n
 	}
 	return nil
 }
@@ -275,8 +274,8 @@ func (c *Config) UAPI(resolve func(host string) (netip.Addr, error)) (string, er
 			fmt.Fprintf(&b, "preshared_key=%s\n", p.PresharedKeyHex)
 		}
 		fmt.Fprintf(&b, "endpoint=%s\n", netip.AddrPortFrom(ip, uint16(portN)))
-		if p.KeepaliveMax > 0 {
-			fmt.Fprintf(&b, "persistent_keepalive_interval=%s\n", span{uint32(p.Keepalive), uint32(p.KeepaliveMax)})
+		if p.Keepalive.hi > 0 {
+			fmt.Fprintf(&b, "persistent_keepalive_interval=%s\n", p.Keepalive)
 		}
 		b.WriteString("replace_allowed_ips=true\n")
 		for _, a := range p.AllowedIPs {

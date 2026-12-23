@@ -448,7 +448,7 @@ func (s *Shadowsocks) sealPacket(c *udpClient, b []byte) []byte {
 	if !s.is2022 {
 		salt := make([]byte, s.size)
 		_, _ = rand.Read(salt)
-		return s.subkey(salt).Seal(salt, make([]byte, 12), b, nil)
+		return s.subkey(salt).Seal(salt, make([]byte, 12), b, nil) // #nosec G407 -- the protocol's nonce: each packet has its own key
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()

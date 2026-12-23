@@ -25,6 +25,8 @@ import (
 	"github.com/legogit007/tv-router/golib/internal/wgengine"
 )
 
+const maxDown = 16 << 20 // bytes one /down may ask for
+
 // Conf runs a server and returns a client config for it. The server answers
 // http://10.0.0.1/ on ports 80 and 81 with exit, and /down?bytes=N with N
 // bytes. settings are the server's own AmneziaWG settings as UAPI lines; with
@@ -66,7 +68,11 @@ func Conf(t testing.TB, exit, settings, iface, peer string) (conf, port string) 
 			_ = http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { // #nosec G114 -- a test's own client
 				_, _ = io.Copy(io.Discard, r.Body) // closing with unread data would reset the connection
 				if r.URL.Path == "/down" {
-					n, _ := strconv.Atoi(r.URL.Query().Get("bytes"))
+					n, err := strconv.Atoi(r.URL.Query().Get("bytes"))
+					if err != nil || n < 0 || n > maxDown {
+						http.Error(w, "bad size", http.StatusBadRequest)
+						return
+					}
 					_, _ = w.Write(make([]byte, n)) // #nosec G705 -- zeros
 					return
 				}

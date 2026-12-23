@@ -223,7 +223,7 @@ func (a *amnezia) uapi() string {
 // means plain WireGuard, whatever AmneziaWG keys it lists as off.
 func (c *Config) AmneziaWG() bool {
 	for _, p := range c.Peers {
-		if p.KeepaliveMax > p.Keepalive {
+		if p.Keepalive.hi > p.Keepalive.lo {
 			return true
 		}
 	}
