@@ -30,6 +30,8 @@ type Net struct {
 	DNSPerConn atomic.Int64
 	// StallDNS keeps queries over TCP unanswered.
 	StallDNS atomic.Bool
+	// RefuseDNS closes port 53 of every address.
+	RefuseDNS atomic.Bool
 
 	mu      sync.Mutex
 	asked   []string
@@ -135,7 +137,7 @@ func (n *Net) dial(network, dest string) (net.Conn, error) {
 			to = n.dns.LocalAddr().String()
 		}
 	}
-	if to == "" {
+	if to == "" || port == "53" && n.RefuseDNS.Load() {
 		return nil, errors.New("refused")
 	}
 	return net.Dial(network, to)

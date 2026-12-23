@@ -73,16 +73,22 @@ internal fun routeWords(state: RouteState, filteredHome: Boolean): String = stri
     }
 )
 
-/** Why a route isn't connected and what to do about it, for the app's own pane; null when it is. */
+/** Why a route isn't connected and what to do about it, for the app's own pane; null when it is. [dnsDown]: only the link's DNS server is silent. */
 @Composable
-internal fun routeHelp(app: UiApp, state: RouteState): String? {
+internal fun routeHelp(app: UiApp, state: RouteState, dnsDown: Boolean): String? {
     val country = countryName(app.country.orEmpty())
     return when (state) {
         RouteState.NO_NETWORK -> stringResource(R.string.route_help_no_network, country)
-        RouteState.NOT_RESPONDING -> stringResource(R.string.route_help_not_responding, country)
+
+        RouteState.NOT_RESPONDING ->
+            stringResource(if (dnsDown) R.string.route_help_dns_not_responding else R.string.route_help_not_responding, country)
+
         RouteState.BLOCKED_PRIVACY -> stringResource(R.string.route_help_privacy)
+
         RouteState.ROUTING_OFF -> stringResource(R.string.route_help_off)
+
         RouteState.CONNECTING -> stringResource(R.string.route_connecting)
+
         RouteState.CONNECTED, RouteState.NORMAL -> null
     }
 }
@@ -240,7 +246,15 @@ internal data class Aim(val country: String?)
  * aimed there, so you see the route before you pick it.
  */
 @Composable
-internal fun RouteLineDetail(app: UiApp, state: RouteState, aim: Aim?, trackersBlocked: Int, focused: Boolean, progress: () -> Float) {
+internal fun RouteLineDetail(
+    app: UiApp,
+    state: RouteState,
+    dnsDown: Boolean,
+    aim: Aim?,
+    trackersBlocked: Int,
+    focused: Boolean,
+    progress: () -> Float
+) {
     // Aimed at another choice, the line shows it dashed: where the app would go, not yet connected.
     val aimed = aim != null && aim.country != app.country
     val destination = if (aimed) aim.country else app.country
@@ -288,7 +302,7 @@ internal fun RouteLineDetail(app: UiApp, state: RouteState, aim: Aim?, trackersB
                 )
             }
         }
-        routeHelp(app, state)?.let {
+        routeHelp(app, state, dnsDown)?.let {
             val broken = state.lineStyle() == LineStyle.BROKEN
             Text(
                 it,

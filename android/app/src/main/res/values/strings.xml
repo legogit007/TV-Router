@@ -32,6 +32,7 @@
     <string name="route_privacy">Blocked for privacy</string>
     <string name="route_help_no_network">Blocked: %1$s couldn’t connect. Turn routing off and on to try again, or choose another country. Normal connection uses your real location.</string>
     <string name="route_help_not_responding">No network: %1$s’s server doesn’t answer. Wait for it, or choose another country.</string>
+    <string name="route_help_dns_not_responding">No network: the DNS server in %1$s’s proxy link doesn’t answer, but the proxy does. Check the link’s dns address, or choose another country.</string>
     <string name="route_help_privacy">Blocked by strict mode, so it has no network: this app may use location or nearby devices. Remove that access, or turn strict mode off in Privacy check.</string>
     <string name="route_privacy_fix">Change this app’s permissions</string>
     <string name="route_help_off">Routing is off, so this app uses your normal connection.</string>
@@ -239,6 +240,7 @@
     <string name="country_unused">Not in use</string>
     <string name="country_failed">Couldn’t connect · its apps have no network</string>
     <string name="country_not_responding">Not responding · its server doesn’t answer</string>
+    <string name="country_dns_not_responding">Not responding · the DNS server in its link doesn’t answer</string>
     <string name="country_routing_off">Ready</string>
     <string name="add_country">Add a country</string>
     <string name="add_country_hint">Send its config file or link from your phone</string>

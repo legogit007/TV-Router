@@ -56,6 +56,7 @@ var Times = struct {
 	DNSWait     time.Duration // one query over TCP
 	DNSReused   time.Duration // the same, on a connection that may be dead
 	DNSIdle     time.Duration // how long an idle DNS connection is kept
+	DNSDown     time.Duration // lookups without an answer, from a proxy that is there: blame the link's DNS server
 	// Hysteria 2 only.
 	Connect      time.Duration // connecting and signing in
 	ConnectAgain time.Duration // a failed connect stands for the next ones this long, so many apps don't hammer the server
@@ -70,6 +71,7 @@ var Times = struct {
 	DNSWait:     10 * time.Second,
 	DNSReused:   2 * time.Second,
 	DNSIdle:     10 * time.Second,
+	DNSDown:     20 * time.Second,
 
 	Connect:      10 * time.Second,
 	ConnectAgain: time.Second,
@@ -85,7 +87,8 @@ const (
 	synBytes = 40
 )
 
-// checkServer answers the client's own checks, through the proxy.
+// checkServer answers the client's own checks, through the proxy, unless the
+// link names a DNS server.
 var checkServer = netip.MustParseAddrPort("1.1.1.1:53")
 
 // What is known about the proxy and UDP.
@@ -112,22 +115,25 @@ type epoch struct {
 // Client is one proxy server and the connections through it.
 type Client struct {
 	link   *proxylink.Link
-	method cipher.Method // nil except for Shadowsocks
+	dns    netip.AddrPort // answers the checks: the link's DNS server or checkServer
+	method cipher.Method  // nil except for Shadowsocks
 	logf   func(string, ...any)
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 
-	mu     sync.Mutex
-	closed bool
-	ep     *epoch
-	conns  map[*sock]struct{}
-	idle   []*idleConn // for DNS (dnstcp.go)
+	mu      sync.Mutex
+	closed  bool
+	ep      *epoch
+	conns   map[*sock]struct{}
+	idle    []*idleConn // for DNS (dnstcp.go)
+	lookups lookups     // linkdns.go
 
 	start      time.Time // what now counts from
 	rx, tx     atomic.Int64
 	lastAnswer atomic.Int64 // when, by now; 0 for never
-	lastSent   atomic.Int64 // the same, without the client's own checks
+	lastHeard  atomic.Int64 // when the proxy last showed it is there, relaying or not, by now
+	lastSent   atomic.Int64 // the same as lastAnswer, without the client's own checks
 	waiting    atomic.Int64 // when the first bytes with no answer yet were sent; 0 for none
 	sentNow    chan struct{}
 	authFailed atomic.Bool
@@ -143,8 +149,11 @@ type Client struct {
 // whether it carries UDP.
 func New(l *proxylink.Link, server netip.AddrPort, logf func(string, ...any)) (*Client, error) {
 	c := &Client{
-		link: l, logf: logf, start: clock(), conns: map[*sock]struct{}{},
+		link: l, dns: checkServer, logf: logf, start: clock(), conns: map[*sock]struct{}{},
 		sentNow: make(chan struct{}, 1), udpAsk: make(chan struct{}, 1), dnsSlots: make(chan struct{}, maxDNS),
+	}
+	if l.DNS.IsValid() {
+		c.dns = netip.AddrPortFrom(l.DNS, 53)
 	}
 	if l.Kind == proxylink.Shadowsocks {
 		m, err := newMethod(l)
@@ -284,11 +293,23 @@ func (c *Client) Hint() string {
 		default:
 			return why.hint
 		}
+	// A Shadowsocks server gives no reasons, so a DNS server that doesn't
+	// answer looks the same as a wrong password or a server that is gone.
 	case c.lastAnswer.Load() != 0:
+		if c.link.DNS.IsValid() {
+			return "it may also be the DNS server in its link that doesn't answer"
+		}
 	case c.link.Keys() != nil:
-		return "check its password, its cipher and the TV's clock"
+		return "check its password, its cipher and the TV's clock" + c.orDNS()
 	default:
-		return "check its password and cipher"
+		return "check its password and cipher" + c.orDNS()
+	}
+	return ""
+}
+
+func (c *Client) orDNS() string {
+	if c.link.DNS.IsValid() {
+		return ", and the DNS server in its link"
 	}
 	return ""
 }
@@ -368,18 +389,24 @@ func (c *Client) watchSilence() {
 	}
 }
 
-func (c *Client) check() {
+// check reports whether the DNS server answered.
+func (c *Client) check() bool {
 	if h := c.hysteria2Conn(); h != nil {
 		c.spawn(h.ask)
 	}
 	ctx, cancel := context.WithTimeout(c.ctx, Times.CheckWait)
 	defer cancel()
-	conn, err := c.dialTCP(ctx, checkServer.String(), true)
+	c.asking(c.dns)
+	conn, err := c.dialTCP(ctx, c.dns.String(), true)
 	if err != nil {
-		return
+		return false
 	}
 	defer func() { _ = conn.Close() }()
-	_, _ = roundTrip(ctx, conn, checkQuery())
+	if _, err = roundTrip(ctx, conn, checkQuery()); err != nil {
+		return false
+	}
+	c.told(c.dns)
+	return true
 }
 
 // UDP reports whether the proxy carries UDP, as far as is known. An old
@@ -412,13 +439,16 @@ func (c *Client) watchUDP() {
 		began := c.now()
 		ok, refused := c.tryUDP(ep.ctx)
 		silent := func() bool { return !ok && !refused && c.lastAnswer.Load() < began }
-		if silent() && ep.ctx.Err() == nil {
-			c.check() // a closed UDP port refuses before TCP had time to answer
+		// Nor is a dead DNS server about UDP. 1.1.1.1 is taken to be there.
+		ownDNS := !ok && !refused && c.link.DNS.IsValid()
+		answers := false
+		if (silent() || ownDNS) && ep.ctx.Err() == nil {
+			answers = c.check() // a closed UDP port refuses before TCP had time to answer
 		}
 		if ep.ctx.Err() != nil {
 			continue // a reset asked again
 		}
-		if silent() {
+		if silent() || ownDNS && !answers {
 			// The proxy says nothing at all: that isn't about UDP.
 			c.udpChecked.Store(c.now() - int64(Times.UDPEvery-udpAgain))
 			continue
@@ -429,9 +459,12 @@ func (c *Client) watchUDP() {
 			state = udpYes
 		}
 		if c.udp.Swap(state) != state {
-			if ok {
+			switch {
+			case ok:
 				c.logf("the proxy carries UDP")
-			} else {
+			case ownDNS:
+				c.logf("the proxy doesn't carry UDP, or the DNS server in its link answers over TCP only: apps are told there is no UDP and use TCP")
+			default:
 				c.logf("the proxy doesn't carry UDP: apps are told so at once and use TCP")
 			}
 		}
@@ -443,7 +476,7 @@ func (c *Client) watchUDP() {
 func (c *Client) tryUDP(ctx context.Context) (ok, refused bool) {
 	ctx, cancel := context.WithTimeout(ctx, udpTries*Times.UDPTry)
 	defer cancel()
-	conn, err := c.dialUDP(ctx, checkServer)
+	conn, err := c.dialUDP(ctx, c.dns)
 	if err != nil {
 		return false, errors.Is(err, ErrRefused)
 	}
@@ -472,12 +505,18 @@ func (c *Client) tryUDP(ctx context.Context) (ok, refused bool) {
 }
 
 // DialContext connects to address through the proxy. "tcp" takes an IP
-// address or a name, which the proxy looks up; "udp" takes an IP address.
+// address or a name, which the link's DNS server looks up or, without one, the
+// proxy; "udp" takes an IP address.
 // UDP to port 53 becomes DNS over TCP, so names resolve through a proxy
 // without UDP too.
 func (c *Client) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
 	switch network {
 	case "tcp", "tcp4":
+		if host, port, err := net.SplitHostPort(address); err == nil && c.link.DNS.IsValid() {
+			if _, err := netip.ParseAddr(host); err != nil {
+				return c.dialName(ctx, host, port)
+			}
+		}
 		return c.dialTCP(ctx, address, false)
 	case "udp", "udp4":
 		to, err := netip.ParseAddrPort(address)

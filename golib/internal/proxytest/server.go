@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -44,6 +45,16 @@ type Server struct {
 	wg    sync.WaitGroup
 	seen  atomic.Int64
 	stop  func() // Hysteria 2, which has no listener here
+}
+
+// LinkWithDNS is Link with a DNS server of its own.
+func (s *Server) LinkWithDNS(dns string) string {
+	link, name, _ := strings.Cut(s.Link, "#")
+	sep := "?"
+	if strings.Contains(link, "?") {
+		sep = "&"
+	}
+	return link + sep + "dns=" + dns + "#" + name
 }
 
 // start listens on one port for TCP and UDP.

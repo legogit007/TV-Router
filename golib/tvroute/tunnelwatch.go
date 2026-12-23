@@ -135,6 +135,9 @@ func (r *Router) watchTunnels(stop <-chan struct{}) {
 						if hint = t.proxy.Hint(); hint != "" {
 							hint = "; " + hint
 						}
+						if t.proxy.DNSDown() {
+							missing, hint = "answer from the DNS server in its link", "; the proxy itself answers"
+						}
 					} else if t.cfg.MustMatchServer() {
 						hint = "; its S1 to S4, H1 to H4, HeaderProtectionKey and RandomTrailers settings must match the server's"
 					}

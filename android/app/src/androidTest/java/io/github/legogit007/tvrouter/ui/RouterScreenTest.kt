@@ -24,6 +24,7 @@ import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
@@ -335,6 +336,16 @@ class RouterScreenTest {
         rule.onNode(hasContentDescription("News Player, routed via United Kingdom")).assertDoesNotExist()
         rule.onNode(hasContentDescription("Sport Live, routed via New Zealand")).assertExists()
         assertEquals("Routing on · 1 app without network", pillText(state, rule.activity.resources, listOf("GB")))
+    }
+
+    /** Only the DNS server in the proxy link is silent: the app's pane blames that, not the country's server. */
+    @Test
+    fun silentLinkDnsIsNotBlamedOnTheProxy() {
+        stats = LiveStats(notResponding = listOf("GB"), dnsNotResponding = listOf("GB"))
+        show(running())
+        listOf(Key.DirectionRight, Key.DirectionCenter).forEach(::press)
+        rule.onNodeWithText(rule.activity.getString(R.string.route_help_dns_not_responding, countryName("GB"))).assertExists()
+        rule.onNodeWithText(rule.activity.getString(R.string.route_help_not_responding, countryName("GB"))).assertDoesNotExist()
     }
 
     /** The line at the top of an app's pane follows the choice that has focus, and returns to the real one. */

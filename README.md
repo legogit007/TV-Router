@@ -194,6 +194,8 @@ Android may run it later.
 - **Proxies carry less than a VPN.** A proxy country has no IPv6, and UDP other
   than DNS works only if the proxy carries it.
   Hysteria 2 itself runs over UDP, so a network that blocks UDP blocks it.
+  Lookups go to `1.1.1.1` through the proxy, or to a DNS server you name in the
+  link (`?dns=192.168.1.5`).
   [What proxy links support](docs/interfaces.md#proxy-links-input).
 - **It doesn't make you anonymous.** It changes where an app's traffic leaves
   from. An app can still know you from your sign-in, payment details or device.

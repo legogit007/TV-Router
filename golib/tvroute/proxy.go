@@ -10,13 +10,15 @@ package tvroute
 //
 // What differs from a WireGuard country:
 //   - There is no IPv6: apps are told so, as for a config without it.
-//   - The country's DNS server is 1.1.1.1, asked through the proxy, because
-//     a link names none. All DNS goes over TCP, which every proxy carries.
+//   - The country's DNS server is the one in the link (dns=), or 1.1.1.1. It
+//     is asked through the proxy, so it can be one only the proxy reaches. All
+//     DNS goes over TCP, which every proxy carries.
 //   - Other UDP needs a proxy that carries it. Until that is known, and when
 //     it doesn't, the app is told "port unreachable" at once and uses TCP.
 //   - The proxy's last answer takes the place of the last handshake.
 
 import (
+	"cmp"
 	"encoding/binary"
 	"fmt"
 	"net/netip"
@@ -28,7 +30,10 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/stack"
 )
 
+// proxyDNS is for a link that names no DNS server.
 var proxyDNS = netip.MustParseAddr("1.1.1.1")
+
+func linkDNS(l *proxylink.Link) netip.Addr { return cmp.Or(l.DNS, proxyDNS) }
 
 // proxyKeyLife is how long a proxy's answer is good for while apps send. The
 // client asks for one itself after a few seconds without. A variable so tests
@@ -112,7 +117,7 @@ func (r *Router) newProxyTunnel(country string, l *proxylink.Link) (*tunnel, err
 	opts := proxyOpts
 	opts.name, opts.dial = country, client.DialContext
 	opts.failed = func(proto uint8, id stack.TransportEndpointID, err error) { r.directFailed(t, proto, id, err) }
-	if t.direct, err = newDirectNet(t.pipe, []netip.Addr{proxyDNS}, opts, r.logf); err != nil {
+	if t.direct, err = newDirectNet(t.pipe, []netip.Addr{linkDNS(l)}, opts, r.logf); err != nil {
 		_ = t.pipe.Close() // nothing reads it yet
 		client.Close()
 		return nil, fmt.Errorf("%s: %w", country, err)

@@ -47,7 +47,7 @@ func TestParse(t *testing.T) {
 		"socks5://a.example:1080":                        socks("a.example", 1080, "", ""),
 		"socks5://192.168.1.5:1080/#home":                socks("192.168.1.5", 1080, "", ""),
 		"socks5://[fd00::1]:1080":                        socks("fd00::1", 1080, "", ""),
-		"socks5://us%20er:p%3A%40ss@a.example:1080?x=1":  socks("a.example", 1080, "us er", "p:@ss"),
+		"socks5://us%20er:p%3A%40ss@a.example:1080/?":    socks("a.example", 1080, "us er", "p:@ss"),
 		"socks5://user@a.example:1080":                   socks("a.example", 1080, "user", ""),
 		"socks5://user:@a.example:1080":                  socks("a.example", 1080, "user", ""),
 		"socks5://u:p+q@my_host.a-b.example.:1080":       socks("my_host.a-b.example.", 1080, "u", "p+q"),
@@ -159,6 +159,108 @@ func TestParseRefuses(t *testing.T) {
 	}
 }
 
+// Links of every kind take the same dns setting.
+var dnsLinks = []string{
+	"ss://" + b64("aes-128-gcm:hunter2pass") + "@a.example:8388",
+	"socks5://secretuser:hunter2pass@a.example:1080",
+	"hy2://hunter2pass@a.example",
+}
+
+func TestParseDNS(t *testing.T) {
+	for _, link := range dnsLinks {
+		plain, err := Parse(link)
+		if err != nil || plain.DNS.IsValid() {
+			t.Fatalf("%q: %v, %v", link, plain, err)
+		}
+		for query, want := range map[string]string{
+			"?dns=192.168.1.5":              "192.168.1.5",
+			"/?dns=9.9.9.9#my%20proxy":      "9.9.9.9",
+			"?DNS=10.0.0.1":                 "10.0.0.1",
+			"?%64ns=10.0.0.1":               "10.0.0.1",
+			"?dns=127.0.0.1":                "127.0.0.1", // the proxy's own machine
+			"?dns=fd00::5":                  "fd00::5",
+			"?dns=fd00%3A%3A5":              "fd00::5",
+			"?dns=::ffff:192.168.1.5":       "192.168.1.5",
+			"?dns=192.168.1.5#dns=10.0.0.1": "192.168.1.5",
+			"?dns=192.168.1.5&":             "192.168.1.5",
+			"?&dns=192.168.1.5&&#name":      "192.168.1.5",
+		} {
+			got, err := Parse(link + query)
+			if err != nil {
+				t.Errorf("%q: %v", link+query, err)
+				continue
+			}
+			if got.DNS.String() != want {
+				t.Errorf("%q: DNS %v", link+query, got.DNS)
+			}
+			got.DNS = netip.Addr{}
+			if *got != *plain {
+				t.Errorf("%q: something else changed", link+query)
+			}
+		}
+	}
+}
+
+func TestParseDNSRefuses(t *testing.T) {
+	const one, twice, name = "one IP address", "only one DNS server", "before the #"
+	for _, link := range dnsLinks {
+		for query, want := range map[string]string{
+			"?dns=":                              one,
+			"?dns":                               one,
+			"?dns=secret.example":                one,
+			"?dns=192.168.1":                     one,
+			"?dns=192.168.77.300":                one,
+			"?dns=192.168.77.5:53":               one,
+			"?dns=[fd00::77]":                    one,
+			"?dns=192.168.77.5,192.168.77.6":     one,
+			"?dns=192.168.77.5%20":               one,
+			"?dns=192.168.77.5%zz":               one,
+			"?dns=0.0.0.0":                       one,
+			"?dns=::":                            one,
+			"?dns=224.0.0.77":                    one,
+			"?dns=ff02::77":                      one,
+			"?dns=255.255.255.255":               one,
+			"?dns=fe80::77":                      one,
+			"?dns=fe80::77%25wlan0":              one,
+			"?dns=192.168.77.5&dns=192.168.77.5": twice,
+			"?dns=192.168.77.5&DNS=192.168.77.6": twice,
+			"?dns=192.168.77.5&dns=":             twice,
+			"#secretname?dns=192.168.77.5":       name,
+			"#secretname?a=b&DNS=192.168.77.5":   name,
+		} {
+			l, err := Parse(link + query)
+			if err == nil || l != nil {
+				t.Errorf("%q accepted", link+query)
+				continue
+			}
+			if !strings.Contains(err.Error(), want) || !slices.Contains(messages, err) {
+				t.Errorf("%q: %q doesn't say %q", link+query, err, want)
+			}
+			for _, s := range []string{"77", "secret", "hunter2", "wlan0", "a.example"} {
+				if strings.Contains(err.Error(), s) {
+					t.Errorf("%q: %q repeats %q", link+query, err, s)
+				}
+			}
+		}
+	}
+}
+
+// A mistyped dns must not go unnoticed. Shadowsocks and Hysteria 2 links come
+// with settings of other apps, so only SOCKS5 can be strict.
+func TestOtherSettings(t *testing.T) {
+	for _, query := range []string{"?dsn=192.168.77.5", "?dns=192.168.77.5&secret=1", "?udp=true", "?%zz=1", "?x"} {
+		for i, link := range dnsLinks {
+			_, err := Parse(link + query)
+			switch {
+			case i == 1 && (err == nil || !strings.Contains(err.Error(), "only the dns setting") || !slices.Contains(messages, err)):
+				t.Errorf("%q: %v", link+query, err)
+			case i != 1 && err != nil && query != "?%zz=1":
+				t.Errorf("%q: %v", link+query, err)
+			}
+		}
+	}
+}
+
 func TestIs(t *testing.T) {
 	for text, want := range map[string]bool{
 		"":                                     false,
@@ -215,7 +317,7 @@ func FuzzProxyLink(f *testing.F) {
 	for _, s := range []string{
 		"ss://YWVzLTEyOC1nY206dGVzdA@192.168.100.1:8888#Example1",
 		"ss://2022-blake3-aes-128-gcm:" + pct(key16) + "@[::1]:8/?plugin=x",
-		"socks5://user:pass@a.example:1080/",
+		"socks5://user:pass@a.example:1080/", "socks5://a.example:1080?dns=192.168.1.5#x", "ss://YTpi@a:1/?plugin=&dns=fd00::1&dns=",
 		"hysteria2://us%20er:p@a.example:443,5000-6000/?insecure=1&obfs=gecko&obfs-password=pass&pinSHA256=" + pin + "&sni=b.example#x",
 		"hy2://[::1]", "hy2://a.example:1-/?ech=x", "hysteria://a.example:1",
 		"\ufeffsocks5://a.example:1\n", "ss://@:", "socks5://[", "ss://%:%@%:1",
@@ -238,6 +340,9 @@ func FuzzProxyLink(f *testing.F) {
 			t.Fatalf("Server() = %q", l.Server())
 		} else if err != nil && l.Server() != l.Host+":"+strconv.Itoa(int(l.Port)) {
 			t.Fatalf("Server() = %q", l.Server())
+		}
+		if d := l.DNS; d != (netip.Addr{}) && (!usable(d) || d.Zone() != "" || d.Is4In6()) {
+			t.Fatalf("DNS server %v", d)
 		}
 		switch l.Kind {
 		case Shadowsocks:

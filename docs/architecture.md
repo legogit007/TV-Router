@@ -173,12 +173,13 @@ Inside `tvroute`:
   called only when the TV moves to another network that isn't a VPN
   (`NetworkMoves.kt`): TV Router's own VPN, set up again on every route change,
   can also be reported as the new default network.
-- **Dead servers.** `tunnelwatch` flags a country whose tunnel keeps sending
-  without getting a handshake back. A proxy has no handshakes: when nothing comes
-  back through it, it's asked for a DNS answer from `1.1.1.1`, so a dead proxy is told
-  from a site that doesn't answer. `spares` first looks the endpoint name up
-  again (dynamic DNS), then moves the country to its next spare config. The
-  app-to-country map stays the same.
+- **Dead servers.** `tunnelwatch` flags a country whose tunnel keeps sending without
+  getting a handshake back. A proxy has no handshakes: when nothing comes back through
+  it, it's asked for a DNS answer from the link's DNS server, or `1.1.1.1`, so a dead
+  proxy is told from a site that doesn't answer. A dead DNS server is told from a dead
+  proxy where the proxy says that it's there (`internal/proxyclient/linkdns.go`).
+  `spares` first looks the endpoint name up again (dynamic DNS), then moves the country
+  to its next spare config. The app-to-country map stays the same.
 - **Process death.** `GuardService` runs in its own `:guard` process, bound
   by the VPN service. When the main process dies, Android unbinds it, and it
   restarts routing within about a second, because Android doesn't restart a
@@ -196,7 +197,7 @@ Inside `tvroute`:
 | Userspace WireGuard (wireguard-go) and gVisor, in Go      | Runs without root or kernel modules; one tested stack for tunnels, the direct exit and probes          | More CPU than kernel WireGuard; a gomobile `.aar` in the build                               |
 | A second engine (amneziawg-go) only for AmneziaWG configs | Plain WireGuard configs keep running on wireguard-go itself                                            | About 0.4 MB more library per CPU type                                                       |
 | Proxy countries reuse the direct exit's stack             | The filter, speeds, checks and spares work the same for them                                           | No IPv6; UDP only where the proxy carries it; two more libraries                             |
-| DNS of a proxy country always goes over TCP               | Works on proxies without UDP, and a link names no DNS server                                           | `1.1.1.1` answers, not a resolver of the provider's                                           |
+| DNS of a proxy country always goes over TCP               | Works on proxies without UDP, and reaches a DNS server only the proxy can                              | `1.1.1.1` answers unless the link names another (`dns=`), which must take TCP                 |
 | Leak rule: a routed app is always on the allowed list     | A broken tunnel must not reveal the real location                                                      | That app has no network until its tunnel works                                               |
 | Apps filtered on the normal connection fail open          | They'd use the normal connection anyway                                                                | If the direct exit can't start, they run unfiltered                                          |
 | Blocking by name on the TV (DNS, SNI) with bundled lists  | No server, no extra traffic, works for every app                                                       | Ads served from the same host as the content can't be told apart by name; `stitch.go` covers some cases by ALPN |

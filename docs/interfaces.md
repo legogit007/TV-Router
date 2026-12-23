@@ -111,9 +111,53 @@ the phone page or in a text file. It's read by
   against the pin only, so a link with that and no pin is refused. Links with
   ECH (`ech`), Realm links and version 1 links (`hysteria://`) are refused too.
   Other settings are ignored; there are none for bandwidth.
+- **DNS server (optional):** `dns=`, the same for every kind of link. See
+  [below](#dns-server-of-a-proxy-link).
+- **Other settings:** a SOCKS5 link can have none besides `dns`, so a mistyped one
+  is refused. Shadowsocks links ignore others.
 - A name after `#` is ignored. Shadowsocks plugins (`plugin=`) are refused, and so
   are other links (`http://`, `vmess://` and the like).
 - Error messages never repeat any part of the link.
+
+### DNS server of a proxy link
+
+Add `dns=` and one IP address after a `?`, before any `#name`, to choose the DNS
+server for the country's apps. If the link already has a `?`, use `&dns=`:
+
+```text
+socks5://192.168.1.10:1080?dns=192.168.1.5
+ss://METHOD:PASSWORD@host:port/?dns=9.9.9.9#name
+hysteria2://PASSWORD@host:port/?sni=example.com&dns=192.168.1.5
+```
+
+- Without it, the DNS server is `1.1.1.1`.
+- The proxy connects to this address, not the TV. It can be a private address on the
+  proxy's network, and `127.0.0.1` is the proxy's own machine. Lookups always go
+  through the proxy, over TCP port 53, so the server must answer there. They never
+  go directly from the TV, and never to `1.1.1.1` instead.
+- It takes one IPv4 or IPv6 address, with no port or brackets. A name, a second
+  `dns`, an address that can't be a server (such as `0.0.0.0`) and a `dns` after
+  the `#` are refused. For an IPv6 address, the proxy needs IPv6.
+- It is the DNS server for apps that use the TV's own, which most do. An app that
+  asks a public DNS server by itself still gets that one, through the proxy. Other
+  private addresses, and other ports on the DNS server, stay refused, so a home
+  device whose name the DNS server knows can't be opened this way.
+- TV Router's checks of the proxy, *Check exit IPs* and the speed test use it too.
+  The exit check every 5 minutes doesn't need DNS and still goes to
+  `https://1.1.1.1/cdn-cgi/trace`, through the proxy, and so does the location
+  check's own DNS.
+- **A DNS server at home can give answers for your home.** Many services pick a
+  server, or decide what you can watch, by where the lookup came from. If the
+  proxy is in another country, a DNS server there, or a public one, usually fits
+  better.
+- **If the DNS server doesn't answer,** apps can't look up names. The country can
+  show *Not responding* and move to a spare if it has one, as for a dead proxy. For
+  SOCKS5 and Hysteria 2 the country's row, the app's page and the log say that it's
+  the DNS server and not the proxy. A Shadowsocks server doesn't say why nothing came
+  back, so the two can be told apart only while other traffic gets through. Otherwise
+  the screen says the server doesn't answer, and the log names both.
+- If the DNS server answers over TCP but not UDP, TV Router can't tell whether the
+  proxy carries UDP. It then treats it as not carrying any, and apps use TCP.
 
 **Encryption.** Shadowsocks and Hysteria 2 encrypt the traffic to the proxy
 server. SOCKS5 doesn't: your internet provider, and anyone else between the TV and
@@ -125,7 +169,7 @@ username and password.
 | Traffic | What happens |
 |---|---|
 | TCP over IPv4 | Goes through the proxy |
-| DNS (UDP port 53) | Goes through the proxy as DNS over TCP, so it works on a proxy without UDP. The country's DNS server is `1.1.1.1` |
+| DNS (UDP port 53) | Goes through the proxy as DNS over TCP, so it works on a proxy without UDP. The country's DNS server is the link's `dns`, or `1.1.1.1` |
 | Other UDP, such as QUIC | Goes through the proxy if it carries UDP. Otherwise it's refused at once, and apps use TCP. The log says which |
 | IPv6 | Refused at once; the proxy server itself may have an IPv6 address |
 | Ping and other protocols | Dropped, as for every country |
@@ -194,7 +238,8 @@ For a proxy, `IN.conf` is a text file with the link in it. The TV asks nothing
 before an adb import, so for a SOCKS5 link the warning that it isn't encrypted is
 written to the log and shown in *Countries*. In `status`, each country has a `kind`
 (`wireguard`, `amneziawg`, `shadowsocks`, `socks5` or `hysteria2`), and a proxy's
-`handshakeAgeSec` is the time since its last answer.
+`handshakeAgeSec` is the time since its last answer. `dnsNotResponding` is true when
+a proxy answers but the DNS server in its link doesn't.
 
 Writes run in the background; the result appears in *Diagnostics › Log*, and
 list updates also show a notice on the TV. Full steps are in

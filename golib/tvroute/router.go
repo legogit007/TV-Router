@@ -318,7 +318,7 @@ func (r *Router) AddTunnel(country, confText string) (err error) {
 		kind = ", AmneziaWG"
 	case proxylink.Shadowsocks, proxylink.SOCKS5, proxylink.Hysteria2:
 		name := map[string]string{proxylink.Shadowsocks: "Shadowsocks", proxylink.SOCKS5: "SOCKS5", proxylink.Hysteria2: "Hysteria 2"}[t.link.Kind]
-		r.logf("[%s] %s proxy set up: IPv6 none, DNS %s over TCP through it", country, name, proxyDNS)
+		r.logf("[%s] %s proxy set up: IPv6 none, DNS %s over TCP through it", country, name, linkDNS(t.link))
 		return nil
 	}
 	r.logf("[%s] tunnel up: IPv4 %s, IPv6 %s, DNS %s%s", country, t.addr4, v6, t.dns4, kind)
@@ -1029,6 +1029,8 @@ type TunnelStatus struct {
 	Config          int    `json:"config"`        // config in use: 1 = the main one, 2… = a spare (spares.go)
 	Configs         int    `json:"configs"`       // main + spares
 	Kind            string `json:"kind"`          // ConfigKind of the config in use; "" for the direct exit
+	// DNSNotResponding: the proxy itself answers, but not the DNS server in its link.
+	DNSNotResponding bool `json:"dnsNotResponding"`
 }
 
 // AppStatus is one routed app's byte counters in StatusJSON. The counters
@@ -1087,7 +1089,7 @@ func (r *Router) StatusJSON() (out string) {
 		hs, rx, tx := t.stats()
 		ts := TunnelStatus{t.country, hs, rx, tx, t.flows.Load(), t.dnsFlows.Load(), t.dropped.Load(), t.addr6.IsValid(),
 			t.pushed.Load(), t.inOK.Load(), t.inNoFlow.Load(), t.inFilter.Load(), t.notResponding.Load(),
-			t.confIdx + 1, max(len(t.confs), 1), t.kind()}
+			t.confIdx + 1, max(len(t.confs), 1), t.kind(), t.proxy != nil && t.proxy.DNSDown()}
 		if !t.isCountry() && t.direct != nil {
 			s.Direct = &ts
 			s.DirectRefused = t.direct.refused.Load()

@@ -180,6 +180,8 @@ data class LiveStats(
     val tunnels: Map<String, Long> = emptyMap(),
     /** Countries sending with no reply from their server (golib/tvroute/tunnelwatch.go), sorted. */
     val notResponding: List<String> = emptyList(),
+    /** Those of [notResponding] whose proxy answers, but not the DNS server in its link. */
+    val dnsNotResponding: List<String> = emptyList(),
     /** Country → config in use (2 = its first spare), only for countries running on a spare (golib/tvroute/spares.go). */
     val onSpare: Map<String, Int> = emptyMap(),
     val appSpeeds: Map<String, Speed> = emptyMap(),

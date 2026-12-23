@@ -4,16 +4,17 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
-
-	"github.com/legogit007/tv-router/golib/internal/proxylink"
 )
 
 const (
-	testSS    = "ss://YWVzLTI1Ni1nY206c2VjcmV0LXBhc3M@proxy.example:8388#my-tag"
-	testSOCKS = "socks5://secret-user:secret-pass@192.0.2.9:1080#my-tag"
-	testHy2   = "hysteria2://secret-user:secret-pass@proxy.example/?obfs=gecko&obfs-password=secret-obfs&sni=secret-name.example#my-tag"
+	testSS        = "ss://YWVzLTI1Ni1nY206c2VjcmV0LXBhc3M@proxy.example:8388#my-tag"
+	testSOCKS     = "socks5://secret-user:secret-pass@192.0.2.9:1080#my-tag"
+	testSOCKSDNS  = "socks5://secret-user:secret-pass@192.0.2.9:1080?dns=192.168.77.5#my-tag"
+	testSOCKSDNS6 = "socks5://secret-user:secret-pass@192.0.2.9:1080/?dns=fd00::5"
+	testHy2       = "hysteria2://secret-user:secret-pass@proxy.example/?obfs=gecko&obfs-password=secret-obfs&sni=secret-name.example#my-tag"
 )
 
 // proxySecrets are parts of the links above that nothing may show.
@@ -35,6 +36,7 @@ func TestProxyUpload(t *testing.T) {
 		{testSS, "shadowsocks", "proxy.example:8388"},
 		{"\ufeff " + testSOCKS + "\r\n", "socks5", "192.0.2.9:1080"},
 		{testHy2, "hysteria2", "proxy.example:443"},
+		{testSOCKSDNS, "socks5", "192.0.2.9:1080"},
 		{validConf(t), "wireguard", ""},
 		{amnezia, "amneziawg", ""},
 	} {
@@ -57,8 +59,8 @@ func TestProxyUpload(t *testing.T) {
 			t.Errorf("summary %s", raw)
 		}
 		checkNoSecret(t, "summary", raw)
-		if !proxylink.Is(text) {
-			t.Error("the app wasn't given the link")
+		if trim := func(s string) string { return strings.Trim(s, "\ufeff \r\n") }; trim(text) != trim(tc.text) {
+			t.Error("the app wasn't given the link as it was sent")
 		}
 	}
 }
@@ -69,6 +71,8 @@ func TestProxyUploadRefused(t *testing.T) {
 		"other scheme":          {"vmess://secret-user@192.0.2.9:1080", "only ss://, socks5:// and hysteria2:// links work"},
 		"unchecked certificate": {strings.Replace(testHy2, "?", "?insecure=1&", 1), "certificate pin (pinSHA256)"},
 		"two links":             {testSS + "\n" + testSOCKS, "one link at a time"},
+		"bad DNS server":        {strings.Replace(testSOCKSDNS, "192.168.77.5", "secret-dns", 1), "DNS server (dns) must be one IP address"},
+		"mistyped DNS setting":  {strings.Replace(testSOCKSDNS, "dns=", "secret-dsn=", 1), "only the dns setting"},
 		"plugin":                {strings.Replace(testSS, "#", "/?plugin=secret-plugin#", 1), "plugins aren't supported"},
 	} {
 		code, j := postJSON(t, c, info.URL, map[string]string{"country": "IN", "file": tc.text})
@@ -90,7 +94,7 @@ func TestProxyBackup(t *testing.T) {
 		return string(b)
 	}
 	sum, err := CheckBackup(backup(map[string][]string{
-		"UK": {validConf(t), testSOCKS}, "IN": {testSOCKS, testSS}, "US": {testSS, testHy2}, "DE": {validConf(t)}}))
+		"UK": {validConf(t), testSOCKS}, "IN": {testSOCKSDNS, testSS}, "US": {testSS, testHy2}, "DE": {validConf(t)}}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,11 +104,36 @@ func TestProxyBackup(t *testing.T) {
 	}
 	checkNoSecret(t, "summary", sum)
 
-	_, err = CheckBackup(backup(map[string][]string{"IN": {strings.Replace(testSOCKS, ":1080", ":0", 1)}}))
-	if err == nil || !strings.Contains(err.Error(), "port") {
-		t.Fatalf("bad link: %v", err)
+	for bad, want := range map[string]string{
+		strings.Replace(testSOCKS, ":1080", ":0", 1):                   "port",
+		strings.Replace(testSOCKSDNS, "192.168.77.5", "secret-dns", 1): "DNS server",
+	} {
+		_, err = CheckBackup(backup(map[string][]string{"IN": {bad}}))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("bad link: %v", err)
+		}
+		checkNoSecret(t, "error", err.Error())
 	}
-	checkNoSecret(t, "error", err.Error())
+}
+
+// A link's DNS server is still there after a backup and a restore, for a
+// country and for a spare.
+func TestBackupKeepsDNSServer(t *testing.T) {
+	_, ev, u, c := startBackupTest(t)
+	links := map[string][]string{"IN": {testSOCKSDNS, strings.Replace(testSS, "#", "?dns=9.9.9.9#", 1), strings.Replace(testHy2, "#", "&dns=fd00::5#", 1)}}
+	payload, err := json.Marshal(Backup{Format: BackupFormat, Version: BackupVersion, Created: "2026-12-24T10:00:00Z", AppVer: "0.24.0", Countries: links})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, _ := sealJSON(t, u, backupRequest{Action: "restore", Passphrase: testPass, File: base64.StdEncoding.EncodeToString(sealFile(t, string(payload), testPass))})
+	if code, j := postSealed(t, c, u, sealed); code != http.StatusAccepted || len(ev.restores) != 1 {
+		t.Fatalf("restore: %d %v", code, j)
+	}
+	var got Backup
+	if err := json.Unmarshal([]byte(ev.restores[0]), &got); err != nil || !slices.Equal(got.Countries["IN"], links["IN"]) {
+		t.Errorf("%v, %v", got.Countries, err)
+	}
+	checkNoSecret(t, "summary", ev.summaries[0])
 }
 
 // TestPageTakesLinks: the page sends a pasted link sealed, shows its server
@@ -120,6 +149,8 @@ func TestPageTakesLinks(t *testing.T) {
 	for _, tc := range []struct{ text, sub, warn string }{
 		{testSS, "Shadowsocks proxy, server proxy.example:8388", ""},
 		{" " + testSOCKS + "\n", "SOCKS5 proxy, server 192.0.2.9:1080", "shown"},
+		{testSOCKSDNS, "SOCKS5 proxy, server 192.0.2.9:1080", "shown"},
+		{testSOCKSDNS6, "SOCKS5 proxy, server 192.0.2.9:1080", "shown"},
 		{"SOCKS5://[2001:db8::1]:1080/", "SOCKS5 proxy, server [2001:db8::1]:1080", "shown"},
 		{"socks5://u:p@ss@h.example:1#a@b.example:2", "SOCKS5 proxy, server h.example:1", "shown"},
 		{testHy2, "Hysteria 2 proxy, server proxy.example:443", ""},

@@ -26,6 +26,13 @@ how things work.
   carries it over UDP, so it doesn't work on a network that blocks UDP. Links
   that turn off the certificate check work only with a certificate pin
   (`pinSHA256`).
+- An optional DNS server in a proxy link of any kind, such as
+  `socks5://192.168.1.10:1080?dns=192.168.1.5`. It can be on a private network,
+  because it's only ever asked through the proxy, over TCP. Without it, lookups go
+  to `1.1.1.1` as before. A DNS server at home may give answers for your home
+  rather than the country. If it stops answering, TV Router says so where it can
+  tell it from a dead proxy. Details are in
+  [docs/interfaces.md](docs/interfaces.md#dns-server-of-a-proxy-link).
 - *Find new trackers* also notes whether each filtered app's connections opened,
   were refused or got no answer, to help find why an app stopped working. It
   stays in memory and is read over adb.
@@ -36,8 +43,9 @@ how things work.
   WireGuard one, import the server's WireGuard config instead.
 - [PRIVACY.md](PRIVACY.md) and the licences in the app cover AmneziaWG and
   proxies. For WireGuard and AmneziaWG countries, what TV Router stores and sends
-  is the same. A proxy country's DNS lookups go to Cloudflare's `1.1.1.1` through
-  the proxy, which is also asked now and then whether the proxy still works.
+  is the same. A proxy country's DNS lookups go to Cloudflare's `1.1.1.1`, or to the
+  DNS server in its link, through the proxy. The same server is also asked now and
+  then to see whether the proxy still works.
 - A backup that holds a proxy link can't be restored by an older TV Router.
 - The app is a smaller download, about 20 MB, and takes up less room on the TV
   than the same version would have before.

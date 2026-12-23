@@ -134,8 +134,12 @@ func (h *hysteria2Conn) ask() {
 		_, err := conn.Read(nil)
 		return err
 	})
-	if errors.Is(err, context.DeadlineExceeded) {
+	var refused coreerrs.DialError
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
 		h.end()
+	case errors.As(err, &refused):
+		h.c.heard()
 	}
 }
 
@@ -197,6 +201,7 @@ func (c *Client) connect(ep *epoch, d *hysteria2Dial, own bool) {
 	switch {
 	case err == nil:
 		c.connectErr.Store(nil)
+		c.heard()
 		// Whether the proxy relays shows only when something is asked.
 		c.sent(synBytes, own)
 	case h != nil:
@@ -380,6 +385,7 @@ func (h *hysteria2Conn) tcp(ctx context.Context, address string, own bool) (conn
 	var refused coreerrs.DialError
 	switch {
 	case errors.As(err, &refused):
+		h.c.heard()
 		return nil, ErrRefused
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return nil, err
