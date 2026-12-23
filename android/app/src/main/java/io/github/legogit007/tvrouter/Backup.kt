@@ -150,7 +150,7 @@ object Backup {
         for ((cc, list) in configs) {
             ConfigStore.checkCountry(cc)
             require(list.isNotEmpty() && list.size <= 1 + ConfigStore.MAX_SPARES) { "$cc: wrong number of configs" }
-            list.forEach { tvroute.Tvroute.validateConfig(it) }
+            list.forEach { tvroute.Tvroute.validateStoredConfig(it) }
         }
     }
 

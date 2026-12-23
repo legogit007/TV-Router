@@ -23,12 +23,12 @@ names are case-insensitive; `#` starts a comment.
 | `[Interface]` | `PrivateKey` | **Required.** 32-byte key in base64. |
 | `[Interface]` | `Address` | **Required.** One or more IPv4 or IPv6 addresses, with or without a prefix length, comma-separated. |
 | `[Interface]` | `DNS` | Optional. IP addresses are used; names (search domains) are ignored. |
-| `[Interface]` | `MTU` | Optional, 576 to 65535. Default 1420 (1500 minus WireGuard's 80 bytes). |
+| `[Interface]` | `MTU` | Optional, 576 to 65535. Default 1420 (1500 minus WireGuard's 80 bytes), or less with [AmneziaWG's `S4`](#amneziawg-settings). |
 | `[Peer]` | `PublicKey` | **Required.** 32-byte key in base64. |
 | `[Peer]` | `Endpoint` | **Required.** `host:port`; a host name is looked up on the normal network. |
 | `[Peer]` | `PresharedKey` | Optional. 32-byte key in base64. |
 | `[Peer]` | `AllowedIPs` | Optional. Prefixes, comma-separated. |
-| `[Peer]` | `PersistentKeepalive` | Optional. Seconds, 0 to 65535, or `off`. |
+| `[Peer]` | `PersistentKeepalive` | Optional. Seconds, 0 to 65535, or `off`. A range such as `20-30`, not from 0, works too and needs AmneziaWG. |
 
 At least one `[Peer]` is required. Other `[Interface]` keys (`ListenPort`,
 `Table`, `PostUp` and the like) are host settings for wg-quick and are ignored.
@@ -36,8 +36,51 @@ Any other section, or a line that isn't `key = value`, is refused. A file may
 be up to 64 KiB. Error messages give the line number and key, never a key's
 value.
 
+### AmneziaWG settings
+
+AmneziaWG is a version of WireGuard that changes how its packets look on the
+network. Its `.conf` files are WireGuard ones with more `[Interface]` keys. When
+at least one of them is on, the country runs on
+[amneziawg-go](https://github.com/amnezia-vpn/amneziawg-go); otherwise it runs on
+wireguard-go like any other. The router's log says `AmneziaWG` after `tunnel up`
+for the first kind.
+
+| Key | Accepted | Must match the server |
+|---|---|---|
+| `Jc` | Junk packets before a handshake, 0 to 122 | No |
+| `Jmin`, `Jmax` | Their smallest and largest size, 0 to 65507, `Jmin` not above `Jmax` | No |
+| `I1` to `I5` | Packets to send before a handshake, written as tags: `<b 0xc0ff>` (these bytes), `<r 16>`, `<rc 16>`, `<rd 16>` (random bytes, letters, digits), `<t>` (the time) | No |
+| `S1`, `S2`, `S3`, `S4` | Bytes of padding on each kind of packet, up to what fits in one | Yes |
+| `H1`, `H2`, `H3`, `H4` | Type numbers of the packets, or ranges such as `100-200`, that don't overlap | Yes |
+| `HeaderProtectionKey` | 32-byte key in base64. Needs `S1` to `S4` of 12 or more | Yes |
+| `RandomTrailers` | `on` or `off` | Yes |
+| `ContentPaddingAddition` | Bytes, or a range, 0 to 65535 | No |
+| `RekeyAfterTime`, `RekeyTimeout`, `RejectAfterTime`, `KeepaliveTimeout` | Seconds, 0 to 65535, or a range that doesn't start at 0 | No |
+| `MaxHandshakeAttempts` | A number or a range, 0 to 65535 | No |
+| `DisableCookies` | `on` or `off` | No |
+
+- **Off** is `0`, `off` or nothing after the `=`. `H1` to `H4` are also off at 1,
+  2, 3 and 4, WireGuard's own numbers.
+- `S4` makes every data packet larger, so without an `MTU` line the default is
+  1420 minus `S4`, but not below 1280. An `MTU` in the file is used as it is.
+  With `S4` above 140 (160 if the server's address is IPv4), or a large `MTU`, a
+  full packet no longer fits in 1500 bytes. It is then split on the way, which is
+  slower, and some networks drop the pieces.
+- A value that can't be used is refused when you import the file. In a config
+  stored before TV Router read these settings, or restored from a backup, one
+  such value turns all its AmneziaWG settings off, as before, and the log says why.
+- Settings that can be used now are used, in stored configs too. **A country whose
+  config has settings that must match the server, but whose server is a plain
+  WireGuard one, stops connecting.** It worked before only because the settings
+  were ignored. Import the server's WireGuard config instead.
+- When a country with such settings doesn't answer, the log says that they must
+  match the server's. TV Router doesn't try plain WireGuard by itself.
+- Only `.conf` files are read, not Amnezia's `vpn://` keys.
+
+### Countries and spares
+
 Each country is named by a two-letter code (`A`–`Z`, for example `IN`). A
-country holds one config and up to four spares.
+country holds one config and up to four spares, of either kind.
 
 ## Send from phone and Back up with phone (input and output)
 

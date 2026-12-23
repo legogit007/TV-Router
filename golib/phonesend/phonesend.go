@@ -609,12 +609,12 @@ func (r *Receiver) upload(w http.ResponseWriter, req *http.Request, from string)
 		cc, text, err = unseal(sealed, priv)
 	}
 	if err != nil {
-		r.uploadError(w, req, err, "That file is too large for a WireGuard config.")
+		r.uploadError(w, req, err, "That file is too large for a WireGuard or AmneziaWG config.")
 		return
 	}
 	cfg, err := wgconf.Parse(text) // errors never contain key text
 	if err != nil {
-		msg := "Not a usable WireGuard config: " + err.Error()
+		msg := "Not a usable WireGuard or AmneziaWG config: " + err.Error()
 		r.reply(w, req, http.StatusUnprocessableEntity, 0, msg, pageData{Msg: msg, Class: "err", Form: true})
 		return
 	}
@@ -736,7 +736,7 @@ func unseal(sealed []byte, priv hpke.PrivateKey) (cc, text string, err error) {
 		return "", "", formError("Choose the .conf file or paste its contents.")
 	}
 	if !isText([]byte(body)) {
-		return "", "", formError("That file isn't a text WireGuard config.")
+		return "", "", formError("That file isn't a text WireGuard or AmneziaWG config.")
 	}
 	return cc, body, nil
 }

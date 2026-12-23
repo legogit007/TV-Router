@@ -21,8 +21,7 @@ import (
 	"time"
 
 	"github.com/legogit007/tv-router/golib/internal/wgconf"
-	"golang.zx2c4.com/wireguard/conn"
-	"golang.zx2c4.com/wireguard/device"
+	"github.com/legogit007/tv-router/golib/internal/wgengine"
 	"golang.zx2c4.com/wireguard/tun/netstack"
 )
 
@@ -42,7 +41,7 @@ const DirectProbeURL = "https://1.1.1.1/cdn-cgi/trace"
 type tunnel struct {
 	name  string
 	cfg   *wgconf.Config
-	dev   *device.Device
+	dev   wgengine.Device
 	tnet  *netstack.Net
 	start time.Time
 }
@@ -82,7 +81,7 @@ func (s *Prober) AddTunnel(name, confText string) (err error) {
 	if name == "" {
 		return errors.New("tunnel name is empty")
 	}
-	cfg, err := wgconf.Parse(confText)
+	cfg, err := wgconf.ParseStored(confText)
 	if err != nil {
 		return fmt.Errorf("%s: %w", name, err)
 	}
@@ -104,13 +103,9 @@ func (s *Prober) AddTunnel(name, confText string) (err error) {
 		return fmt.Errorf("%s: netstack: %w", name, err)
 	}
 
-	logger := &device.Logger{
-		Verbosef: device.DiscardLogf, // verbose logs off: smaller surface for leaks
-		Errorf: func(format string, args ...any) {
-			s.logf("[%s] wireguard error: "+format, append([]any{name}, args...)...)
-		},
-	}
-	dev := device.NewDevice(tunDev, conn.NewDefaultBind(), logger)
+	dev := wgengine.New(tunDev, cfg.AmneziaWG(), func(format string, args ...any) {
+		s.logf("[%s] wireguard error: "+format, append([]any{name}, args...)...)
+	})
 	if err := dev.IpcSet(uapi); err != nil {
 		dev.Close()
 		return fmt.Errorf("%s: configure: %w", name, err)
@@ -366,7 +361,7 @@ func traceIP(body string) string {
 }
 
 // stats reads handshake age and byte counters from the device's UAPI dump.
-func stats(dev *device.Device) (handshakeAge, rx, tx int64) {
+func stats(dev wgengine.Device) (handshakeAge, rx, tx int64) {
 	handshakeAge = -1
 	dump, err := dev.IpcGet()
 	if err != nil {

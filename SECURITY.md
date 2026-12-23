@@ -1,6 +1,6 @@
 # Security policy
 
-TV Router handles WireGuard private keys and decides which network every routed
+TV Router handles WireGuard and AmneziaWG private keys and decides which network every routed
 app's traffic uses, so security reports get priority.
 
 ## Supported versions
@@ -16,7 +16,7 @@ Include:
 
 - the TV Router version (Diagnostics shows it) and your device and Android version
 - what an attacker can do, and from where (another app on the TV, the home
-  network, a malicious WireGuard server, a blocklist update)
+  network, a malicious VPN server, a blocklist update)
 - steps to reproduce, or a proof of concept
 
 You'll get a reply within 7 days. Fixes are released as a new version with a

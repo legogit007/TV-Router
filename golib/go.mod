@@ -9,7 +9,8 @@ toolchain go1.27.5
 
 require (
 	filippo.io/age v1.4.0
-	golang.org/x/crypto v0.61.0
+	github.com/amnezia-vpn/amneziawg-go/v3 v3.1.20261221
+	golang.org/x/crypto v0.62.0
 	golang.org/x/mobile v0.0.0-20261210021432-8278c22f72ca
 	golang.zx2c4.com/wireguard v0.0.0-20261024220952-b3bc704ef0ee
 	gvisor.dev/gvisor v0.0.0-20261207201845-820ace4e285a

@@ -53,7 +53,7 @@ func (r *Router) AddSpare(country, confText string) (err error) {
 	if country == "" || country == DirectExit {
 		return fmt.Errorf("no spares for %q", country)
 	}
-	if _, err := wgconf.Parse(confText); err != nil {
+	if _, err := wgconf.ParseStored(confText); err != nil {
 		return fmt.Errorf("%s spare: %w", country, err)
 	}
 	r.mu.Lock()
@@ -91,6 +91,15 @@ func (t *tunnel) hasNamedPeer() bool {
 	return false
 }
 
+// lookupEvery is how long a silent tunnel keeps an address: at least until
+// the config's own retry time has sent it a handshake it can answer.
+func lookupEvery(cfg *wgconf.Config) time.Duration {
+	if d := cfg.RekeyTimeout(); d > 0 {
+		return max(reresolveEvery, d+5*time.Second)
+	}
+	return reresolveEvery
+}
+
 // recoverSilent starts the next step for a tunnel flagged as not responding,
 // unless one is still running. Called by watchTunnels on every sample.
 func (r *Router) recoverSilent(t *tunnel, h *tunnelHealth, now time.Time) {
@@ -102,7 +111,7 @@ func (r *Router) recoverSilent(t *tunnel, h *tunnelHealth, now time.Time) {
 	switch {
 	case len(t.confs) > 1 && now.Sub(h.downAt) >= spareAfter && (!named || !h.lastLookup.IsZero()):
 		step = func() { r.switchConfig(t) }
-	case named && (h.lastLookup.IsZero() || now.Sub(h.lastLookup) >= reresolveEvery):
+	case named && (h.lastLookup.IsZero() || now.Sub(h.lastLookup) >= lookupEvery(t.cfg)):
 		first := h.lastLookup.IsZero()
 		h.lastLookup = now
 		step = func() { r.relookup(t, first) }

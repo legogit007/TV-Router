@@ -29,8 +29,7 @@ import (
 	"time"
 
 	"github.com/legogit007/tv-router/golib/internal/wgconf"
-	"golang.zx2c4.com/wireguard/conn"
-	"golang.zx2c4.com/wireguard/device"
+	"github.com/legogit007/tv-router/golib/internal/wgengine"
 	"golang.zx2c4.com/wireguard/tun"
 )
 
@@ -65,7 +64,7 @@ type OwnerLookup interface {
 type tunnel struct {
 	country  string
 	cfg      *wgconf.Config
-	dev      *device.Device
+	dev      wgengine.Device
 	direct   *directNet
 	pipe     *pipeTUN
 	addr4    netip.Addr
@@ -262,16 +261,23 @@ func (r *Router) AddTunnel(country, confText string) (err error) {
 	if t.addr6.IsValid() {
 		v6 = t.addr6.String()
 	}
-	r.logf("[%s] tunnel up: IPv4 %s, IPv6 %s, DNS %s", country, t.addr4, v6, t.dns4)
+	kind := ""
+	if t.cfg.AmneziaWG() {
+		kind = ", AmneziaWG"
+	}
+	r.logf("[%s] tunnel up: IPv4 %s, IPv6 %s, DNS %s%s", country, t.addr4, v6, t.dns4, kind)
 	return nil
 }
 
 // newWGTunnel parses confText and brings up a WireGuard device for it,
 // without adding it to the router. Errors start with the country.
 func (r *Router) newWGTunnel(country, confText string) (*tunnel, error) {
-	cfg, err := wgconf.Parse(confText)
+	cfg, err := wgconf.ParseStored(confText)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", country, err)
+	}
+	if cfg.AmneziaIgnored != nil {
+		r.logf("[%s] AmneziaWG settings ignored: %v", country, cfg.AmneziaIgnored)
 	}
 	uapi, err := cfg.UAPI(resolveEndpoint)
 	if err != nil {
@@ -292,13 +298,9 @@ func (r *Router) newWGTunnel(country, confText string) (*tunnel, error) {
 		}
 	}
 	t.pipe = newPipeTUN(cfg.MTU, func(b []byte) { r.fromTunnel(t, b) })
-	logger := &device.Logger{
-		Verbosef: device.DiscardLogf,
-		Errorf: func(f string, a ...any) {
-			r.logf("[%s] wireguard error: "+f, append([]any{country}, a...)...)
-		},
-	}
-	t.dev = device.NewDevice(t.pipe, conn.NewDefaultBind(), logger)
+	t.dev = wgengine.New(t.pipe, cfg.AmneziaWG(), func(f string, a ...any) {
+		r.logf("[%s] wireguard error: "+f, append([]any{country}, a...)...)
+	})
 	if err := t.dev.IpcSet(uapi); err != nil {
 		t.dev.Close()
 		return nil, fmt.Errorf("%s: configure: %w", country, err)
@@ -434,7 +436,7 @@ func (r *Router) MTU() int {
 	}
 	for _, confs := range r.spares {
 		for _, c := range confs {
-			if cfg, err := wgconf.Parse(c); err == nil && (m == 0 || cfg.MTU < m) {
+			if cfg, err := wgconf.ParseStored(c); err == nil && (m == 0 || cfg.MTU < m) {
 				m = cfg.MTU
 			}
 		}
@@ -1000,7 +1002,7 @@ func (r *Router) StatusJSON() (out string) {
 	return string(b)
 }
 
-func deviceStats(dev *device.Device) (hs, rx, tx int64) {
+func deviceStats(dev wgengine.Device) (hs, rx, tx int64) {
 	hs = -1
 	if dev == nil {
 		return
@@ -1062,11 +1064,20 @@ func ValidateConfig(text string) (err error) {
 	return err
 }
 
+// ValidateStoredConfig is ValidateConfig for a config from a backup: like a
+// config already on the TV, it may have AmneziaWG settings that an import
+// would refuse. They are ignored when it runs.
+func ValidateStoredConfig(text string) (err error) {
+	defer recoverTo(&err)
+	_, err = wgconf.ParseStored(text)
+	return err
+}
+
 // ConfigHasPSK reports whether every peer in the config carries a non-zero
 // preshared key. Errors never contain key material.
 func ConfigHasPSK(text string) (ok bool, err error) {
 	defer recoverTo(&err)
-	cfg, err := wgconf.Parse(text)
+	cfg, err := wgconf.ParseStored(text)
 	if err != nil {
 		return false, err
 	}

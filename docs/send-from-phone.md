@@ -1,6 +1,6 @@
 # Send from phone: design and threat model
 
-Send from phone moves a WireGuard config from a phone to the TV over the home
+Send from phone moves a WireGuard or AmneziaWG config from a phone to the TV over the home
 network, without a companion app and without typing a key on a remote. The
 config is encrypted on the phone before it leaves, and nothing is stored until
 someone confirms on the TV.
@@ -11,7 +11,7 @@ someone confirms on the TV.
    on the TV's own Wi-Fi or Ethernet address and shows a QR code, the address,
    two steps and a countdown. The TV shows when a phone has opened the page.
 2. On the phone, scanning the QR code opens a page in the browser. You pick or
-   paste a WireGuard `.conf` file. The page checks that it looks like a
+   paste a WireGuard or AmneziaWG `.conf` file. The page checks that it looks like a
    WireGuard config, suggests a country from a two-letter code in the file
    name (`IN` in `tv-IN-12.conf`), and lists the countries already on the TV.
    **Send to TV** encrypts the country and config on the phone and sends only

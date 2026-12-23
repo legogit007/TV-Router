@@ -92,10 +92,11 @@ TV Router has two halves:
 | `filter`                                          | Hashed domain lists, plus parsers for DNS, the TLS ClientHello and the QUIC Initial. Fuzzed                                                                                     |
 | `wgprobe`                                         | WireGuard tunnels on their own userspace stacks, apart from routing: exit IP, speed test, location check                                                                        |
 | `phonesend`                                       | A short-lived LAN http server for config upload and backup ([send-from-phone.md](send-from-phone.md))                                                                           |
-| `internal/wgconf`                                 | wg-quick `.conf` parser, shared by the router and the prober. Its errors never include keys                                                                                    |
+| `internal/wgconf`                                 | wg-quick `.conf` parser with AmneziaWG's settings, shared by the router and the prober. Its errors never include keys                                                          |
+| `internal/wgengine`                               | Runs a config on wireguard-go, or on amneziawg-go when it has AmneziaWG settings that are on                                                                                   |
 | `internal/listbundle`                             | Builds and checks signed blocklist bundles, and checks the optional daily downloads                                                                                            |
 | `internal/geocheck`                               | IP-location lookups through a tunnel ([location-check.md](location-check.md))                                                                                                  |
-| `internal/leakcheck`, `internal/quictest`         | Test helpers: goroutine leak detection and an independent QUIC Initial writer                                                                                                  |
+| `internal/leakcheck`, `internal/quictest`, `internal/wgtest` | Test helpers: goroutine leak detection, an independent QUIC Initial writer, and WireGuard and AmneziaWG servers                                                     |
 | `cmd/listsign`, `cmd/exitcheck`                   | Desktop tools. Not in the APK                                                                                                                                                  |
 
 Inside `tvroute`:
@@ -143,7 +144,7 @@ Inside `tvroute`:
    server.
 5. The source address is rewritten to the tunnel's address, because configs
    may all share one interface address, and the packet is written into that
-   country's wireguard-go device. Replies are rewritten back.
+   country's wireguard-go or amneziawg-go device. Replies are rewritten back.
 6. An app with no country but a blocking level maps to the **direct exit**
    instead. A gVisor stack ends each of its flows and opens it again with an
    ordinary socket on the normal connection, after the same filter.
@@ -175,6 +176,7 @@ Inside `tvroute`:
 | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
 | One VPN interface, many WireGuard devices inside it       | Android runs one VPN at a time. Routing by owner UID gives per-app countries without root              | The app has to do NAT, DNS redirect and flow tracking itself                                 |
 | Userspace WireGuard (wireguard-go) and gVisor, in Go      | Runs without root or kernel modules; one tested stack for tunnels, the direct exit and probes          | More CPU than kernel WireGuard; a gomobile `.aar` in the build                               |
+| A second engine (amneziawg-go) only for AmneziaWG configs | Plain WireGuard configs keep running on wireguard-go itself                                            | About 0.4 MB more library per CPU type                                                       |
 | Leak rule: a routed app is always on the allowed list     | A broken tunnel must not reveal the real location                                                      | That app has no network until its tunnel works                                               |
 | Apps filtered on the normal connection fail open          | They'd use the normal connection anyway                                                                | If the direct exit can't start, they run unfiltered                                          |
 | Blocking by name on the TV (DNS, SNI) with bundled lists  | No server, no extra traffic, works for every app                                                       | Ads served from the same host as the content can't be told apart by name; `stitch.go` covers some cases by ALPN |

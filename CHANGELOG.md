@@ -7,6 +7,21 @@ how things work.
 
 ## [Unreleased]
 
+### Added
+- AmneziaWG config files. A country, or a spare, can use one like any WireGuard
+  config, from a phone or over adb. AmneziaWG changes how WireGuard's packets
+  look, which can help on a network that blocks WireGuard, though not on every
+  one. Most of its settings need a server that uses the same ones. The accepted
+  settings are in [docs/interfaces.md](docs/interfaces.md#amneziawg-settings).
+  Plain WireGuard configs run as before.
+
+### Changed
+- AmneziaWG settings in a config you already imported were ignored and are now
+  used. If such a country stops connecting because its server is a plain
+  WireGuard one, import the server's WireGuard config instead.
+- [PRIVACY.md](PRIVACY.md) and the licences in the app cover AmneziaWG. What
+  TV Router stores and sends is the same.
+
 ## [0.23.1] - 2026-12-22
 
 ### Fixed

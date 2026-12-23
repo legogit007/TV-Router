@@ -62,6 +62,8 @@
   later**. Tested on a Google TV Streamer.
 - A **WireGuard config file** (`.conf`) for each country, from your VPN provider
   or your own server. TV Router doesn't include servers or a VPN subscription.
+  [AmneziaWG](https://docs.amnezia.org/documentation/amnezia-wg/) config files
+  work too.
 
 ## Install
 
@@ -136,7 +138,7 @@ the signature.
 ## Set it up
 
 1. **Add a country.** Open *Countries › Add a country* and scan the QR code with
-   a phone on the same Wi-Fi. Choose your WireGuard `.conf` file on the phone. It's
+   a phone on the same Wi-Fi. Choose your WireGuard or AmneziaWG `.conf` file on the phone. It's
    encrypted before it leaves the phone ([how it works](docs/send-from-phone.md)).
 2. **Give an app that country.** Open *Your apps*, choose *Add an app*, then pick
    the country under *Connect through*. Pick a blocking level there too.
@@ -177,8 +179,12 @@ where your TV offers it, but every app without a country then loses its internet
 too. As a fallback, a background check runs about every 15 minutes, though
 Android may run it later.
 
-- **It isn't a VPN service.** It routes through WireGuard servers you already
-  have.
+- **It isn't a VPN service.** It routes through WireGuard or AmneziaWG servers
+  you already have.
+- **AmneziaWG may help where WireGuard is blocked.** It changes how WireGuard's
+  packets look, so a network that blocks WireGuard may let it through. It can't
+  get past every block, and most of its settings only work with a server that uses
+  the same ones. Check the rules that apply where you are.
 - **It doesn't make you anonymous.** It changes where an app's traffic leaves
   from. An app can still know you from your sign-in, payment details or device.
 - **It isn't affiliated with any streaming service.** Some services' terms
@@ -225,6 +231,7 @@ privately: see [SECURITY.md](SECURITY.md).
 ## Credits
 
 TV Router builds on [wireguard-go](https://git.zx2c4.com/wireguard-go/),
+[amneziawg-go](https://github.com/amnezia-vpn/amneziawg-go),
 [gVisor](https://gvisor.dev/)'s network stack,
 [HaGeZi's DNS blocklists](https://github.com/hagezi/dns-blocklists),
 [Jetpack Compose for TV](https://developer.android.com/jetpack/androidx/releases/tv),
@@ -238,7 +245,7 @@ and in the app, under *Diagnostics › Licences*. The Obtainium badge
 "WireGuard" and the "WireGuard" logo are registered trademarks of
 [Jason A. Donenfeld](https://www.wireguard.com/). Android is a trademark of
 Google LLC. TV Router isn't affiliated with, endorsed by or sponsored by the
-WireGuard project, Google, YouTube or any VPN provider. Other names belong to
+WireGuard project, Amnezia, Google, YouTube or any VPN provider. Other names belong to
 their owners and only say what TV Router works with.
 
 ## Licence

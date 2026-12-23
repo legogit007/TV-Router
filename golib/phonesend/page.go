@@ -58,7 +58,7 @@ var page = template.Must(template.New("p").Parse(`<!doctype html>
 <div id="form-view">
 <form id="backup-form" method="post" enctype="multipart/form-data">
 <section class="card"><h2><span class="num">1</span>Make a backup</h2>
-<p class="hint">The TV encrypts your WireGuard configs, apps and settings with a passphrase you choose here. Only that passphrase opens the file: write it down somewhere safe. Nobody can recover it.</p>
+<p class="hint">The TV encrypts your VPN configs, apps and settings with a passphrase you choose here. Only that passphrase opens the file: write it down somewhere safe. Nobody can recover it.</p>
 <label for="pass1">Passphrase (at least 15 characters)</label>
 <input type="password" id="pass1" autocomplete="new-password" autocapitalize="off" spellcheck="false" minlength="15" maxlength="1024">
 <label class="gap" for="pass2">Type it again</label>
@@ -96,11 +96,11 @@ var page = template.Must(template.New("p").Parse(`<!doctype html>
 {{if .Form}}<noscript><p class="banner err">This page needs JavaScript: it encrypts the file on this phone before sending it to the TV.</p></noscript>
 <div id="form-view">
 <form id="form" method="post" enctype="multipart/form-data">
-<section class="card"><h2><span class="num">1</span>WireGuard config file</h2>
+<section class="card"><h2><span class="num">1</span>WireGuard or AmneziaWG config file</h2>
 <label class="drop" id="drop">` + fileIcon + `<div><b id="file-title">Choose the .conf file</b><span id="file-sub">From Files or Downloads</span></div>
 <input id="file" type="file" accept=".conf,text/plain,application/octet-stream" aria-describedby="file-sub"></label>
 <details><summary>Paste the text instead</summary>
-<label class="vh" for="text">WireGuard config text</label>
+<label class="vh" for="text">WireGuard or AmneziaWG config text</label>
 <textarea id="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="[Interface]&#10;PrivateKey = …"></textarea></details>
 </section>
 <section class="card"><h2><span class="num">2</span>Country</h2>

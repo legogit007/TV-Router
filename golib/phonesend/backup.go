@@ -168,9 +168,9 @@ func checkBackup(payload []byte) (*Backup, *BackupSummary, error) {
 		}
 		for _, c := range confs {
 			if len(c) > maxConfigBytes || !isText([]byte(c)) {
-				return nil, nil, formError(fmt.Sprintf("A %s config in the backup isn't a text WireGuard config.", cc))
+				return nil, nil, formError(fmt.Sprintf("A %s config in the backup isn't a text WireGuard or AmneziaWG config.", cc))
 			}
-			if _, err := wgconf.Parse(c); err != nil {
+			if _, err := wgconf.ParseStored(c); err != nil {
 				return nil, nil, formError(fmt.Sprintf("A %s config in the backup isn't usable: %v", cc, err))
 			}
 		}

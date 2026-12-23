@@ -20,14 +20,18 @@ package tvroute
 // again, and NotResponding in StatusJSON. WireGuard keeps retrying by itself
 // whenever the apps send. A silent country's server name is also looked up
 // again, and it can move to a spare config (spares.go).
+//
+// An AmneziaWG config can set other times: keyLife then replaces the 180 s.
+// notRespondingAfter stays: that long without an answer is silence,
+// however often the config retries.
 
 import (
+	"cmp"
 	"time"
 
+	"github.com/legogit007/tv-router/golib/internal/wgconf"
 	"golang.zx2c4.com/wireguard/device"
 )
-
-const rejectAfterSec = int64(device.RejectAfterTime / time.Second)
 
 // Package variables so tests can run the watch quickly.
 var (
@@ -37,6 +41,7 @@ var (
 
 // tunnelHealth follows one tunnel between samples. Used by one goroutine.
 type tunnelHealth struct {
+	keyLife    time.Duration // how long a handshake is good for (keyLife); 0 for WireGuard's 180 s
 	lastTx     int64
 	trying     time.Time // first sample that sent without a fresh handshake; zero if none
 	down       bool
@@ -44,12 +49,23 @@ type tunnelHealth struct {
 	lastLookup time.Time // last server-name lookup while down (spares.go); zero if none
 }
 
+// keyLife is how long after a handshake a sending tunnel may go without
+// another before that counts as silence. Keys that live longer than usual
+// don't extend it: a sending tunnel handshakes again after RekeyAfterTime,
+// and the margin of 60 s is WireGuard's own (120 s and 180 s). Keys too
+// short-lived to answer in don't make a tunnel silent.
+func keyLife(cfg *wgconf.Config) time.Duration {
+	life := cmp.Or(cfg.RejectAfter(), device.RejectAfterTime)
+	life = min(life, max(device.RejectAfterTime, cfg.RekeyAfter()+time.Minute))
+	return max(life, notRespondingAfter)
+}
+
 // update takes one sample (handshake age in seconds, -1 for none; bytes sent)
 // and reports whether down changed.
 func (h *tunnelHealth) update(now time.Time, hsAge, tx int64) (changed bool) {
 	sent := tx > h.lastTx
 	h.lastTx = tx
-	if hsAge >= 0 && hsAge < rejectAfterSec {
+	if hsAge >= 0 && time.Duration(hsAge)*time.Second < cmp.Or(h.keyLife, device.RejectAfterTime) {
 		h.trying = time.Time{}
 		h.lastLookup = time.Time{}
 		if h.down {
@@ -100,14 +116,18 @@ func (r *Router) watchTunnels(stop <-chan struct{}) {
 			seen[t] = true
 			h := health[t]
 			if h == nil {
-				h = &tunnelHealth{}
+				h = &tunnelHealth{keyLife: keyLife(t.cfg)}
 				health[t] = h
 			}
 			hs, _, tx := deviceStats(t.dev)
 			if h.update(now, hs, tx) {
 				t.notResponding.Store(h.down)
 				if h.down {
-					r.logf("[%s] not responding: sent for %d s with no WireGuard handshake reply", t.country, int(now.Sub(h.trying).Seconds()))
+					hint := ""
+					if t.cfg.MustMatchServer() {
+						hint = "; its S1 to S4, H1 to H4, HeaderProtectionKey and RandomTrailers settings must match the server's"
+					}
+					r.logf("[%s] not responding: sent for %d s with no WireGuard handshake reply%s", t.country, int(now.Sub(h.trying).Seconds()), hint)
 				} else {
 					r.logf("[%s] responding again", t.country)
 				}

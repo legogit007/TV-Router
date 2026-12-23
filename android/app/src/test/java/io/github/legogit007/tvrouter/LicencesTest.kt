@@ -16,7 +16,7 @@ class LicencesTest {
         val titles = parseNotices(notices).map { it.title }
         val shipped = listOf(
             "Go standard library", "golang.org/x/crypto", "filippo.io/age", "filippo.io/hpke", "Protocol Buffers", "WireGuard-go",
-            "@noble/post-quantum", "gVisor", "google/btree", "AndroidX", "Kotlin", "Okio", "ListenableFuture", "JSpecify", "ZXing",
+            "amneziawg-go", "@noble/post-quantum", "gVisor", "google/btree", "AndroidX", "Kotlin", "Okio", "ListenableFuture", "JSpecify", "ZXing",
             "Material icons"
         )
         for (name in shipped) assertTrue("$name in $titles", titles.any { name in it })

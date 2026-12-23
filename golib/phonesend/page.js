@@ -207,13 +207,13 @@
       setFileState(
         false,
         fileName || 'Pasted text',
-        'This doesn’t look like a WireGuard config. It needs [Interface], PrivateKey and [Peer].'
+        'This doesn’t look like a WireGuard or AmneziaWG config. It needs [Interface], PrivateKey and [Peer].'
       );
       return;
     }
     configText = t;
     var ep = endpointOf(t);
-    setFileState(true, fileName || 'Pasted config', ep ? 'Server ' + ep : 'WireGuard config');
+    setFileState(true, fileName || 'Pasted config', ep ? 'Server ' + ep : 'WireGuard or AmneziaWG config');
     if (!userPicked) {
       var g = fileName ? guessCountry(fileName) : '';
       sel.value = g;
@@ -229,7 +229,7 @@
     }
     if (f.size > MAX) {
       configText = '';
-      setFileState(false, f.name, 'Too large to be a WireGuard config.');
+      setFileState(false, f.name, 'Too large to be a WireGuard or AmneziaWG config.');
       return;
     }
     text.value = '';
@@ -251,7 +251,7 @@
     }
     if (text.value.length > MAX) {
       configText = '';
-      setFileState(false, 'Pasted text', 'Too long to be a WireGuard config.');
+      setFileState(false, 'Pasted text', 'Too long to be a WireGuard or AmneziaWG config.');
       return;
     }
     inspect(text.value, '');
@@ -331,7 +331,7 @@
       return;
     }
     if (!fileOk || !configText) {
-      formError('Choose the WireGuard .conf file, or paste its contents.');
+      formError('Choose the WireGuard or AmneziaWG .conf file, or paste its contents.');
       return;
     }
     if (!sel.value) {
@@ -425,7 +425,7 @@
               'ok',
               nameOf(country) + ' added to your TV',
               j.message || '',
-              'Now delete the .conf file from this phone: it contains the key to your WireGuard connection.',
+              'Now delete the .conf file from this phone: it contains the key to your VPN connection.',
               true
             );
           } else if (j.state === 'declined') {
