@@ -49,6 +49,12 @@ how things work.
   slow to a crawl when the TV was busy.
 - Ad blocking now also checks a new connection that reuses the port of an earlier
   one to the same server. Before, it could skip the check.
+- Two spare configs sent to a country at the same moment are both kept. Before,
+  one could be lost.
+- Installing an update right after an earlier one was given up could say *it was
+  cancelled* while the new one was still downloading.
+- A WireGuard config that starts with a byte-order mark, as some Windows programs
+  save it, can be imported over adb too. From a phone it already worked.
 
 ## [0.23.1] - 2026-12-22
 
