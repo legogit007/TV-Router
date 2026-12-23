@@ -227,6 +227,8 @@ type candidateList struct {
 	On      bool        `json:"on"`
 	Dropped int64       `json:"dropped"`
 	Hosts   []candidate `json:"hosts"`
+	// Connections is how the apps' connections went (connlog.go).
+	Connections []connResult `json:"connections"`
 }
 
 func score(k candKey, e *candEntry) candidate {
@@ -274,31 +276,39 @@ func (t *candTable) snapshot() candidateList {
 	return s
 }
 
-// SetCandidates turns the candidate finder on or off. Off empties the table.
+// SetCandidates turns the candidate finder, and the connection recorder with
+// it, on or off. Off empties both tables.
 func (r *Router) SetCandidates(on bool) {
 	defer func() { _ = recover() }() // gobind: a panic must not cross into Kotlin
 	r.ab.cands.on.Store(on)
+	r.ab.conns.on.Store(on)
 	if !on {
-		r.ab.cands.clear()
+		r.ClearCandidates()
 	}
 }
 
-// ClearCandidates empties the table and leaves the finder as it is.
-func (r *Router) ClearCandidates() { r.ab.cands.clear() }
+// ClearCandidates empties both tables and leaves the finder as it is.
+func (r *Router) ClearCandidates() {
+	r.ab.cands.clear()
+	r.ab.conns.clear()
+}
 
 // SetAdSignal tells the finder an ad break started in uid's app and lasts
 // about ms milliseconds (Ad jump reports the ad's length). Ignored while the
 // finder is off.
 func (r *Router) SetAdSignal(uid int, ms int64) { r.ab.cands.adSignal(uid, ms) }
 
-// CandidatesJSON returns the table, most likely trackers first.
+// CandidatesJSON returns the table, most likely trackers first, and how the
+// apps' connections went.
 func (r *Router) CandidatesJSON() (out string) {
 	defer func() {
 		if p := recover(); p != nil {
 			out = `{"error":"internal"}`
 		}
 	}()
-	b, _ := json.Marshal(r.ab.cands.snapshot())
+	s := r.ab.cands.snapshot()
+	s.Connections = r.ab.conns.results()
+	b, _ := json.Marshal(s)
 	return string(b)
 }
 

@@ -118,8 +118,13 @@ func (c *Client) takeIdle(to netip.AddrPort) net.Conn {
 func (c *Client) keepIdle(to netip.AddrPort, conn net.Conn) {
 	c.mu.Lock()
 	keep := !c.closed && len(c.idle) < maxIdleDNS
-	if s, ok := conn.(*stream); ok && keep {
-		_, keep = c.conns[s.sock] // not closed by a reset meanwhile
+	if keep { // not closed by a reset meanwhile
+		switch s := conn.(type) {
+		case *stream:
+			_, keep = c.conns[s.sock]
+		case *hysteria2Stream:
+			keep = c.ep.hysteria2Conn() == s.h
+		}
 	}
 	if keep {
 		k := &idleConn{Conn: conn, to: to}

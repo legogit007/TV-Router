@@ -22,9 +22,11 @@ const (
 )
 
 var (
+	// ErrRefused: the proxy answered, but won't or can't do what was asked.
+	ErrRefused = errors.New("the proxy refused the request")
+
 	errAuth     = errors.New("the proxy refused the username or password")
 	errNotSOCKS = errors.New("the proxy isn't a SOCKS5 server")
-	errRefused  = errors.New("the proxy refused the request")
 )
 
 // replyReasons are the reasons a server gives, by code.
@@ -87,9 +89,9 @@ func (c *Client) socks5(raw *sock, cmd byte, to M.Socksaddr) (port uint16, err e
 	}
 	if head[1] != 0 {
 		if why := replyReasons[head[1]]; why != "" {
-			return 0, fmt.Errorf("%w: %s", errRefused, why)
+			return 0, fmt.Errorf("%w: %s", ErrRefused, why)
 		}
-		return 0, errRefused
+		return 0, ErrRefused
 	}
 	size := 0
 	switch head[3] {
@@ -139,7 +141,7 @@ func (c *Client) socks5UDP(ctx context.Context, to netip.AddrPort) (net.Conn, er
 		return err
 	})
 	if err == nil && port == 0 {
-		err = fmt.Errorf("%w: no UDP port", errRefused)
+		err = fmt.Errorf("%w: no UDP port", ErrRefused)
 	}
 	if err != nil {
 		_ = control.Close()

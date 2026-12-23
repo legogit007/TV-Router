@@ -59,6 +59,12 @@ android {
         resources {
             excludes += "DebugProbesKt.bin"
         }
+        // Compresses the Go library, which is over 80% of the APK. The updater
+        // and sideloading download the APK whole, with both ABIs' copies, so
+        // this halves the download. Android unpacks the TV's own copy at install.
+        jniLibs {
+            useLegacyPackaging = true
+        }
     }
 
     buildTypes {

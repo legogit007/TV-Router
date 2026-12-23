@@ -29,7 +29,7 @@ internal fun lastHeard(kind: String, ageSec: Long): String =
     (if (isProxy(kind)) "last answer " else "handshake ") + if (ageSec < 0) "none" else "${ageSec}s ago"
 
 /** Whether a config of this kind (Tvroute.configKind) is a proxy link. */
-internal fun isProxy(kind: String): Boolean = kind == SHADOWSOCKS || kind == SOCKS5
+internal fun isProxy(kind: String): Boolean = kind == SHADOWSOCKS || kind == SOCKS5 || kind == HYSTERIA2
 
 /** How many privacy checks need you. */
 fun PrivacyUi.toReview(routedCountries: Set<String>): Int = (if (locationOn) 1 else 0) +

@@ -1,7 +1,7 @@
 // Package wgprobe runs several WireGuard tunnels at the same
 // time, each on its own userspace network stack (wireguard-go tun/netstack),
-// and probes the exit IP of each one. A config can also be a Shadowsocks or
-// SOCKS5 link, probed through that proxy. Config parsing is shared with the
+// and probes the exit IP of each one. A config can also be a Shadowsocks,
+// SOCKS5 or Hysteria 2 link, probed through that proxy. Config parsing is shared with the
 // router (internal/wgconf, internal/proxylink).
 //
 // It is exported to Android with gomobile bind, so every exported symbol uses

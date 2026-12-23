@@ -21,6 +21,14 @@ how things work.
   proxy stops answering, its apps get no network or move to a spare, as with
   WireGuard. What works and what doesn't is in
   [docs/interfaces.md](docs/interfaces.md#proxy-links-input).
+- Hysteria 2 (`hysteria2://` or `hy2://`) proxy links, for a country or a spare
+  in the same way. Hysteria 2 encrypts the traffic to the proxy server and
+  carries it over UDP, so it doesn't work on a network that blocks UDP. Links
+  that turn off the certificate check work only with a certificate pin
+  (`pinSHA256`).
+- *Find new trackers* also notes whether each filtered app's connections opened,
+  were refused or got no answer, to help find why an app stopped working. It
+  stays in memory and is read over adb.
 
 ### Changed
 - AmneziaWG settings in a config you already imported were ignored and are now
@@ -31,10 +39,16 @@ how things work.
   is the same. A proxy country's DNS lookups go to Cloudflare's `1.1.1.1` through
   the proxy, which is also asked now and then whether the proxy still works.
 - A backup that holds a proxy link can't be restored by an older TV Router.
+- The app is a smaller download, about 20 MB, and takes up less room on the TV
+  than the same version would have before.
+- Apps with a proxy country, and apps filtered on the normal connection, use less
+  memory and processor time while downloading and looking up addresses.
 
 ### Fixed
 - A fast download through the normal connection, in an app with no country, could
   slow to a crawl when the TV was busy.
+- Ad blocking now also checks a new connection that reuses the port of an earlier
+  one to the same server. Before, it could skip the check.
 
 ## [0.23.1] - 2026-12-22
 

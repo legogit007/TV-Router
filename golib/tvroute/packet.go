@@ -83,6 +83,49 @@ func parse(b []byte) (p pkt, ok bool) {
 	return p, true
 }
 
+const protoICMP = 1
+
+// parseUnreachable reads an ICMP or ICMPv6 "destination unreachable" and
+// returns the app connection it is about, as fromTunnel's flow key.
+// tunnelAddr is the address the error came to, which is also the one the
+// quoted packet was sent from. "Packet too big" is left out: that
+// connection goes on with smaller packets.
+func parseUnreachable(b []byte) (key flowKey, tunnelAddr netip.Addr, ok bool) {
+	proto, _, dst, msg, ok := ipHeader(b)
+	if !ok || len(msg) < 8 {
+		return key, tunnelAddr, false
+	}
+	v6 := dst.Is6()
+	switch {
+	case !v6 && proto == protoICMP && msg[0] == 3 && msg[1] != 4:
+	case v6 && proto == protoICMPv6 && msg[0] == 1:
+	default:
+		return key, tunnelAddr, false
+	}
+	// The quoted packet is cut short, so parse would refuse it.
+	proto, src, remote, l4, ok := ipHeader(msg[8:])
+	if !ok || src != dst || len(l4) < 4 || (proto != protoTCP && proto != protoUDP) {
+		return key, tunnelAddr, false
+	}
+	return flowKey{proto, binary.BigEndian.Uint16(l4), remote, binary.BigEndian.Uint16(l4[2:])}, dst, true
+}
+
+// ipHeader splits an IP packet, which may be cut short after its header. It
+// refuses all but the first fragment: the others have no transport header.
+func ipHeader(b []byte) (proto uint8, src, dst netip.Addr, rest []byte, ok bool) {
+	switch {
+	case len(b) >= 20 && b[0]>>4 == 4:
+		ihl := int(b[0]&0x0f) * 4
+		if ihl < 20 || len(b) < ihl || binary.BigEndian.Uint16(b[6:8])&0x1fff != 0 {
+			return 0, src, dst, nil, false
+		}
+		return b[9], netip.AddrFrom4([4]byte(b[12:16])), netip.AddrFrom4([4]byte(b[16:20])), b[ihl:], true
+	case len(b) >= 40 && b[0]>>4 == 6:
+		return b[6], netip.AddrFrom16([16]byte(b[8:24])), netip.AddrFrom16([16]byte(b[24:40])), b[40:], true
+	}
+	return 0, src, dst, nil, false
+}
+
 func (p *pkt) l4ChecksumOffset() int {
 	if p.proto == protoTCP {
 		return p.l4 + 16 // RFC 9293 section 3.1

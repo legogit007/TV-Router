@@ -87,9 +87,11 @@ the phone page or in a text file. It's read by
 |---|---|
 | Shadowsocks | `ss://METHOD:PASSWORD@host:port`, with the part before `@` percent-encoded or in base64. A 2022 cipher and its key must be percent-encoded. |
 | SOCKS5 | `socks5://host:port` or `socks5://USER:PASSWORD@host:port`, percent-encoded, each at most 255 bytes. |
+| Hysteria 2 | `hysteria2://PASSWORD@host:port/?setting=value`, or `hy2://`, percent-encoded. For a server with user names, `USER:PASSWORD`. |
 
-- **Host and port** are both required. The host is an IP address (IPv6 in
-  brackets) or a name, which is looked up on the normal network.
+- **Host and port** are both required, except that a Hysteria 2 link without a
+  port uses 443. The host is an IP address (IPv6 in brackets) or a name, which is
+  looked up on the normal network.
 - **Shadowsocks ciphers:** `aes-128-gcm`, `aes-256-gcm`,
   `chacha20-ietf-poly1305`, `2022-blake3-aes-128-gcm`, `2022-blake3-aes-256-gcm`
   and `2022-blake3-chacha20-poly1305`. The 2022 ones take a base64 key of 16
@@ -97,13 +99,25 @@ the phone page or in a text file. It's read by
   ones also take several, `KEY:KEY`. They need the TV's clock to be right.
   Older stream ciphers and `none` are refused, because they don't protect the
   traffic.
+  If you choose the server's cipher, take a `chacha20` one: many TVs run 32-bit
+  apps only, where the AES ones are several times slower (on a Google TV
+  Streamer, about 6 MB/s per processor core against 33).
+- **Hysteria 2 ports:** a link can give several, such as `443,5000-6000`. One is
+  chosen at random for each connection to the server, and doesn't change while
+  that connection lasts.
+- **Hysteria 2 settings:** `sni`, `obfs` (`salamander` or `gecko`) with
+  `obfs-password`, `pinSHA256` (the SHA-256 fingerprint of the server's
+  certificate) and `insecure`. With `insecure=1` the certificate is checked
+  against the pin only, so a link with that and no pin is refused. Links with
+  ECH (`ech`), Realm links and version 1 links (`hysteria://`) are refused too.
+  Other settings are ignored; there are none for bandwidth.
 - A name after `#` is ignored. Shadowsocks plugins (`plugin=`) are refused, and so
   are other links (`http://`, `vmess://` and the like).
 - Error messages never repeat any part of the link.
 
-**Encryption.** Shadowsocks encrypts the traffic to the proxy server. SOCKS5
-doesn't: your internet provider, and anyone else between the TV and the proxy, can
-see which sites you use, anything an app doesn't encrypt itself, and the proxy's
+**Encryption.** Shadowsocks and Hysteria 2 encrypt the traffic to the proxy
+server. SOCKS5 doesn't: your internet provider, and anyone else between the TV and
+the proxy, can see which sites you use, anything an app doesn't encrypt itself, and the proxy's
 username and password.
 
 **What a proxy country carries**
@@ -124,6 +138,14 @@ Nothing is sent around the proxy.
 
 When the TV moves to another network, open connections through a proxy end and
 apps connect again.
+
+Hysteria 2 carries everything over one QUIC connection, which is UDP. It is made
+when the country starts and kept open with a small packet about every 10 s. On a
+network that blocks UDP the country shows *Not responding*; there is no other way
+to the server. Up to 32 MiB can wait for apps to read it, and at most 2 MiB of that
+for each of their connections. So a download an app has paused holds up nothing
+else, but about 16 that are stalled completely stop the country until one goes on.
+An older TV Router can't read a Hysteria 2 link, or a backup with one.
 
 ## Countries and spares
 
@@ -155,8 +177,12 @@ All URIs start with `content://io.github.legogit007.tvrouter.import/`.
 | `spare/CC` | Add a spare config or proxy link | — | Remove all of the country's spares |
 | `lists` | Install a signed list bundle (`.tvrl`, up to 32 MiB) | — | — |
 | `status` | — | Routing status as JSON: `routing`, `router`, `blocking`, `exits` (exit-IP log), `routes`, `filteredHome`, `log`. No keys or configs. | — |
-| `candidates` | — | *Find new trackers* table as JSON (`on`, `dropped`, `hosts`) | Empty the table |
+| `candidates` | — | *Find new trackers* table as JSON (`on`, `dropped`, `hosts`, `connections`) | Empty the table |
 | `split` | Session split experiment, one line: `pkg=APP;mode=trace\|h2\|noh2;minutes=1–240;hosts=a.example,b.example` (up to 8 hosts) | Its state and trace as JSON | Turn it off |
+
+In `connections`, `fromLookup` counts the connections named only from the app's
+latest lookup of that address, so for those the name is a guess. `lastBytes` is
+how much the server sent on the latest connection; times are unix seconds.
 
 Example:
 
@@ -167,7 +193,7 @@ adb shell 'content write --uri content://io.github.legogit007.tvrouter.import/IN
 For a proxy, `IN.conf` is a text file with the link in it. The TV asks nothing
 before an adb import, so for a SOCKS5 link the warning that it isn't encrypted is
 written to the log and shown in *Countries*. In `status`, each country has a `kind`
-(`wireguard`, `amneziawg`, `shadowsocks` or `socks5`), and a proxy's
+(`wireguard`, `amneziawg`, `shadowsocks`, `socks5` or `hysteria2`), and a proxy's
 `handshakeAgeSec` is the time since its last answer.
 
 Writes run in the background; the result appears in *Diagnostics › Log*, and

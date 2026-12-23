@@ -10,7 +10,8 @@
 // on the way out and back to the TUN address on the way in. DNS sent to the
 // VPN's DNS address is redirected to the chosen tunnel's own DNS server.
 //
-// A country can also leave through a Shadowsocks or SOCKS5 proxy (proxy.go).
+// A country can also leave through a Shadowsocks, SOCKS5 or Hysteria 2
+// proxy (proxy.go).
 //
 // Apps with no country can still be filtered: their UID maps to the direct
 // exit (direct.go), which sends their traffic out over the normal
@@ -20,6 +21,7 @@
 package tvroute
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -131,6 +133,17 @@ func (t *tunnel) stats() (age, rx, tx int64) {
 	return deviceStats(t.dev)
 }
 
+// carries reports whether what comes of p says something about a server. What
+// TV Router refuses itself, for lack of that IP version, says nothing; nor
+// does an address outside the internet, which the direct exit refuses and a
+// country's tunnel can't reach.
+func (t *tunnel) carries(p pkt) bool {
+	if (p.v6 && !t.addr6.IsValid()) || (!p.v6 && !t.addr4.IsValid()) {
+		return false
+	}
+	return isPublic(p.dst)
+}
+
 type flowKey struct {
 	proto  uint8
 	lport  uint16
@@ -165,6 +178,12 @@ type flow struct {
 	// resolver's socket is usually closed then, and the next query with
 	// this key may come from another app that got the same port.
 	recheck atomic.Bool
+	// The opening SYN's sequence number, if the flow began with one (syn): a
+	// different one on the same key is a new connection, a repeat is not.
+	isn uint32
+	syn bool
+	// conn notes how the connection went (connlog.go); nil if not watched.
+	conn *connWatch
 }
 
 // appStats counts one routed app's bytes through the router, so the app can
@@ -235,7 +254,7 @@ func (r *Router) logf(format string, a ...any) {
 }
 
 // AddTunnel parses a wg-quick config and brings its WireGuard device up, or
-// parses an ss:// or socks5:// link and sets its proxy up (proxy.go).
+// parses a proxy link and sets its proxy up (proxy.go).
 // Call it before Start, while the app's own traffic is not yet affected
 // (the VPN's allowed list never includes this app, so its WireGuard UDP and
 // proxy connections always use the normal network). Spares added before it (AddSpare) are
@@ -297,11 +316,8 @@ func (r *Router) AddTunnel(country, confText string) (err error) {
 	switch t.kind() {
 	case "amneziawg":
 		kind = ", AmneziaWG"
-	case proxylink.Shadowsocks, proxylink.SOCKS5:
-		name := "SOCKS5"
-		if t.link.Kind == proxylink.Shadowsocks {
-			name = "Shadowsocks"
-		}
+	case proxylink.Shadowsocks, proxylink.SOCKS5, proxylink.Hysteria2:
+		name := map[string]string{proxylink.Shadowsocks: "Shadowsocks", proxylink.SOCKS5: "SOCKS5", proxylink.Hysteria2: "Hysteria 2"}[t.link.Kind]
 		r.logf("[%s] %s proxy set up: IPv6 none, DNS %s over TCP through it", country, name, proxyDNS)
 		return nil
 	}
@@ -392,6 +408,7 @@ func (r *Router) SetUidMap(spec string) (err error) {
 	for k, f := range r.flows {
 		if r.tuns[next[f.uid]] != f.t {
 			delete(r.flows, k)
+			r.ab.conns.dropped(f.conn)
 		}
 	}
 	r.neg = map[flowKey]int64{}
@@ -445,6 +462,7 @@ func (r *Router) removeTunnel(name string) bool {
 	for k, f := range r.flows {
 		if f.t == t {
 			delete(r.flows, k)
+			r.ab.conns.dropped(f.conn)
 		}
 	}
 	r.mu.Unlock()
@@ -638,16 +656,30 @@ func (r *Router) fromApps(b []byte) {
 	// The key holds no uid: a port another app used a moment ago can be
 	// handed to a different app. Where that can have happened, look the
 	// owner up again, and start a new flow if it changed, so no app's
-	// traffic follows another app's route.
+	// traffic follows another app's route. A new TCP connection also starts
+	// a new flow, so the filter reads its first bytes again.
+	syn := isSYN(p)
+	var isn uint32
+	if syn {
+		isn = binary.BigEndian.Uint32(p.b[p.l4+4:])
+	}
 	uid := uidUnknown
 	if f != nil && ownerMayHaveChanged(f, p, now) {
-		if u := r.owner.OwnerUid(int(p.proto), p.src.String(), int(p.sport), p.dst.String(), int(p.dport)); u >= 0 && u != f.uid {
+		u := r.owner.OwnerUid(int(p.proto), p.src.String(), int(p.sport), p.dst.String(), int(p.dport))
+		changed := u >= 0 && u != f.uid
+		if changed || (syn && (!f.syn || isn != f.isn)) {
 			r.mu.Lock()
 			if r.flows[key] == f {
 				delete(r.flows, key)
+				r.ab.conns.dropped(f.conn)
 			}
 			r.mu.Unlock()
-			r.reowned.Add(1)
+			if changed {
+				r.reowned.Add(1)
+			}
+			if u < 0 {
+				u = f.uid
+			}
 			f, uid = nil, u
 		}
 	}
@@ -702,10 +734,13 @@ func (r *Router) fromApps(b []byte) {
 			st = &appStats{}
 			r.apps[uid] = st
 		}
-		f = &flow{t: t, uid: uid, dnsRedir: p.dst == dnsV4 && p.dport == 53, dns: p.dport == 53, st: st}
+		f = &flow{t: t, uid: uid, dnsRedir: p.dst == dnsV4 && p.dport == 53, dns: p.dport == 53, st: st, isn: isn, syn: syn}
 		// The flow is complete (ad-block state included) before it is
 		// published: tunnel goroutines read it as soon as it is in the table.
 		allowed, reply := r.ab.newFlow(p, f)
+		if allowed && t.carries(p) {
+			f.conn = r.ab.conns.start(r.ab.cfgFor(uid), uid, p)
+		}
 		f.lastSeen.Store(now)
 		r.flows[key] = f
 		r.mu.Unlock()
@@ -794,6 +829,9 @@ func (r *Router) fromApps(b []byte) {
 		return
 	}
 	p.setSrc(src)
+	if p.proto == protoTCP && p.b[p.l4+13]&(tcpFIN|tcpRST) != 0 {
+		r.ab.conns.closed(f.conn) // before the server can answer it
+	}
 	if !t.pipe.pushCopy(b) {
 		t.dropped.Add(1)
 		return
@@ -806,6 +844,11 @@ func (r *Router) fromApps(b []byte) {
 // for "no owner").
 const uidUnknown = -2
 
+// isSYN reports the packet that opens a TCP connection (SYN without ACK).
+func isSYN(p pkt) bool {
+	return p.proto == protoTCP && p.b[p.l4+13]&(tcpSYN|tcpACK) == tcpSYN
+}
+
 // ownerMayHaveChanged reports whether packet p, which matches existing flow
 // f, may come from a different socket (and so maybe another app) than the
 // one that opened f: a new TCP connection (SYN without ACK), a DNS query
@@ -814,8 +857,7 @@ const uidUnknown = -2
 func ownerMayHaveChanged(f *flow, p pkt, now int64) bool {
 	switch p.proto {
 	case protoTCP:
-		flags := p.b[p.l4+13]
-		return flags&0x02 != 0 && flags&0x10 == 0 // RFC 9293 3.1: SYN, no ACK
+		return isSYN(p)
 	case protoUDP:
 		again := f.recheck.Swap(false)
 		return again || now-f.lastSeen.Load() >= udpRecheck
@@ -828,6 +870,7 @@ func (r *Router) fromTunnel(t *tunnel, b []byte) {
 	defer func() { _ = recover() }()
 	p, ok := parse(b)
 	if !ok {
+		r.noteUnreachable(t, b)
 		return
 	}
 	var host netip.Addr
@@ -891,9 +934,25 @@ func (r *Router) fromTunnel(t *tunnel, b []byte) {
 			return
 		}
 	}
+	r.ab.conns.fromServer(f.conn, p)
 	t.inOK.Add(1)
 	f.st.rx.Add(int64(len(b)))
 	r.writeHost(b)
+}
+
+// noteUnreachable records an ICMP error about one of t's connections. The
+// app isn't told.
+func (r *Router) noteUnreachable(t *tunnel, b []byte) {
+	key, addr, ok := parseUnreachable(b)
+	if !ok || (addr != t.addr4 && addr != t.addr6) {
+		return
+	}
+	r.mu.Lock()
+	f := r.flows[key]
+	r.mu.Unlock()
+	if f != nil && f.t == t {
+		r.ab.conns.unreachable(f.conn)
+	}
 }
 
 func (r *Router) writeHost(b []byte) {

@@ -1,6 +1,6 @@
 package tvroute
 
-// Countries that leave through a Shadowsocks or SOCKS5 proxy.
+// Countries that leave through a Shadowsocks, SOCKS5 or Hysteria 2 proxy.
 //
 // Such a country works like the direct exit (direct.go): a user-space TCP/IP
 // stack ends the app's connections, and each is opened again. Here that is
@@ -25,6 +25,7 @@ import (
 	"github.com/legogit007/tv-router/golib/internal/proxyclient"
 	"github.com/legogit007/tv-router/golib/internal/proxylink"
 	"github.com/legogit007/tv-router/golib/internal/wgconf"
+	"gvisor.dev/gvisor/pkg/tcpip/stack"
 )
 
 var proxyDNS = netip.MustParseAddr("1.1.1.1")
@@ -69,8 +70,8 @@ func (c config) kind() string {
 	return "wireguard"
 }
 
-// ConfigKind says what a config is: "wireguard", "amneziawg", "shadowsocks"
-// or "socks5". Errors never contain key material or passwords.
+// ConfigKind says what a config is: "wireguard", "amneziawg", "shadowsocks",
+// "socks5" or "hysteria2". Errors never contain key material or passwords.
 func ConfigKind(text string) (kind string, err error) {
 	defer recoverTo(&err)
 	c, err := parseConfig(text, true)
@@ -110,6 +111,7 @@ func (r *Router) newProxyTunnel(country string, l *proxylink.Link) (*tunnel, err
 	t.pipe = newPipeTUN(directMTU, func(b []byte) { r.fromTunnel(t, b) })
 	opts := proxyOpts
 	opts.name, opts.dial = country, client.DialContext
+	opts.failed = func(proto uint8, id stack.TransportEndpointID, err error) { r.directFailed(t, proto, id, err) }
 	if t.direct, err = newDirectNet(t.pipe, []netip.Addr{proxyDNS}, opts, r.logf); err != nil {
 		_ = t.pipe.Close() // nothing reads it yet
 		client.Close()
@@ -160,5 +162,3 @@ func icmp4PortUnreachable(p pkt) []byte {
 	binary.BigEndian.PutUint16(m[2:], ^onesSum(m, 0))
 	return out
 }
-
-const protoICMP = 1

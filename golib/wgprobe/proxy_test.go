@@ -22,10 +22,11 @@ func TestProxies(t *testing.T) {
 	n := proxytest.NewNet(t, "203.0.113.50")
 	socks := proxytest.NewSOCKS5(t, n, "someuser", "somepass")
 	ss := proxytest.NewShadowsocks(t, n, "2022-blake3-aes-128-gcm", false)
+	hy := proxytest.NewHysteria2(t, n, proxytest.Hysteria2Options{Pass: "somepass"})
 	log := &lines{}
 	s := NewProber(log)
 	defer s.StopAll()
-	for name, c := range map[string]string{"SE": socks.Link, "FI": ss.Link} {
+	for name, c := range map[string]string{"SE": socks.Link, "FI": ss.Link, "DK": hy.Link} {
 		if err := s.AddTunnel(name, c); err != nil {
 			t.Fatal(err)
 		}
@@ -37,7 +38,7 @@ func TestProxies(t *testing.T) {
 	if err := json.Unmarshal([]byte(s.ProbeAll("http://web.example/", 5)), &res); err != nil {
 		t.Fatal(err)
 	}
-	if len(res) != 2 {
+	if len(res) != 3 {
 		t.Fatalf("%+v", res)
 	}
 	for _, r := range res {
@@ -45,7 +46,7 @@ func TestProxies(t *testing.T) {
 			t.Errorf("%+v", r)
 		}
 	}
-	if n.Count("tcp web.example:80") != 2 {
+	if n.Count("tcp web.example:80") != 3 {
 		t.Errorf("the name wasn't left to the proxies: %q", n.Asked())
 	}
 
@@ -85,7 +86,7 @@ func TestProxyErrors(t *testing.T) {
 	if !strings.Contains(out, "refused") || strings.Contains(out, "some") || strings.Contains(out, gone.Addr.String()) {
 		t.Error(out)
 	}
-	for _, bad := range []string{"ss://none:somepass@192.0.2.1:1", "socks5://someuser:somepass@bad.invalid:1080"} {
+	for _, bad := range []string{"ss://none:somepass@192.0.2.1:1", "socks5://someuser:somepass@bad.invalid:1080", "hy2://somepass@bad.invalid"} {
 		if err := s.AddTunnel("FI", bad); err == nil || strings.Contains(err.Error(), "some") || strings.Contains(err.Error(), "invalid:") {
 			t.Errorf("%v", err)
 		}

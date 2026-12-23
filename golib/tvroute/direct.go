@@ -37,8 +37,10 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
+	"github.com/legogit007/tv-router/golib/internal/proxyclient"
 	"gvisor.dev/gvisor/pkg/buffer"
 	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
@@ -96,6 +98,10 @@ type directOpts struct {
 	// passErrors resets the app's connection when the other side broke, so
 	// a cut-off download doesn't look finished.
 	passErrors bool
+	// failed, if set, is told why a connection wasn't opened, before the app
+	// sees it fail: the app gets the same RST, or silence, whatever the cause.
+	// err is nil when the exit itself didn't take it.
+	failed func(proto uint8, id stack.TransportEndpointID, err error)
 }
 
 func defaultDirectOpts() directOpts {
@@ -172,6 +178,7 @@ func (r *Router) setDirect(dns []netip.Addr, ipv6 bool, opts directOpts) error {
 		t.addr6 = directAddr6
 	}
 	t.pipe = newPipeTUN(directMTU, func(b []byte) { r.fromTunnel(t, b) })
+	opts.failed = func(proto uint8, id stack.TransportEndpointID, err error) { r.directFailed(t, proto, id, err) }
 	d, err := newDirectNet(t.pipe, dns, opts, r.logf)
 	if err != nil {
 		_ = t.pipe.Close() // nothing reads it yet
@@ -188,6 +195,7 @@ func (r *Router) setDirect(dns []netip.Addr, ipv6 bool, opts directOpts) error {
 		for k, f := range r.flows {
 			if f.t == old {
 				delete(r.flows, k)
+				r.ab.conns.dropped(f.conn)
 			}
 		}
 	}
@@ -201,6 +209,38 @@ func (r *Router) setDirect(dns []netip.Addr, ipv6 bool, opts directOpts) error {
 	}
 	r.logf("[%s] direct exit up: normal connection, IPv6 %s, DNS %s", DirectExit, v6, joinAddrs(dns))
 	return nil
+}
+
+// directFailed records why t, the direct exit or a proxy country, didn't open
+// the app's connection id. Only what the server or the way to it did counts;
+// no network, or no room for another connection, is the TV's own doing. A
+// proxy that can't be reached or signed in to says nothing about the server.
+func (r *Router) directFailed(t *tunnel, proto uint8, id stack.TransportEndpointID, err error) {
+	remote, _ := netip.AddrFromSlice(id.LocalAddress.AsSlice())
+	r.mu.Lock()
+	f := r.flows[flowKey{proto, id.RemotePort, remote, id.LocalPort}]
+	r.mu.Unlock()
+	if f == nil || f.t != t {
+		return
+	}
+	switch {
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, syscall.ETIMEDOUT):
+		r.ab.conns.failed(f.conn, kindUnanswered)
+	case t.proxy != nil:
+		// For UDP, a refusal is about UDP itself.
+		if proto == protoTCP && errors.Is(err, proxyclient.ErrRefused) {
+			r.ab.conns.failed(f.conn, kindRefused)
+		} else {
+			r.ab.conns.dropped(f.conn)
+		}
+	case errors.Is(err, syscall.ECONNREFUSED), errors.Is(err, syscall.ECONNRESET),
+		// Connecting a UDP socket sends nothing, so there "no route to the
+		// host" is the TV's own finding.
+		proto == protoTCP && errors.Is(err, syscall.EHOSTUNREACH):
+		r.ab.conns.failed(f.conn, kindRefused)
+	default:
+		r.ab.conns.dropped(f.conn)
+	}
 }
 
 // RemoveDirect stops the direct exit and forgets the apps mapped to it, so
@@ -292,6 +332,9 @@ type directNet struct {
 }
 
 func newDirectNet(p *pipeTUN, dns []netip.Addr, opts directOpts, logf func(string, ...any)) (*directNet, error) {
+	if opts.failed == nil {
+		opts.failed = func(uint8, stack.TransportEndpointID, error) {}
+	}
 	st := stack.New(stack.Options{
 		NetworkProtocols:   []stack.NetworkProtocolFactory{ipv4.NewProtocol, ipv6.NewProtocol},
 		TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol, udp.NewProtocol},
@@ -354,7 +397,7 @@ func (d *directNet) toStack() {
 		if b[0]>>4 == 6 {
 			proto = header.IPv6ProtocolNumber
 		}
-		pkb := stack.NewPacketBuffer(stack.PacketBufferOptions{Payload: buffer.MakeWithData(slices.Clone(b))})
+		pkb := stack.NewPacketBuffer(stack.PacketBufferOptions{Payload: buffer.MakeWithData(b)})
 		d.ep.InjectInbound(proto, pkb)
 		pkb.DecRef()
 	}
@@ -363,6 +406,7 @@ func (d *directNet) toStack() {
 // fromStack hands the stack's packets (the "servers'" answers) to the router.
 func (d *directNet) fromStack() {
 	defer d.pumps.Done()
+	bufs := make([][]byte, 1)
 	for {
 		var pkb *stack.PacketBuffer
 		select {
@@ -370,11 +414,11 @@ func (d *directNet) fromStack() {
 		case <-d.ctx.Done():
 			return
 		}
-		v := pkb.ToView()
-		b := slices.Clone(v.AsSlice())
-		v.Release()
+		v := pkb.ToView() // a copy, which the router may change
 		pkb.DecRef()
-		_, _ = d.pipe.Write([][]byte{b}, 0) // fails only once the pipe is closed
+		bufs[0] = v.AsSlice()
+		_, _ = d.pipe.Write(bufs, 0) // fails only once the pipe is closed
+		v.Release()                  // the router keeps nothing of it
 	}
 }
 
@@ -447,6 +491,7 @@ func (d *directNet) onTCP(req *tcp.ForwarderRequest) {
 	id := req.ID()
 	dst, ok := d.dest(id.LocalAddress, id.LocalPort)
 	if !ok || !d.reserve() {
+		d.opts.failed(protoTCP, id, nil)
 		req.Complete(true) // RST: what a closed port looks like
 		return
 	}
@@ -459,6 +504,7 @@ func (d *directNet) onTCP(req *tcp.ForwarderRequest) {
 		cancel()
 		if err != nil {
 			d.dialError("tcp", dst, err)
+			d.opts.failed(protoTCP, id, err)
 			req.Complete(true)
 			return
 		}
@@ -466,6 +512,7 @@ func (d *directNet) onTCP(req *tcp.ForwarderRequest) {
 		var wq waiter.Queue
 		ep, e := req.CreateEndpoint(&wq)
 		if e != nil {
+			d.opts.failed(protoTCP, id, nil)
 			req.Complete(true)
 			_ = out.Close()
 			return
@@ -548,12 +595,14 @@ func (d *directNet) onUDP(req *udp.ForwarderRequest) bool {
 	id := req.ID()
 	dst, ok := d.dest(id.LocalAddress, id.LocalPort)
 	if !ok || !d.reserve() {
+		d.opts.failed(protoUDP, id, nil)
 		return true // dropped, as by a firewall
 	}
 	var wq waiter.Queue
 	ep, e := req.CreateEndpoint(&wq)
 	if e != nil {
 		d.release()
+		d.opts.failed(protoUDP, id, nil)
 		return true
 	}
 	in := gonet.NewUDPConn(&wq, ep)
@@ -569,6 +618,7 @@ func (d *directNet) onUDP(req *udp.ForwarderRequest) bool {
 		cancel()
 		if err != nil {
 			d.dialError("udp", dst, err)
+			d.opts.failed(protoUDP, id, err)
 			_ = in.Close()
 			return
 		}
@@ -577,6 +627,10 @@ func (d *directNet) onUDP(req *udp.ForwarderRequest) bool {
 	}()
 	return true
 }
+
+// udpBufs reuses relayUDP's buffers. Every DNS lookup is a flow of its own and
+// needs two, far more memory than the lookup itself.
+var udpBufs = sync.Pool{New: func() any { return new([directUDPBuf]byte) }}
 
 // relayUDP passes datagrams both ways until neither way has carried one
 // for idle, or either side fails.
@@ -594,7 +648,9 @@ func (d *directNet) relayUDP(in, out net.Conn, idle time.Duration) {
 	last.Store(time.Now().UnixNano())
 	pump := func(dst, src net.Conn) {
 		defer func() { _ = in.Close(); _ = out.Close() }() // ends the other way too
-		b := make([]byte, directUDPBuf)
+		buf, _ := udpBufs.Get().(*[directUDPBuf]byte)
+		defer udpBufs.Put(buf)
+		b := buf[:]
 		for {
 			_ = src.SetReadDeadline(time.Unix(0, last.Load()).Add(idle))
 			n, err := src.Read(b)
