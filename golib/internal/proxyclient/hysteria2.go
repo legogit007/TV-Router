@@ -64,7 +64,7 @@ var (
 
 	errBusy  = errors.New("the proxy allows no more connections at the same time")
 	errEnded = errors.New("the connection to the proxy ended")
-	errNoUDP = fmt.Errorf("%w: no UDP", errRefused)
+	errNoUDP = fmt.Errorf("%w: no UDP", ErrRefused)
 )
 
 // hysteria2Dial is an attempt to connect. What follows done is set when it
@@ -380,7 +380,7 @@ func (h *hysteria2Conn) tcp(ctx context.Context, address string, own bool) (conn
 	var refused coreerrs.DialError
 	switch {
 	case errors.As(err, &refused):
-		return nil, errRefused
+		return nil, ErrRefused
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return nil, err
 	case errors.Is(err, io.EOF):

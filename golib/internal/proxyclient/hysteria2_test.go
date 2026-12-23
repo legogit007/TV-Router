@@ -269,10 +269,10 @@ func TestHysteria2Refused(t *testing.T) {
 	waitFor(t, "the start's check", func() bool { return lines.count("doesn't carry UDP") == 1 })
 	c.lastAnswer.Store(0)
 	_, err = c.DialContext(short(t), "tcp", "203.0.113.5:81")
-	if !errors.Is(err, errRefused) || strings.Contains(err.Error(), "message") || strings.Contains(err.Error(), "203") {
+	if !errors.Is(err, ErrRefused) || strings.Contains(err.Error(), "message") || strings.Contains(err.Error(), "203") {
 		t.Errorf("err = %v", err)
 	}
-	if _, err := c.DialContext(short(t), "udp", echoDest); !errors.Is(err, errRefused) {
+	if _, err := c.DialContext(short(t), "udp", echoDest); !errors.Is(err, ErrRefused) {
 		t.Errorf("UDP: %v", err)
 	}
 	if age, _, _ := c.Stats(); age != -1 {

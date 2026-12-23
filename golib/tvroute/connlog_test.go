@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/legogit007/tv-router/golib/filter"
+	"github.com/legogit007/tv-router/golib/internal/proxyclient"
+	"github.com/legogit007/tv-router/golib/internal/proxytest"
 	"github.com/legogit007/tv-router/golib/internal/quictest"
 	"gvisor.dev/gvisor/pkg/tcpip/stack"
 )
@@ -874,8 +876,8 @@ func TestConnDirectExitCauses(t *testing.T) {
 			}
 			// A slow report: were the RST sent first, it would be counted.
 			d := r.tuns[DirectExit].direct
-			report := d.failed
-			d.failed = func(proto uint8, id stack.TransportEndpointID, err error) {
+			report := d.opts.failed
+			d.opts.failed = func(proto uint8, id stack.TransportEndpointID, err error) {
 				time.Sleep(20 * time.Millisecond)
 				report(proto, id, err)
 			}
@@ -947,4 +949,36 @@ func TestConnConcurrent(t *testing.T) {
 	wg.Wait()
 	r.SetCandidates(false)
 	none(t, r)
+}
+
+// What a proxy says about a site counts; trouble with the proxy itself says
+// nothing about the site.
+func TestConnProxyCauses(t *testing.T) {
+	const site = "203.0.113.99" // nothing is there
+	run := func(t *testing.T, link string) *Router {
+		r, uk, _ := connRouter(t)
+		if err := r.AddTunnel("SE", link); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = r.RemoveTunnel("SE") })
+		if err := r.SetUidMap("10001=SE"); err != nil {
+			t.Fatal(err)
+		}
+		appSeg(t, r, uk, site, 41000, tcpSYN, nil) // empties UK's queue, not the proxy's
+		h, _ := r.host.(*hostCapture)
+		waitFor(t, "the RST", &lineLog{}, func() bool { return len(h.take()) > 0 })
+		return r
+	}
+	t.Run("site refused", func(t *testing.T) {
+		s := proxytest.NewSOCKS5(t, proxytest.NewNet(t, "203.0.113.50"), "someuser", "somepass")
+		counts(t, one(t, run(t, s.Link)), 0, 1, 0)
+	})
+	t.Run("proxy refused", func(t *testing.T) {
+		old := proxyclient.DialHost
+		proxyclient.DialHost = func(_ context.Context, network, _ string) (net.Conn, error) {
+			return nil, &net.OpError{Op: "dial", Net: network, Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}
+		}
+		t.Cleanup(func() { proxyclient.DialHost = old })
+		none(t, run(t, "socks5://203.0.113.2:1080"))
+	})
 }

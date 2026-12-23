@@ -445,7 +445,7 @@ func (c *Client) tryUDP(ctx context.Context) (ok, refused bool) {
 	defer cancel()
 	conn, err := c.dialUDP(ctx, checkServer)
 	if err != nil {
-		return false, errors.Is(err, errRefused)
+		return false, errors.Is(err, ErrRefused)
 	}
 	defer func() { _ = conn.Close() }()
 	defer context.AfterFunc(ctx, func() { _ = conn.Close() })()

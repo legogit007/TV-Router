@@ -40,6 +40,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/legogit007/tv-router/golib/internal/proxyclient"
 	"gvisor.dev/gvisor/pkg/buffer"
 	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
@@ -97,6 +98,10 @@ type directOpts struct {
 	// passErrors resets the app's connection when the other side broke, so
 	// a cut-off download doesn't look finished.
 	passErrors bool
+	// failed, if set, is told why a connection wasn't opened, before the app
+	// sees it fail: the app gets the same RST, or silence, whatever the cause.
+	// err is nil when the exit itself didn't take it.
+	failed func(proto uint8, id stack.TransportEndpointID, err error)
 }
 
 func defaultDirectOpts() directOpts {
@@ -173,12 +178,12 @@ func (r *Router) setDirect(dns []netip.Addr, ipv6 bool, opts directOpts) error {
 		t.addr6 = directAddr6
 	}
 	t.pipe = newPipeTUN(directMTU, func(b []byte) { r.fromTunnel(t, b) })
+	opts.failed = func(proto uint8, id stack.TransportEndpointID, err error) { r.directFailed(t, proto, id, err) }
 	d, err := newDirectNet(t.pipe, dns, opts, r.logf)
 	if err != nil {
 		_ = t.pipe.Close() // nothing reads it yet
 		return err
 	}
-	d.failed = func(proto uint8, id stack.TransportEndpointID, err error) { r.directFailed(t, proto, id, err) }
 	t.direct = d
 
 	r.mu.Lock()
@@ -206,9 +211,10 @@ func (r *Router) setDirect(dns []netip.Addr, ipv6 bool, opts directOpts) error {
 	return nil
 }
 
-// directFailed records why the direct exit t didn't open the app's
-// connection id. Only what the server or the way to it did counts; no
-// network, or no room for another connection, is the TV's own doing.
+// directFailed records why t, the direct exit or a proxy country, didn't open
+// the app's connection id. Only what the server or the way to it did counts;
+// no network, or no room for another connection, is the TV's own doing. A
+// proxy that can't be reached or signed in to says nothing about the server.
 func (r *Router) directFailed(t *tunnel, proto uint8, id stack.TransportEndpointID, err error) {
 	remote, _ := netip.AddrFromSlice(id.LocalAddress.AsSlice())
 	r.mu.Lock()
@@ -220,6 +226,13 @@ func (r *Router) directFailed(t *tunnel, proto uint8, id stack.TransportEndpoint
 	switch {
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, syscall.ETIMEDOUT):
 		r.ab.conns.failed(f.conn, kindUnanswered)
+	case t.proxy != nil:
+		// For UDP, a refusal is about UDP itself.
+		if proto == protoTCP && errors.Is(err, proxyclient.ErrRefused) {
+			r.ab.conns.failed(f.conn, kindRefused)
+		} else {
+			r.ab.conns.dropped(f.conn)
+		}
 	case errors.Is(err, syscall.ECONNREFUSED), errors.Is(err, syscall.ECONNRESET),
 		// Connecting a UDP socket sends nothing, so there "no route to the
 		// host" is the TV's own finding.
@@ -312,10 +325,6 @@ type directNet struct {
 	dialed     atomic.Int64 // connections opened on the normal network
 	dialFailed atomic.Int64 // connections the normal network refused or didn't answer
 	logf       func(format string, a ...any)
-	// failed is told why a connection wasn't opened, before the app sees it
-	// fail: the app gets the same RST, or silence, whatever the cause. err is
-	// nil when the direct exit itself didn't take it.
-	failed func(proto uint8, id stack.TransportEndpointID, err error)
 
 	mu     sync.Mutex
 	conns  map[io.Closer]struct{} // closed by close
@@ -323,6 +332,9 @@ type directNet struct {
 }
 
 func newDirectNet(p *pipeTUN, dns []netip.Addr, opts directOpts, logf func(string, ...any)) (*directNet, error) {
+	if opts.failed == nil {
+		opts.failed = func(uint8, stack.TransportEndpointID, error) {}
+	}
 	st := stack.New(stack.Options{
 		NetworkProtocols:   []stack.NetworkProtocolFactory{ipv4.NewProtocol, ipv6.NewProtocol},
 		TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol, udp.NewProtocol},
@@ -478,7 +490,7 @@ func (d *directNet) onTCP(req *tcp.ForwarderRequest) {
 	id := req.ID()
 	dst, ok := d.dest(id.LocalAddress, id.LocalPort)
 	if !ok || !d.reserve() {
-		d.failed(protoTCP, id, nil)
+		d.opts.failed(protoTCP, id, nil)
 		req.Complete(true) // RST: what a closed port looks like
 		return
 	}
@@ -491,7 +503,7 @@ func (d *directNet) onTCP(req *tcp.ForwarderRequest) {
 		cancel()
 		if err != nil {
 			d.dialError("tcp", dst, err)
-			d.failed(protoTCP, id, err)
+			d.opts.failed(protoTCP, id, err)
 			req.Complete(true)
 			return
 		}
@@ -499,7 +511,7 @@ func (d *directNet) onTCP(req *tcp.ForwarderRequest) {
 		var wq waiter.Queue
 		ep, e := req.CreateEndpoint(&wq)
 		if e != nil {
-			d.failed(protoTCP, id, nil)
+			d.opts.failed(protoTCP, id, nil)
 			req.Complete(true)
 			_ = out.Close()
 			return
@@ -582,14 +594,14 @@ func (d *directNet) onUDP(req *udp.ForwarderRequest) bool {
 	id := req.ID()
 	dst, ok := d.dest(id.LocalAddress, id.LocalPort)
 	if !ok || !d.reserve() {
-		d.failed(protoUDP, id, nil)
+		d.opts.failed(protoUDP, id, nil)
 		return true // dropped, as by a firewall
 	}
 	var wq waiter.Queue
 	ep, e := req.CreateEndpoint(&wq)
 	if e != nil {
 		d.release()
-		d.failed(protoUDP, id, nil)
+		d.opts.failed(protoUDP, id, nil)
 		return true
 	}
 	in := gonet.NewUDPConn(&wq, ep)
@@ -605,7 +617,7 @@ func (d *directNet) onUDP(req *udp.ForwarderRequest) bool {
 		cancel()
 		if err != nil {
 			d.dialError("udp", dst, err)
-			d.failed(protoUDP, id, err)
+			d.opts.failed(protoUDP, id, err)
 			_ = in.Close()
 			return
 		}
