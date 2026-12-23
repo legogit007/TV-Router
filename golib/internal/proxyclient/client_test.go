@@ -28,6 +28,7 @@ import (
 const (
 	webDest  = "203.0.113.5:80"
 	echoDest = "203.0.113.7:7"
+	holeDest = "203.0.113.9:9"
 )
 
 // logLines collects what a client logs.
@@ -122,6 +123,13 @@ func eachKindAtOnce(t *testing.T, f func(t *testing.T, n *proxytest.Net, s *prox
 
 // eachKind runs f with a server of every kind and cipher.
 func eachKind(t *testing.T, f func(t *testing.T, n *proxytest.Net, s *proxytest.Server)) {
+	quickHysteria2(t)
+	for _, o := range hysteria2Kinds {
+		t.Run(strings.TrimSpace("hysteria2 "+o.Obfs), func(t *testing.T) {
+			n := proxytest.NewNet(t, "203.0.113.50")
+			f(t, n, proxytest.NewHysteria2(t, n, o).Server)
+		})
+	}
 	t.Run("socks5", func(t *testing.T) {
 		n := proxytest.NewNet(t, "203.0.113.50")
 		f(t, n, proxytest.NewSOCKS5(t, n, "", "").Server)
@@ -186,6 +194,9 @@ func TestTCP(t *testing.T) {
 			_ = conn.(interface{ CloseWrite() error }).CloseWrite()
 		}()
 		got, err := io.ReadAll(conn)
+		if strings.HasPrefix(s.Link, "hysteria2") && errors.Is(err, errEnded) {
+			err = nil // it can't pass the end on, and this target waits for it
+		}
 		if err != nil || !bytes.Equal(got, sent) {
 			t.Fatalf("%d of %d bytes came back, %v", len(got), len(sent), err)
 		}
@@ -228,7 +239,11 @@ func TestUDP(t *testing.T) {
 		defer func() { _ = conn.Close() }()
 		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
 		b := make([]byte, 65535)
-		for _, size := range []int{1, 1200, 0, 1472, 5000} {
+		sizes := []int{1, 1200, 0, 1472, 5000}
+		if strings.HasPrefix(s.Link, "hysteria2") {
+			sizes = []int{1, 1200, 1472, 4000} // it carries no empty datagrams and none over 4 KiB
+		}
+		for _, size := range sizes {
 			msg := make([]byte, size)
 			_, _ = rand.Read(msg)
 			if _, err := conn.Write(msg); err != nil {
@@ -529,6 +544,57 @@ func TestDNS(t *testing.T) {
 	})
 }
 
+// A lookup the proxy doesn't carry is lost. It never goes to the DNS server
+// directly, which listens here to notice.
+func TestDNSOnlyThroughTheProxy(t *testing.T) {
+	eachKind(t, func(t *testing.T, _ *proxytest.Net, s *proxytest.Server) {
+		ln, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		u, err := net.ListenUDP("udp4", net.UDPAddrFromAddrPort(netip.MustParseAddrPort("127.0.0.1:0")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		defer wg.Wait()
+		defer func() { _, _ = ln.Close(), u.Close() }()
+		wg.Go(func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				t.Error("asked directly over TCP")
+				_ = c.Close()
+			}
+		})
+		wg.Go(func() {
+			for {
+				if _, _, err := u.ReadFromUDPAddrPort(make([]byte, 1500)); err != nil {
+					return
+				}
+				t.Error("asked directly over UDP")
+			}
+		})
+		c := newClient(t, s.Link, nil)
+		lose := func() {
+			for _, to := range []net.Addr{ln.Addr(), u.LocalAddr()} {
+				conn := c.newDNSConn(netip.MustParseAddrPort(to.String()))
+				_, _ = conn.Write(proxytest.Query(1, "a.example", 1))
+				_ = conn.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+				if n, err := conn.Read(make([]byte, 512)); err == nil {
+					t.Errorf("%d bytes back", n)
+				}
+				_ = conn.Close()
+			}
+		}
+		lose() // the proxy refuses the port
+		s.Stop()
+		lose()
+	})
+}
+
 // Queries at the same time each get their own answer, on one flow.
 func TestDNSAtTheSameTime(t *testing.T) {
 	n := proxytest.NewNet(t, "")
@@ -718,7 +784,7 @@ func TestWrongPassword(t *testing.T) {
 // A working proxy gives no hint.
 func TestNoHint(t *testing.T) {
 	n := proxytest.NewNet(t, "ok")
-	for _, link := range []string{proxytest.NewSOCKS5(t, n, "u", "p").Link, proxytest.NewShadowsocks(t, n, "aes-128-gcm", false).Link} {
+	for _, link := range []string{proxytest.NewSOCKS5(t, n, "u", "p").Link, proxytest.NewShadowsocks(t, n, "aes-128-gcm", false).Link, proxytest.NewHysteria2(t, n, proxytest.Hysteria2Options{}).Link} {
 		c := newClient(t, link, nil)
 		if _, err := get(short(t), c, "http://"+webDest+"/"); err != nil {
 			t.Fatal(err)
@@ -828,6 +894,7 @@ func TestCheckOnSilence(t *testing.T) {
 func TestDeadProxy(t *testing.T) {
 	fast(t)
 	Times.CheckFor = 400 * time.Millisecond
+	Times.Connect, Times.ConnectAgain = 100*time.Millisecond, 10*time.Millisecond
 	eachKindAtOnce(t, func(t *testing.T, _ *proxytest.Net, s *proxytest.Server) {
 		s.Mute.Store(true)
 		lines := &logLines{}
@@ -866,22 +933,24 @@ func TestNoNetworkIsNotSilence(t *testing.T) {
 			DialHost = func(context.Context, string, string) (net.Conn, error) {
 				return nil, &net.OpError{Op: "dial", Err: x.err}
 			}
-			l, _ := proxylink.Parse("socks5://192.0.2.1:1080")
-			c, err := New(l, netip.MustParseAddrPort("192.0.2.1:1080"), func(string, ...any) {})
-			if err != nil {
-				t.Fatal(err)
+			for _, link := range []string{"socks5://192.0.2.1:1080", "hysteria2://192.0.2.1:1080"} {
+				l, _ := proxylink.Parse(link)
+				c, err := New(l, netip.MustParseAddrPort("192.0.2.1:1080"), func(string, ...any) {})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := c.DialContext(short(t), "tcp", webDest); !errors.Is(err, x.err) {
+					t.Errorf("%s: %v: got %v", l, x.err, err)
+				}
+				want := x.offline
+				if online {
+					want = x.online
+				}
+				if _, _, tx := c.Stats(); (tx > 0) != want {
+					t.Errorf("%s: %v, online %v: %d bytes sent", l, x.err, online, tx)
+				}
+				c.Close()
 			}
-			if _, err := c.DialContext(short(t), "tcp", webDest); !errors.Is(err, x.err) {
-				t.Errorf("%v: got %v", x.err, err)
-			}
-			want := x.offline
-			if online {
-				want = x.online
-			}
-			if _, _, tx := c.Stats(); (tx > 0) != want {
-				t.Errorf("%v, online %v: %d bytes sent", x.err, online, tx)
-			}
-			c.Close()
 		}
 	}
 }

@@ -13,6 +13,7 @@ import (
 const (
 	testSS    = "ss://YWVzLTI1Ni1nY206c2VjcmV0LXBhc3M@proxy.example:8388#my-tag"
 	testSOCKS = "socks5://secret-user:secret-pass@192.0.2.9:1080#my-tag"
+	testHy2   = "hysteria2://secret-user:secret-pass@proxy.example/?obfs=gecko&obfs-password=secret-obfs&sni=secret-name.example#my-tag"
 )
 
 // proxySecrets are parts of the links above that nothing may show.
@@ -33,6 +34,7 @@ func TestProxyUpload(t *testing.T) {
 	for i, tc := range []struct{ text, kind, endpoint string }{
 		{testSS, "shadowsocks", "proxy.example:8388"},
 		{"\ufeff " + testSOCKS + "\r\n", "socks5", "192.0.2.9:1080"},
+		{testHy2, "hysteria2", "proxy.example:443"},
 		{validConf(t), "wireguard", ""},
 		{amnezia, "amneziawg", ""},
 	} {
@@ -64,9 +66,10 @@ func TestProxyUpload(t *testing.T) {
 func TestProxyUploadRefused(t *testing.T) {
 	_, ev, info, c := startTest(t, 60)
 	for name, tc := range map[string]struct{ text, want string }{
-		"other scheme": {"vmess://secret-user@192.0.2.9:1080", "only ss:// and socks5:// links work"},
-		"two links":    {testSS + "\n" + testSOCKS, "one link at a time"},
-		"plugin":       {strings.Replace(testSS, "#", "/?plugin=secret-plugin#", 1), "plugins aren't supported"},
+		"other scheme":          {"vmess://secret-user@192.0.2.9:1080", "only ss://, socks5:// and hysteria2:// links work"},
+		"unchecked certificate": {strings.Replace(testHy2, "?", "?insecure=1&", 1), "certificate pin (pinSHA256)"},
+		"two links":             {testSS + "\n" + testSOCKS, "one link at a time"},
+		"plugin":                {strings.Replace(testSS, "#", "/?plugin=secret-plugin#", 1), "plugins aren't supported"},
 	} {
 		code, j := postJSON(t, c, info.URL, map[string]string{"country": "IN", "file": tc.text})
 		msg, _ := j["message"].(string)
@@ -87,7 +90,7 @@ func TestProxyBackup(t *testing.T) {
 		return string(b)
 	}
 	sum, err := CheckBackup(backup(map[string][]string{
-		"UK": {validConf(t), testSOCKS}, "IN": {testSOCKS, testSS}, "US": {testSS}, "DE": {validConf(t)}}))
+		"UK": {validConf(t), testSOCKS}, "IN": {testSOCKS, testSS}, "US": {testSS, testHy2}, "DE": {validConf(t)}}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,6 +122,10 @@ func TestPageTakesLinks(t *testing.T) {
 		{" " + testSOCKS + "\n", "SOCKS5 proxy, server 192.0.2.9:1080", "shown"},
 		{"SOCKS5://[2001:db8::1]:1080/", "SOCKS5 proxy, server [2001:db8::1]:1080", "shown"},
 		{"socks5://u:p@ss@h.example:1#a@b.example:2", "SOCKS5 proxy, server h.example:1", "shown"},
+		{testHy2, "Hysteria 2 proxy, server proxy.example:443", ""},
+		{"HY2://192.0.2.9:8443", "Hysteria 2 proxy, server 192.0.2.9:8443", ""},
+		{"hy2://p@[2001:db8::1]/", "Hysteria 2 proxy, server [2001:db8::1]:443", ""},
+		{"hy2://p@h.example:443,5000-6000/?insecure=0", "Hysteria 2 proxy, server h.example:443,5000-6000", ""},
 		{validConf(t), "Server ", ""},
 	} {
 		res := run(tc.text)
@@ -136,6 +143,10 @@ func TestPageTakesLinks(t *testing.T) {
 		"http://secret-user:secret-pass@192.0.2.9:1080",
 		testSS + "\n" + testSOCKS,
 		"socks5://secret-user:secret-pass#x@192.0.2.9:1080",
+		"socks5://192.0.2.9",
+		"hy2://secret-pass@h.example:",
+		"hy2://secret-pass@",
+		"hysteria://h.example:443?auth=secret-pass",
 		"ss://" + base64.StdEncoding.EncodeToString([]byte("aes-256-gcm:secret-pass@192.0.2.9:1080")),
 	} {
 		res := run(text)

@@ -1,6 +1,7 @@
-// Package proxytest runs SOCKS5 and Shadowsocks servers for tests, and the
-// made-up internet behind them. The servers are written from the protocols'
-// wire formats and share no code with the client they test.
+// Package proxytest runs SOCKS5, Shadowsocks and Hysteria 2 servers for tests,
+// and the made-up internet behind them. The first two are written from the
+// protocols' wire formats and share no code with the client they test. The
+// last is the official server.
 package proxytest
 
 import (
@@ -17,7 +18,8 @@ import (
 )
 
 // Net is the internet as a proxy sees it. Every address, or name, exists:
-// port 80 serves HTTP, ports 7 echo and 53 answers DNS. Other ports refuse.
+// port 80 serves HTTP, ports 7 echo, 53 answers DNS and TCP port 9 takes
+// connections and never reads. Other ports refuse.
 // It listens on this machine only, so nothing reaches the addresses asked for.
 type Net struct {
 	Exit string // what HTTP answers on any path but /down?bytes=N
@@ -56,6 +58,9 @@ func NewNet(t testing.TB, exit string) *Net {
 		_, _ = io.Copy(io.Discard, c)
 	})
 	serve("53", n.serveDNS)
+	quit := make(chan struct{})
+	serve("9", func(net.Conn) { <-quit })
+	t.Cleanup(func() { close(quit) })
 	web := listen(t)
 	n.tcp["80"] = web.Addr().String()
 	srv := &http.Server{Handler: http.HandlerFunc(n.web)} // #nosec G112 -- a test's own client

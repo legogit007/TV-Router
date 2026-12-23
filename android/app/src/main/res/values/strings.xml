@@ -311,6 +311,7 @@
     <string name="phone_confirm_psk_yes">Preshared key: yes</string>
     <string name="phone_confirm_psk_no">Preshared key: no</string>
     <string name="phone_confirm_shadowsocks">Shadowsocks proxy: traffic is encrypted to the proxy server.</string>
+    <string name="phone_confirm_hysteria2">Hysteria 2 proxy: traffic is encrypted to the proxy server.</string>
     <string name="phone_replace">Replace it</string>
     <string name="phone_add_spare">Add as a spare</string>
     <plurals name="phone_spare_count">
@@ -461,7 +462,7 @@
     <string name="restore_failed">Couldn’t restore: %1$s. The TV kept its previous setup.</string>
     <string name="restore_failed_partly">Couldn’t restore everything: %1$s. Check your countries and apps.</string>
     <string name="restore_not_done">Not restored. Nothing changed.</string>
-    <string name="phone_send_info">Shows a QR code. Open it on a phone on the same Wi-Fi and send a WireGuard or AmneziaWG config, or a Shadowsocks or SOCKS5 link. Nothing is saved until you choose Import on the TV.</string>
+    <string name="phone_send_info">Shows a QR code. Open it on a phone on the same Wi-Fi and send a WireGuard or AmneziaWG config, or a Shadowsocks, SOCKS5 or Hysteria 2 link. Nothing is saved until you choose Import on the TV.</string>
     <string name="speed_test_info">Downloads 10 MB through each country, one at a time. The result shows under the country.</string>
     <string name="routing_status_info">Writes each country’s last handshake (a proxy’s last answer), traffic and dropped packets to the log below.</string>
     <string name="check_exit_ips_info">Connects to each country on its own and writes the address websites see, and how long it took, to the log below.</string>

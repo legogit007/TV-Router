@@ -180,12 +180,18 @@
   function readLink(t) {
     var m = /^([a-z][a-z0-9+.-]*):\/\/([^]*)$/i.exec(t.trim());
     if (!m) return null;
-    var kind = { ss: 'Shadowsocks', socks5: 'SOCKS5' }[m[1].toLowerCase()];
-    if (!kind) return { problem: 'Only ss:// and socks5:// links work.' };
+    var kind = { ss: 'Shadowsocks', socks5: 'SOCKS5', hysteria2: 'Hysteria 2', hy2: 'Hysteria 2' }[m[1].toLowerCase()];
+    if (!kind) return { problem: 'Only ss://, socks5:// and hysteria2:// links work.' };
     if (/[\r\n]/.test(m[2])) return { problem: 'Paste one link at a time, on one line.' };
     var main = m[2].split(/[?#]/)[0];
     var server = main.slice(main.lastIndexOf('@') + 1).replace(/\/$/, '');
-    if (!/^([\w.-]+|\[[\da-f:.]+\]):\d{1,5}$/i.test(server) || (kind !== 'SOCKS5' && main.indexOf('@') < 0))
+    var host = /^([\w.-]+|\[[\da-f:.]+\])$/i;
+    var port = /:\d{1,5}$/;
+    if (kind === 'Hysteria 2') {
+      port = /:\d{1,5}([,-]\d{1,5})*$/; // there can be several, or none
+      if (host.test(server)) server += ':443';
+    }
+    if (!port.test(server) || !host.test(server.replace(port, '')) || (kind === 'Shadowsocks' && main.indexOf('@') < 0))
       return { problem: 'This link isn’t complete. It needs the proxy’s address and port.' };
     return { kind: kind, server: server };
   }

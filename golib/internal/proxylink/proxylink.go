@@ -1,5 +1,5 @@
-// Package proxylink reads ss:// and socks5:// links, the way proxy servers
-// are shared. Its errors are fixed text, so they never repeat a password, a
+// Package proxylink reads ss://, socks5:// and hysteria2:// links, the way
+// proxy servers are shared. Its errors are fixed text, so they never repeat a password, a
 // username or any other part of the link.
 package proxylink
 
@@ -19,6 +19,7 @@ import (
 const (
 	Shadowsocks = "shadowsocks"
 	SOCKS5      = "socks5"
+	Hysteria2   = "hysteria2"
 )
 
 // Methods are the Shadowsocks ciphers a link may name. All of them encrypt
@@ -48,7 +49,7 @@ var (
 	errManyLinks   = message("add one link at a time")
 	errLines       = message("a link must be on one line")
 	errControl     = message("the link has control characters in it")
-	errScheme      = message("only ss:// and socks5:// links work")
+	errScheme      = message("only ss://, socks5:// and hysteria2:// links work")
 	errPlugin      = message("Shadowsocks plugins aren't supported")
 	errPath        = message("the link has a path after its port; it should end at the port")
 	errServer      = message("the link's server address is missing or wrong")
@@ -66,16 +67,33 @@ var (
 	errPassword    = message("the link's password can't be read")
 	errNoUser      = message("the link has a password but no username")
 	errLongUserPwd = message("the username and the password can be at most 255 bytes each")
+	errVersion1    = message("this is a Hysteria version 1 link; only version 2 (hysteria2://) works")
+	errRealm       = message("Hysteria realm links aren't supported; use a hysteria2:// link")
+	errSettings    = message("the link's settings, after the ?, can't be read")
+	errSNI         = message("the link's server name (sni) is wrong")
+	errObfs        = message("only salamander and gecko obfuscation work")
+	errObfsPwd     = message("the link needs an obfuscation password (obfs-password) of at least 4 bytes")
+	errPin         = message("the link's certificate pin (pinSHA256) must be 32 bytes in hex")
+	errInsecure    = message("the link turns off the certificate check (insecure), so anyone could pose as the server; ask for a link with a certificate pin (pinSHA256)")
+	errECH         = message("the link needs ECH, which isn't supported")
 )
 
 // Link is one proxy server. Printing it shows only its kind.
 type Link struct {
-	Kind     string // Shadowsocks or SOCKS5
+	Kind     string // Shadowsocks, SOCKS5 or Hysteria2
 	Host     string // an IP address or a DNS name
 	Port     uint16
 	Method   string // Shadowsocks only
-	Password string
+	Password string // for Hysteria 2 all of its sign-in, such as user:password
 	Username string // SOCKS5 only; "" for none
+
+	// Hysteria 2 only.
+	SNI          string // the name its certificate must have: a DNS name or an IP address
+	Obfs         string // "salamander", "gecko" or "" for none
+	ObfsPassword string
+	Pin          string // the 32 bytes of its certificate's SHA-256; "" for none
+	PinOnly      bool   // the pin alone is checked, not who signed the certificate
+	Ports        string // when it has several, as in the link: 443,5000-6000
 }
 
 func (l Link) String() string { return l.Kind + " link" }
@@ -127,7 +145,18 @@ func Is(text string) bool {
 	return name != ""
 }
 
-func isProxy(scheme string) bool { return scheme == "ss" || scheme == "socks5" }
+// kindOf is the kind of proxy a scheme stands for, or "".
+func kindOf(scheme string) string {
+	switch scheme {
+	case "ss":
+		return Shadowsocks
+	case "socks5":
+		return SOCKS5
+	case "hysteria2", "hy2":
+		return Hysteria2
+	}
+	return ""
+}
 
 // Parse reads one link.
 func Parse(text string) (*Link, error) {
@@ -139,11 +168,18 @@ func Parse(text string) (*Link, error) {
 		return nil, errEmpty
 	}
 	name, rest := scheme(text)
-	if !isProxy(name) {
+	kind := kindOf(name)
+	switch {
+	case kind != "":
+	case name == "hysteria":
+		return nil, errVersion1
+	case strings.HasPrefix(name, "hysteria2+realm"):
+		return nil, errRealm
+	default:
 		return nil, errScheme
 	}
 	for _, f := range strings.Fields(rest) {
-		if s, _ := scheme(f); isProxy(s) {
+		if s, _ := scheme(f); kindOf(s) != "" {
 			return nil, errManyLinks
 		}
 	}
@@ -158,25 +194,28 @@ func Parse(text string) (*Link, error) {
 	userinfo, server := "", rest
 	if i := strings.LastIndexByte(rest, '@'); i >= 0 {
 		userinfo, server = rest[:i], rest[i+1:]
-	} else if name == "ss" {
+	} else if kind == Shadowsocks {
 		return nil, errServer
 	}
 	server, path, _ := strings.Cut(server, "/")
 	if path != "" {
 		return nil, errPath
 	}
-	l := &Link{}
+	l := &Link{Kind: kind}
 	if err := l.setServer(server); err != nil {
 		return nil, err
 	}
 	var err error
-	if name == "ss" {
+	switch kind {
+	case Shadowsocks:
 		if hasPlugin(query) {
 			return nil, errPlugin
 		}
 		err = l.setShadowsocks(userinfo)
-	} else {
+	case SOCKS5:
 		err = l.setSOCKS5(userinfo)
+	case Hysteria2:
+		err = l.setHysteria2(userinfo, query)
 	}
 	if err != nil {
 		return nil, err
@@ -213,12 +252,21 @@ func (l *Link) setServer(s string) error {
 	} else if !isName(host) {
 		return errServer
 	}
-	n, err := strconv.ParseUint(port, 10, 16)
-	if err != nil || n == 0 {
-		return errPort
+	l.Host = host
+	if l.Kind == Hysteria2 {
+		return l.setPorts(port, port == "" && !strings.HasSuffix(s, ":"))
 	}
-	l.Host, l.Port = host, uint16(n)
-	return nil
+	n, err := readPort(port)
+	l.Port = n
+	return err
+}
+
+func readPort(s string) (uint16, error) {
+	n, err := strconv.ParseUint(s, 10, 16)
+	if err != nil || n == 0 {
+		return 0, errPort
+	}
+	return uint16(n), nil
 }
 
 func usable(a netip.Addr) bool { return !a.IsUnspecified() && !a.IsMulticast() }
@@ -282,7 +330,7 @@ func (l *Link) setShadowsocks(userinfo string) error {
 			return err
 		}
 	}
-	l.Kind, l.Method, l.Password = Shadowsocks, method, password
+	l.Method, l.Password = method, password
 	return nil
 }
 
@@ -331,6 +379,6 @@ func (l *Link) setSOCKS5(userinfo string) error {
 	if len(user) > 255 || len(password) > 255 {
 		return errLongUserPwd
 	}
-	l.Kind, l.Username, l.Password = SOCKS5, user, password
+	l.Username, l.Password = user, password
 	return nil
 }

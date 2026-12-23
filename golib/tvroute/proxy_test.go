@@ -80,6 +80,7 @@ func fastProxy(t *testing.T) {
 	old, life := proxyclient.Times, proxyKeyLife
 	proxyclient.Times.SilentAfter, proxyclient.Times.CheckEvery, proxyclient.Times.CheckWait = 100*time.Millisecond, 200*time.Millisecond, 500*time.Millisecond
 	proxyclient.Times.UDPTry = 200 * time.Millisecond
+	proxyclient.Times.Connect, proxyclient.Times.ConnectAgain = time.Second, 100*time.Millisecond
 	proxyKeyLife = 2 * time.Second
 	t.Cleanup(func() { proxyclient.Times, proxyKeyLife = old, life })
 }
@@ -105,7 +106,12 @@ var proxyServers = map[string]func(*testing.T, *proxytest.Net) *proxytest.Server
 	"shadowsocks 2022": func(t *testing.T, n *proxytest.Net) *proxytest.Server {
 		return proxytest.NewShadowsocks(t, n, "2022-blake3-aes-256-gcm", false).Server
 	},
+	"hysteria2": func(t *testing.T, n *proxytest.Net) *proxytest.Server {
+		return proxytest.NewHysteria2(t, n, hysteria2Server).Server
+	},
 }
+
+var hysteria2Server = proxytest.Hysteria2Options{Pass: "someuser:somepass", Obfs: "salamander", ObfsPassword: "someobfs"}
 
 // proxyRouter starts a router whose only app (uid 10001) leaves by link.
 func proxyRouter(t *testing.T, link string, spares ...string) (*Router, *netstack.Net, *lineLog) {
@@ -190,7 +196,7 @@ func noSecrets(t *testing.T, text string, s *proxytest.Server) {
 	t.Helper()
 	_, rest, _ := strings.Cut(s.Link, "://")
 	userinfo, _, _ := strings.Cut(rest, "@")
-	for _, bad := range []string{"someuser", "somepass", userinfo, s.Addr.String(), "://", "%20server", "a server"} {
+	for _, bad := range []string{"someuser", "somepass", "someobfs", "pinSHA256", userinfo, s.Addr.String(), "://", "%20server", "a server"} {
 		if strings.Contains(text, bad) {
 			t.Errorf("%q in %s", bad, text)
 		}
@@ -579,7 +585,11 @@ func TestProxyDiesMidTransfer(t *testing.T) {
 		if errors.Is(err, io.EOF) || errors.As(err, &ne) && ne.Timeout() {
 			t.Errorf("the transfer ended with %v", err)
 		}
-		if d := time.Since(began); d > 5*time.Second {
+		limit := 5 * time.Second
+		if strings.HasPrefix(s.Link, "hysteria2:") {
+			limit = 15 * time.Second // nothing shows it before the next keep-alive
+		}
+		if d := time.Since(began); d > limit {
 			t.Errorf("the transfer ended after %v", d)
 		}
 		if _, err := fetch(apps, "http://"+proxyWeb); err == nil {
@@ -605,6 +615,7 @@ func TestProxyWrongPassword(t *testing.T) {
 		"socks5":           "; check its username and password",
 		"shadowsocks":      "; check its password and cipher",
 		"shadowsocks 2022": "; check its password, its cipher and the TV's clock",
+		"hysteria2":        "; check its password",
 	} {
 		t.Run(name, func(t *testing.T) {
 			wrong := watchDials(t)
@@ -615,6 +626,9 @@ func TestProxyWrongPassword(t *testing.T) {
 				"shadowsocks":      "ss://chacha20-ietf-poly1305:wrongpass@",
 				"shadowsocks 2022": "ss://2022-blake3-aes-256-gcm:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA%3D@",
 			}[name] + s.Addr.String()
+			if name == "hysteria2" {
+				bad = strings.Replace(s.Link, "somepass", "wrongpass", 1)
+			}
 			r, apps, lines := proxyRouter(t, bad, good.Link)
 			keepFetching(t, apps)
 			waitFor(t, "the switch", lines, func() bool {
@@ -629,7 +643,7 @@ func TestProxyWrongPassword(t *testing.T) {
 			all := strings.Join(lines.all(), "\n")
 			noSecrets(t, all, s)
 			noSecrets(t, all, good)
-			for _, x := range []string{"wrongpass", "AQID"} {
+			for _, x := range []string{"wrongpass", "AQID", "someobfs"} {
 				if strings.Contains(all, x) {
 					t.Errorf("%q in the log", x)
 				}
@@ -701,6 +715,10 @@ func TestSpareOfAnyKind(t *testing.T) {
 		s := proxytest.NewShadowsocks(t, n, "2022-blake3-aes-128-gcm", true)
 		return s.Link, func() { s.Mute.Store(true) }
 	}
+	hy := func(t *testing.T) (string, func()) {
+		s := proxytest.NewHysteria2(t, n, hysteria2Server)
+		return s.Link, func() { s.Mute.Store(true) }
+	}
 	wg := func(t *testing.T) (string, func()) {
 		conf, port := wgtest.Conf(t, "203.0.113.50", "", "", "")
 		conf, relay := relayed(t, conf, port)
@@ -716,12 +734,16 @@ func TestSpareOfAnyKind(t *testing.T) {
 		mtu      int
 		web      string
 	}{
-		"WireGuard to SOCKS5":      {wg, socks, 1420, proxyWeb},
-		"AmneziaWG to Shadowsocks": {awg, ss, 1420 - 24, proxyWeb},
-		"SOCKS5 to WireGuard":      {socks, wg, 1420, "10.0.0.1:80"},
-		"Shadowsocks to AmneziaWG": {ss, awg, 1420 - 24, "10.0.0.1:80"},
-		"SOCKS5 to Shadowsocks":    {socks, ss, 1420, proxyWeb},
-		"Shadowsocks to SOCKS5":    {ss, socks, 1420, proxyWeb},
+		"WireGuard to SOCKS5":       {wg, socks, 1420, proxyWeb},
+		"AmneziaWG to Shadowsocks":  {awg, ss, 1420 - 24, proxyWeb},
+		"SOCKS5 to WireGuard":       {socks, wg, 1420, "10.0.0.1:80"},
+		"Shadowsocks to AmneziaWG":  {ss, awg, 1420 - 24, "10.0.0.1:80"},
+		"SOCKS5 to Shadowsocks":     {socks, ss, 1420, proxyWeb},
+		"Shadowsocks to SOCKS5":     {ss, socks, 1420, proxyWeb},
+		"Hysteria 2 to WireGuard":   {hy, wg, 1420, "10.0.0.1:80"},
+		"AmneziaWG to Hysteria 2":   {awg, hy, 1420 - 24, proxyWeb},
+		"Hysteria 2 to SOCKS5":      {hy, socks, 1420, proxyWeb},
+		"Shadowsocks to Hysteria 2": {ss, hy, 1420, proxyWeb},
 	} {
 		t.Run(name, func(t *testing.T) {
 			first, mute := c.from(t)
@@ -808,7 +830,7 @@ func TestProxyStartFailure(t *testing.T) {
 	lines := &lineLog{}
 	r := NewRouter(lines, ownerAll(10001))
 	defer r.Stop()
-	for _, link := range []string{"socks5://someuser:somepass@proxy.example:1080#tag", "ss://aes-256-gcm:somepass@proxy.example:8388#tag"} {
+	for _, link := range []string{"socks5://someuser:somepass@proxy.example:1080#tag", "ss://aes-256-gcm:somepass@proxy.example:8388#tag", "hy2://someuser:somepass@proxy.example#tag"} {
 		err := r.AddTunnel("SE", link)
 		if err == nil || !strings.HasPrefix(err.Error(), "SE: ") || !strings.Contains(err.Error(), "no such host") {
 			t.Fatalf("err = %v", err)
@@ -1058,6 +1080,9 @@ func TestNothingGoesAroundTheProxy(t *testing.T) {
 		if strings.HasPrefix(s.Link, "ss:") {
 			link = "ss://aes-256-gcm:wrongpass@" + s.Addr.String()
 		}
+		if strings.HasPrefix(s.Link, "hysteria2:") {
+			link = strings.Replace(s.Link, "somepass", "wrongpass", 1)
+		}
 		r, _, _ := proxyRouter(t, link)
 		d.untouched(t, r, "refused")
 		if len(n.Asked()) != 0 {
@@ -1092,6 +1117,150 @@ func TestNothingGoesAroundTheProxy(t *testing.T) {
 		}
 		d.untouched(t, r, "removed")
 	})
+	hysteria2 := func(name string, f func(t *testing.T, n *proxytest.Net, s *proxytest.Hysteria2, d *decoy)) {
+		t.Run(name, func(t *testing.T) {
+			n := proxytest.NewNet(t, "203.0.113.50")
+			f(t, n, proxytest.NewHysteria2(t, n, hysteria2Server), newDecoy(t))
+		})
+	}
+	hysteria2("its certificate isn't trusted", func(t *testing.T, n *proxytest.Net, s *proxytest.Hysteria2, d *decoy) {
+		r, _, _ := proxyRouter(t, strings.Replace(s.Link, "insecure=1", "insecure=0", 1))
+		d.untouched(t, r, "refused")
+		if len(n.Asked()) != 0 || s.SignIns.Load() != 0 {
+			t.Errorf("%d sign-ins, asked %q", s.SignIns.Load(), n.Asked())
+		}
+	})
+	hysteria2("never answers the sign-in", func(t *testing.T, _ *proxytest.Net, s *proxytest.Hysteria2, d *decoy) {
+		s.Stall.Store(true)
+		r, _, _ := proxyRouter(t, s.Link)
+		d.untouched(t, r, "stalled")
+		if s.SignIns.Load() == 0 {
+			t.Error("no sign-in")
+		}
+	})
+	hysteria2("restarts", func(t *testing.T, _ *proxytest.Net, s *proxytest.Hysteria2, d *decoy) {
+		r, apps, _ := up(t, s.Server, d)
+		s.Stop()
+		d.untouched(t, r, "gone")
+		s.Restart(t)
+		d.untouched(t, r, "back")
+		waitFor(t, "the proxy again", &lineLog{}, func() bool {
+			got, err := fetch(apps, "http://"+proxyWeb)
+			return err == nil && got == "203.0.113.50"
+		})
+	})
+}
+
+// A country no app uses isn't silent, however long, and one whose Hysteria 2
+// server restarted is back without a switch to the spare.
+func TestHysteria2IdleAndRestarted(t *testing.T) {
+	fastProxy(t)
+	n := proxytest.NewNet(t, "203.0.113.50")
+	s := proxytest.NewHysteria2(t, n, hysteria2Server)
+	r, apps, lines := proxyRouter(t, s.Link, proxytest.NewSOCKS5(t, n, "", "").Link)
+	if _, err := fetch(apps, "http://"+proxyWeb); err != nil {
+		t.Fatal(err)
+	}
+	if !lines.has("[SE] Hysteria 2 proxy set up") {
+		t.Errorf("log: %q", lines.all())
+	}
+	time.Sleep(2*proxyKeyLife + notRespondingAfter)
+	if st := tunnelStatus(t, r, "SE"); st.NotResponding || st.Config != 1 || lines.has("not responding") {
+		t.Errorf("idle: %+v, log %q", st, lines.all())
+	}
+	s.Stop()
+	s.Restart(t)
+	keepFetching(t, apps)
+	waitFor(t, "the proxy again", lines, func() bool {
+		got, err := fetch(apps, "http://"+proxyWeb)
+		return err == nil && got == "203.0.113.50"
+	})
+	if st := tunnelStatus(t, r, "SE"); st.Config != 1 || st.Kind != "hysteria2" {
+		t.Errorf("restarted: %+v", st)
+	}
+}
+
+// Whatever an app is still sending, and whether the proxy answers or not,
+// a proxy country ends promptly.
+func TestProxyEndsPromptly(t *testing.T) {
+	ends := map[string]func(*testing.T, *Router){
+		"stopped": func(_ *testing.T, r *Router) { r.Stop() },
+		"removed": func(t *testing.T, r *Router) {
+			if err := r.RemoveTunnel("SE"); err != nil {
+				t.Error(err)
+			}
+		},
+		"switched": func(t *testing.T, r *Router) {
+			r.mu.Lock()
+			tun := r.tuns["SE"]
+			r.mu.Unlock()
+			r.switchConfig(tun)
+			if st := tunnelStatus(t, r, "SE"); st.Config != 2 {
+				t.Errorf("config %d", st.Config)
+			}
+		},
+	}
+	for name, end := range ends {
+		for _, network := range []string{"tcp4", "udp"} {
+			t.Run(name+" "+network, func(t *testing.T) {
+				eachProxy(t, func(t *testing.T, n *proxytest.Net, s *proxytest.Server, _ func(...netip.AddrPort) []string) {
+					// The client's own checks would end the wait.
+					old := proxyclient.Times
+					proxyclient.Times.SilentAfter = time.Minute
+					t.Cleanup(func() { proxyclient.Times = old })
+					r, apps, lines := proxyRouter(t, s.Link, proxytest.NewSOCKS5(t, n, "", "").Link)
+					waitFor(t, "UDP", lines, proxyOf(t, r).UDP)
+					to := "203.0.113.9:9" // never reads
+					if network == "udp" {
+						to = proxyEcho
+					}
+					c, err := apps.Dial(network, to)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if network == "udp" {
+						if _, err := c.Write([]byte("x")); err != nil {
+							t.Fatal(err)
+						}
+						_, _ = c.Read(make([]byte, 1)) // the flow is up
+						s.Mute.Store(true)
+					}
+					var sending sync.WaitGroup
+					defer sending.Wait()
+					defer func() { _ = c.Close() }()
+					sending.Go(func() {
+						for b := make([]byte, 1000); ; {
+							if _, err := c.Write(b); err != nil {
+								return
+							}
+							if network == "udp" {
+								time.Sleep(time.Millisecond)
+							}
+						}
+					})
+					wait := time.Second
+					if network == "udp" && strings.HasPrefix(s.Link, "hysteria2:") {
+						wait *= 4 // QUIC tries again ever less often, and each try lets some out
+					}
+					time.Sleep(wait)
+					done := make(chan struct{})
+					began := time.Now()
+					go func() { defer close(done); end(t, r) }()
+					select {
+					case <-done:
+					case <-time.After(time.Second):
+						t.Error("still ending after a second")
+						s.Stop()
+						select {
+						case <-done:
+						case <-time.After(40 * time.Second):
+							t.Fatalf("and after %v", time.Since(began))
+						}
+					}
+				})
+			})
+		}
+	}
 }
 
 // Removing the country ends its app's connections.
@@ -1127,8 +1296,8 @@ func TestProxyRemoved(t *testing.T) {
 func TestConfigKinds(t *testing.T) {
 	wg, _ := wgtest.Conf(t, "x", "", "", "")
 	awg, _ := wgtest.Conf(t, "x", awgServer, awgClient, "")
-	const ss, socks = "ss://aes-128-gcm:p@192.0.2.1:8388", "\ufeff socks5://192.0.2.1:1080/\r\n"
-	for text, want := range map[string]string{wg: "wireguard", awg: "amneziawg", ss: "shadowsocks", socks: "socks5"} {
+	const ss, socks, hy = "ss://aes-128-gcm:p@192.0.2.1:8388", "\ufeff socks5://192.0.2.1:1080/\r\n", "hy2://p@192.0.2.1"
+	for text, want := range map[string]string{wg: "wireguard", awg: "amneziawg", ss: "shadowsocks", socks: "socks5", hy: "hysteria2"} {
 		if got, err := ConfigKind(text); err != nil || got != want {
 			t.Errorf("%q, %v; want %s", got, err, want)
 		}
@@ -1136,12 +1305,12 @@ func TestConfigKinds(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	for _, text := range []string{ss, socks} {
+	for _, text := range []string{ss, socks, hy} {
 		if psk, err := ConfigHasPSK(text); psk || err != nil {
 			t.Errorf("preshared key %v, %v", psk, err)
 		}
 	}
-	for _, bad := range []string{"", "x", "http://someuser:somepass@192.0.2.1:80", "ss://none:somepass@192.0.2.1:1", ss + "\n" + ss} {
+	for _, bad := range []string{"", "x", "http://someuser:somepass@192.0.2.1:80", "ss://none:somepass@192.0.2.1:1", ss + "\n" + ss, "hy2://somepass@192.0.2.1/?insecure=1", "hysteria://192.0.2.1:1?auth=somepass"} {
 		_, kindErr := ConfigKind(bad)
 		_, pskErr := ConfigHasPSK(bad)
 		for _, err := range []error{ValidateConfig(bad), ValidateStoredConfig(bad), kindErr, pskErr, NewRouter(nil, fakeOwner{}).AddSpare("SE", bad), NewRouter(nil, fakeOwner{}).AddTunnel("SE", bad)} {

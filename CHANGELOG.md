@@ -21,6 +21,11 @@ how things work.
   proxy stops answering, its apps get no network or move to a spare, as with
   WireGuard. What works and what doesn't is in
   [docs/interfaces.md](docs/interfaces.md#proxy-links-input).
+- Hysteria 2 (`hysteria2://` or `hy2://`) proxy links, for a country or a spare
+  in the same way. Hysteria 2 encrypts the traffic to the proxy server and
+  carries it over UDP, so it doesn't work on a network that blocks UDP. Links
+  that turn off the certificate check work only with a certificate pin
+  (`pinSHA256`).
 
 ### Changed
 - AmneziaWG settings in a config you already imported were ignored and are now

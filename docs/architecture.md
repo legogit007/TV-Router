@@ -64,7 +64,7 @@ flowchart LR
   end
   Apps -- "TUN packets" --> Router
   Router -- "WireGuard UDP<br/>(normal network)" --> Servers["WireGuard servers"]
-  Router -- "Shadowsocks, SOCKS5<br/>(normal network)" --> Proxies["Proxy servers"]
+  Router -- "Shadowsocks, SOCKS5, Hysteria 2<br/>(normal network)" --> Proxies["Proxy servers"]
   Router -- "direct exit" --> Net["Normal connection"]
   UI --> VPN --> Router
   VPN --> State --> UI
@@ -95,11 +95,11 @@ TV Router has two halves:
 | `phonesend`                                       | A short-lived LAN http server for config upload and backup ([send-from-phone.md](send-from-phone.md))                                                                           |
 | `internal/wgconf`                                 | wg-quick `.conf` parser with AmneziaWG's settings, shared by the router and the prober. Its errors never include keys                                                          |
 | `internal/wgengine`                               | Runs a config on wireguard-go, or on amneziawg-go when it has AmneziaWG settings that are on                                                                                   |
-| `internal/proxylink`                              | Reads `ss://` and `socks5://` links. Its errors are fixed text, so they never repeat a password                                                                               |
-| `internal/proxyclient`                            | Shadowsocks and SOCKS5 client: TCP, UDP, DNS over TCP, and whether the proxy still answers. Connects to the proxy server only                                                 |
+| `internal/proxylink`                              | Reads `ss://`, `socks5://` and `hysteria2://` links. Its errors are fixed text, so they never repeat a password                                                               |
+| `internal/proxyclient`                            | Shadowsocks, SOCKS5 and Hysteria 2 client: TCP, UDP, DNS over TCP, and whether the proxy still answers. Connects to the proxy server only                                     |
 | `internal/listbundle`                             | Builds and checks signed blocklist bundles, and checks the optional daily downloads                                                                                            |
 | `internal/geocheck`                               | IP-location lookups through a tunnel ([location-check.md](location-check.md))                                                                                                  |
-| `internal/leakcheck`, `internal/quictest`, `internal/wgtest`, `internal/proxytest` | Test helpers, never in the APK: goroutine leak detection, an independent QUIC Initial writer, and WireGuard, AmneziaWG, Shadowsocks and SOCKS5 servers |
+| `internal/leakcheck`, `internal/quictest`, `internal/wgtest`, `internal/proxytest` | Test helpers, never in the APK: goroutine leak detection, an independent QUIC Initial writer, and WireGuard, AmneziaWG, Shadowsocks, SOCKS5 and Hysteria 2 servers |
 | `cmd/listsign`, `cmd/exitcheck`                   | Desktop tools. Not in the APK                                                                                                                                                  |
 
 Inside `tvroute`:

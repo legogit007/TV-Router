@@ -1,5 +1,5 @@
-// Package proxyclient sends connections through one Shadowsocks or SOCKS5
-// server.
+// Package proxyclient sends connections through one Shadowsocks, SOCKS5 or
+// Hysteria 2 server.
 //
 // It opens sockets to that server only. A destination it can't reach through
 // the server is an error, never a connection of its own. Its errors and log
@@ -56,6 +56,10 @@ var Times = struct {
 	DNSWait     time.Duration // one query over TCP
 	DNSReused   time.Duration // the same, on a connection that may be dead
 	DNSIdle     time.Duration // how long an idle DNS connection is kept
+	// Hysteria 2 only.
+	Connect      time.Duration // connecting and signing in
+	ConnectAgain time.Duration // a failed connect stands for the next ones this long, so many apps don't hammer the server
+	HalfClosed   time.Duration // without data, after the app's side ended
 }{
 	SilentAfter: 3 * time.Second,
 	CheckEvery:  5 * time.Second,
@@ -66,6 +70,10 @@ var Times = struct {
 	DNSWait:     10 * time.Second,
 	DNSReused:   2 * time.Second,
 	DNSIdle:     10 * time.Second,
+
+	Connect:      10 * time.Second,
+	ConnectAgain: time.Second,
+	HalfClosed:   60 * time.Second,
 }
 
 const (
@@ -98,12 +106,13 @@ type epoch struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	server netip.AddrPort
+	dial   *hysteria2Dial // the latest, or nil; under Client.mu
 }
 
 // Client is one proxy server and the connections through it.
 type Client struct {
 	link   *proxylink.Link
-	method cipher.Method // nil for SOCKS5
+	method cipher.Method // nil except for Shadowsocks
 	logf   func(string, ...any)
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -122,6 +131,7 @@ type Client struct {
 	waiting    atomic.Int64 // when the first bytes with no answer yet were sent; 0 for none
 	sentNow    chan struct{}
 	authFailed atomic.Bool
+	connectErr atomic.Pointer[connectError] // why Hysteria 2 last failed to connect; nil once it did
 
 	udp        atomic.Int32
 	udpChecked atomic.Int64 // by now; 0 for never
@@ -153,7 +163,7 @@ func New(l *proxylink.Link, server netip.AddrPort, logf func(string, ...any)) (*
 
 func (c *Client) newEpoch(server netip.AddrPort) {
 	ctx, cancel := context.WithCancel(c.ctx)
-	c.ep = &epoch{ctx, cancel, server}
+	c.ep = &epoch{ctx: ctx, cancel: cancel, server: server}
 }
 
 // spawn runs f in a goroutine that Close waits for; false once closed.
@@ -207,9 +217,12 @@ func (c *Client) reset(server netip.AddrPort) {
 		server = old.server
 	}
 	c.newEpoch(server)
-	conns := c.takeConns()
+	conns, h := c.takeConns(), old.hysteria2Conn()
 	c.mu.Unlock()
 	old.cancel()
+	if h != nil {
+		h.end()
+	}
 	for s := range conns {
 		_ = s.Conn.Close()
 	}
@@ -231,10 +244,13 @@ func (c *Client) takeConns() map[*sock]struct{} {
 func (c *Client) Close() {
 	c.mu.Lock()
 	c.closed = true
-	conns := c.takeConns()
+	conns, h := c.takeConns(), c.ep.hysteria2Conn()
 	c.mu.Unlock()
 	c.udp.Store(udpUnknown)
 	c.cancel()
+	if h != nil {
+		h.end()
+	}
 	for s := range conns {
 		_ = s.Conn.Close()
 	}
@@ -259,6 +275,15 @@ func (c *Client) Hint() string {
 		if c.authFailed.Load() {
 			return "check its username and password"
 		}
+	case c.link.Kind == proxylink.Hysteria2:
+		why := c.connectErr.Load()
+		switch {
+		case why == nil:
+		case why == errNoAnswer && c.link.Obfs != "" && c.lastAnswer.Load() == 0:
+			return "check its obfuscation password"
+		default:
+			return why.hint
+		}
 	case c.lastAnswer.Load() != 0:
 	case c.link.Keys() != nil:
 		return "check its password, its cipher and the TV's clock"
@@ -282,6 +307,13 @@ func (c *Client) sent(n int, own bool) {
 		case c.sentNow <- struct{}{}:
 		default:
 		}
+	}
+}
+
+// failed notes a dial that got nowhere.
+func (c *Client) failed(err error, own bool) {
+	if !errors.Is(err, context.Canceled) && (!noRoute(err) || Online()) {
+		c.sent(synBytes, own)
 	}
 }
 
@@ -337,6 +369,9 @@ func (c *Client) watchSilence() {
 }
 
 func (c *Client) check() {
+	if h := c.hysteria2Conn(); h != nil {
+		c.spawn(h.ask)
+	}
 	ctx, cancel := context.WithTimeout(c.ctx, Times.CheckWait)
 	defer cancel()
 	conn, err := c.dialTCP(ctx, checkServer.String(), true)
@@ -466,6 +501,9 @@ func (c *Client) dialTCP(ctx context.Context, address string, own bool) (net.Con
 	if err != nil || n == 0 {
 		return nil, errDest
 	}
+	if c.link.Kind == proxylink.Hysteria2 {
+		return c.hysteria2TCP(ctx, address, own)
+	}
 	to := M.ParseSocksaddrHostPort(host, uint16(n))
 	raw, err := c.open(ctx, "tcp", 0, own)
 	if err != nil {
@@ -489,14 +527,17 @@ func (c *Client) dialTCP(ctx context.Context, address string, own bool) (net.Con
 }
 
 func (c *Client) dialUDP(ctx context.Context, to netip.AddrPort) (net.Conn, error) {
-	if c.method != nil {
+	switch c.link.Kind {
+	case proxylink.Shadowsocks:
 		return c.shadowsocksUDP(ctx, to)
+	case proxylink.Hysteria2:
+		return c.hysteria2UDP(ctx, to)
 	}
 	return c.socks5UDP(ctx, to)
 }
 
 // open connects to the proxy server: to its own port, or to another one for
-// a SOCKS5 server's UDP relay.
+// a SOCKS5 server's UDP relay or a Hysteria 2 server with several.
 func (c *Client) open(ctx context.Context, network string, port uint16, own bool) (*sock, error) {
 	c.mu.Lock()
 	ep, closed := c.ep, c.closed
@@ -514,9 +555,7 @@ func (c *Client) open(ctx context.Context, network string, port uint16, own bool
 	conn, err := DialHost(dctx, network, server.String())
 	if err != nil {
 		err = Cause(err)
-		if !errors.Is(err, context.Canceled) && (!noRoute(err) || Online()) {
-			c.sent(synBytes, own)
-		}
+		c.failed(err, own)
 		return nil, err
 	}
 	s := &sock{Conn: conn, c: c, own: own}

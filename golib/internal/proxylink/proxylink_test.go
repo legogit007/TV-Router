@@ -8,10 +8,12 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode"
 )
 
 const (
 	key16 = "AQIDBAUGBwgJCgsMDQ4PEA=="
+	pin   = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" // SHA-256 of "abc"
 	key32 = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA="
 )
 
@@ -74,12 +76,12 @@ func TestParseRefuses(t *testing.T) {
 	good := b64("aes-128-gcm:" + pass)
 	for text, want := range map[string]string{
 		"":                                  "no link",
-		"[Interface]\nPrivateKey = " + pass: "only ss:// and socks5:// links work",
-		"http://" + user + ":" + pass + "@a.example:80":                                "only ss:// and socks5:// links work",
-		"https://a.example/" + pass:                                                    "only ss:// and socks5:// links work",
-		"socks4://a.example:1080":                                                      "only ss:// and socks5:// links work",
-		"socks5h://" + user + ":" + pass + "@a.example:1080":                           "only ss:// and socks5:// links work",
-		"vmess://" + b64(pass):                                                         "only ss:// and socks5:// links work",
+		"[Interface]\nPrivateKey = " + pass: "only ss://, socks5:// and hysteria2:// links work",
+		"http://" + user + ":" + pass + "@a.example:80":                                "only ss://, socks5:// and hysteria2:// links work",
+		"https://a.example/" + pass:                                                    "only ss://, socks5:// and hysteria2:// links work",
+		"socks4://a.example:1080":                                                      "only ss://, socks5:// and hysteria2:// links work",
+		"socks5h://" + user + ":" + pass + "@a.example:1080":                           "only ss://, socks5:// and hysteria2:// links work",
+		"vmess://" + b64(pass):                                                         "only ss://, socks5:// and hysteria2:// links work",
 		"ss://" + good + "@a.example:1\nss://" + good + "@b.example:1":                 "one link at a time",
 		"ss://" + good + "@a.example:1 ss://" + good + "@b.example:1":                  "one link at a time",
 		"ss://" + good + "@a.example:1#x socks5://" + pass + "@b.example:1":            "one link at a time",
@@ -214,6 +216,8 @@ func FuzzProxyLink(f *testing.F) {
 		"ss://YWVzLTEyOC1nY206dGVzdA@192.168.100.1:8888#Example1",
 		"ss://2022-blake3-aes-128-gcm:" + pct(key16) + "@[::1]:8/?plugin=x",
 		"socks5://user:pass@a.example:1080/",
+		"hysteria2://us%20er:p@a.example:443,5000-6000/?insecure=1&obfs=gecko&obfs-password=pass&pinSHA256=" + pin + "&sni=b.example#x",
+		"hy2://[::1]", "hy2://a.example:1-/?ech=x", "hysteria://a.example:1",
 		"\ufeffsocks5://a.example:1\n", "ss://@:", "socks5://[", "ss://%:%@%:1",
 	} {
 		f.Add(s)
@@ -242,6 +246,11 @@ func FuzzProxyLink(f *testing.F) {
 			}
 			if strings.HasPrefix(l.Method, "2022-") != (l.Keys() != nil) {
 				t.Fatal("keys")
+			}
+		case Hysteria2:
+			if l.Method != "" || l.Username != "" || l.SNI == "" || len(l.Pin) != 0 && len(l.Pin) != 32 || l.PinOnly && l.Pin == "" ||
+				(l.Obfs == "") != (l.ObfsPassword == "") || l.AnyPort() == 0 || strings.ContainsFunc(l.Password, unicode.IsControl) {
+				t.Fatal("bad Hysteria 2 settings")
 			}
 		case SOCKS5:
 			if l.Method != "" || len(l.Username) > 255 || len(l.Password) > 255 || l.Username == "" && l.Password != "" {

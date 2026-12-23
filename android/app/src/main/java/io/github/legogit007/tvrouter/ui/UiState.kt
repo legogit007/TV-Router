@@ -96,18 +96,19 @@ data class UpdateUi(
 /** Config kinds that are proxy links, as Tvroute.configKind names them. */
 internal const val SHADOWSOCKS = "shadowsocks"
 internal const val SOCKS5 = "socks5"
+internal const val HYSTERIA2 = "hysteria2"
 
 /** A country's configs, spares included: [keyed] are WireGuard and AmneziaWG ones, [withPsk] of them with a preshared key. */
-data class ConfigCount(val withPsk: Int = 0, val keyed: Int = 0, val shadowsocks: Int = 0, val socks5: Int = 0) {
-    val proxies: Int get() = shadowsocks + socks5
+data class ConfigCount(val withPsk: Int = 0, val keyed: Int = 0, val shadowsocks: Int = 0, val socks5: Int = 0, val hysteria2: Int = 0) {
+    val proxies: Int get() = shadowsocks + socks5 + hysteria2
     val total: Int get() = keyed + proxies
 }
 
 /** Counts [configs], each its kind and whether it has a preshared key. */
 internal fun countConfigs(configs: List<Pair<String, Boolean>>): ConfigCount {
     val (proxies, keyed) = configs.partition { isProxy(it.first) }
-    val socks5 = proxies.count { it.first == SOCKS5 }
-    return ConfigCount(keyed.count { it.second }, keyed.size, proxies.size - socks5, socks5)
+    fun of(kind: String) = proxies.count { it.first == kind }
+    return ConfigCount(keyed.count { it.second }, keyed.size, of(SHADOWSOCKS), of(SOCKS5), of(HYSTERIA2))
 }
 
 /** What routing is doing right now, as reported by the VPN service. */

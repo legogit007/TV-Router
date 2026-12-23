@@ -216,6 +216,17 @@ fun ImportSocks5() {
     Screen(running().copy(phone = PhoneUi(url = url, qr = qr, expiresAtMillis = 0, pending = pending)))
 }
 
+/** The question before a Hysteria 2 link is imported. */
+@PreviewTest
+@TvPreview
+@Composable
+fun ImportHysteria2() {
+    val url = "http://192.168.1.20:34455"
+    val qr = remember { PhoneImport.qrBitmap(url, 520) }
+    val pending = PendingUi("NZ", listOf("192.0.2.9:443"), emptyList(), "192.168.1.30", replaces = false, kind = HYSTERIA2)
+    Screen(running().copy(phone = PhoneUi(url = url, qr = qr, expiresAtMillis = 0, pending = pending)))
+}
+
 @PreviewTest
 @TvPreview
 @Composable

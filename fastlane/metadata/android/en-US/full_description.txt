@@ -1,6 +1,6 @@
 TV Router is one Android VPN that carries only the apps you choose. You give an app a country, and its traffic leaves through that country's server. Every app you don't choose keeps your normal connection, untouched.
 
-TV Router brings no servers or accounts: each country is a WireGuard or AmneziaWG config, or a Shadowsocks or SOCKS5 proxy link, you bring from your own provider or server. SOCKS5 isn't encrypted, and the app says so when you add one.
+TV Router brings no servers or accounts: each country is a WireGuard or AmneziaWG config, or a Shadowsocks, SOCKS5 or Hysteria 2 proxy link, you bring from your own provider or server. SOCKS5 isn't encrypted, and the app says so when you add one.
 
 * A country per app. Configs are stored encrypted with an Android Keystore key.
 * No silent fallback. If a country can't connect, its apps get no network rather than leaking onto your home connection.
@@ -21,4 +21,4 @@ What it isn't:
 
 Network services: while routing is on, each country is checked every 5 minutes with a small request to Cloudflare through its own tunnel or proxy. A proxy country's DNS lookups and proxy checks go to Cloudflare through the proxy. The optional location check (off until you turn it on) asks country.is, ipapi.is and proxycheck.io where each country's exit appears to be. Update checks reach GitHub only when you ask, or once a day if you turn that on; automatic list downloads are off until you turn them on.
 
-"WireGuard" and the "WireGuard" logo are registered trademarks of Jason A. Donenfeld. Android is a trademark of Google LLC. TV Router isn't affiliated with or endorsed by either, or by Amnezia, the Shadowsocks project, SagerNet or YouTube.
+"WireGuard" and the "WireGuard" logo are registered trademarks of Jason A. Donenfeld. Android is a trademark of Google LLC. TV Router isn't affiliated with or endorsed by either, or by Amnezia, the Shadowsocks project, SagerNet, the Hysteria project or YouTube.

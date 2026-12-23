@@ -97,12 +97,12 @@ var page = template.Must(template.New("p").Parse(`<!doctype html>
 <div id="form-view">
 <form id="form" method="post" enctype="multipart/form-data">
 <section class="card"><h2><span class="num">1</span>Config file or proxy link</h2>
-<p class="hint">A WireGuard or AmneziaWG .conf file, or a Shadowsocks (ss://) or SOCKS5 (socks5://) link.</p>
+<p class="hint">A WireGuard or AmneziaWG .conf file, or a Shadowsocks (ss://), SOCKS5 (socks5://) or Hysteria 2 (hysteria2://) link.</p>
 <label class="drop" id="drop">` + fileIcon + `<div><b id="file-title">Choose the .conf file</b><span id="file-sub">From Files or Downloads</span></div>
 <input id="file" type="file" accept=".conf,text/plain,application/octet-stream" aria-describedby="file-sub"></label>
 <details><summary>Paste the text or link instead</summary>
 <label class="vh" for="text">Config text or proxy link</label>
-<textarea id="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="[Interface]&#10;PrivateKey = …&#10;&#10;or ss://… or socks5://…"></textarea></details>
+<textarea id="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="[Interface]&#10;PrivateKey = …&#10;&#10;or ss://…, socks5://… or hysteria2://…"></textarea></details>
 <p class="banner warn" id="socks-warn" role="status" hidden>SOCKS5 isn’t encrypted. Your internet provider, and anyone else between the TV and the proxy, can see which sites you use and anything an app doesn’t encrypt itself. The proxy’s username and password are sent readable too.</p>
 </section>
 <section class="card"><h2><span class="num">2</span>Country</h2>
