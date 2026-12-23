@@ -78,7 +78,7 @@ func parse(text string, stored bool) (*Config, error) {
 	var peer *Peer
 	section := ""
 
-	sc := bufio.NewScanner(strings.NewReader(text))
+	sc := bufio.NewScanner(strings.NewReader(strings.TrimPrefix(text, "\ufeff"))) // a byte-order mark some Windows programs write
 	lineNo := 0
 	for sc.Scan() {
 		lineNo++

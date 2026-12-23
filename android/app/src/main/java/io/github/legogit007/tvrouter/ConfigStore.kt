@@ -46,6 +46,13 @@ class ConfigStore(private val context: Context) {
         /** Country → (stamp when checked, [configs]); shared because stores are made per call. */
         private val countCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, ConfigCount>>()
 
+        /**
+         * One lock for every store, as they are made per call: imports from adb,
+         * a phone and a backup each run on a thread of their own. Without it two
+         * spares added at once take the same slot and one is lost.
+         */
+        private val lock = Any()
+
         /** Spares a country can have besides its main config (golib tvroute.MaxSpares). */
         val MAX_SPARES = tvroute.Tvroute.MaxSpares.toInt()
 
@@ -68,9 +75,10 @@ class ConfigStore(private val context: Context) {
     /** Where builds before 0.17.1 took plaintext configs from (adb run-as). */
     private val legacyDirs = listOf(File(context.filesDir, "inbox"), File(context.filesDir, "configs"))
 
-    private fun key(): SecretKey {
+    /** Locked: two threads that both find no key would each make one, and the second replaces the first. */
+    private fun key(): SecretKey = synchronized(lock) {
         val ks = KeyStore.getInstance(KEYSTORE).apply { load(null) }
-        (ks.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
+        (ks.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return@synchronized it.secretKey }
         fun spec(strongBox: Boolean) = KeyGenParameterSpec.Builder(
             ALIAS,
             KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
@@ -81,7 +89,7 @@ class ConfigStore(private val context: Context) {
             .build()
         val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)
         val hasStrongBox = context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
-        return try {
+        try {
             gen.init(spec(hasStrongBox))
             gen.generateKey()
         } catch (_: StrongBoxUnavailableException) {
@@ -103,14 +111,13 @@ class ConfigStore(private val context: Context) {
     /** Slot names of [cc]'s spares ("UK.2", "UK.3", …) in the order they were added. */
     private fun spareNames(cc: String): List<String> = (2..MAX_SPARES + 1).map { "$cc.$it" }.filter { file(it).isFile }
 
-    fun put(country: String, confText: String) = write(checkCountry(country), confText)
+    fun put(country: String, confText: String) = synchronized(lock) { write(checkCountry(country), confText) }
 
     /**
      * Adds [confText] as a spare for [country], after the ones it has.
      * Throws when the country has no main config or already has [MAX_SPARES].
      */
-    @Synchronized
-    fun addSpare(country: String, confText: String) {
+    fun addSpare(country: String, confText: String) = synchronized(lock) {
         val cc = checkCountry(country)
         require(file(cc).isFile) { "$cc has no config yet; import it first" }
         val used = spareNames(cc)
@@ -158,16 +165,14 @@ class ConfigStore(private val context: Context) {
     }
 
     /** Removes [country]'s main config and its spares; true if the main config was there. */
-    @Synchronized
-    fun delete(country: String): Boolean {
+    fun delete(country: String): Boolean = synchronized(lock) {
         val cc = checkCountry(country)
         deleteSpares(cc)
-        return file(cc).delete()
+        file(cc).delete()
     }
 
     /** Removes [country]'s spares; returns how many there were. */
-    @Synchronized
-    fun deleteSpares(country: String): Int = spareNames(checkCountry(country)).count { file(it).delete() }
+    fun deleteSpares(country: String): Int = synchronized(lock) { spareNames(checkCountry(country)).count { file(it).delete() } }
 
     /**
      * Changes whenever the country's main config is (re)imported or a spare
