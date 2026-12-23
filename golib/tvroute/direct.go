@@ -397,7 +397,7 @@ func (d *directNet) toStack() {
 		if b[0]>>4 == 6 {
 			proto = header.IPv6ProtocolNumber
 		}
-		pkb := stack.NewPacketBuffer(stack.PacketBufferOptions{Payload: buffer.MakeWithData(slices.Clone(b))})
+		pkb := stack.NewPacketBuffer(stack.PacketBufferOptions{Payload: buffer.MakeWithData(b)})
 		d.ep.InjectInbound(proto, pkb)
 		pkb.DecRef()
 	}
@@ -406,6 +406,7 @@ func (d *directNet) toStack() {
 // fromStack hands the stack's packets (the "servers'" answers) to the router.
 func (d *directNet) fromStack() {
 	defer d.pumps.Done()
+	bufs := make([][]byte, 1)
 	for {
 		var pkb *stack.PacketBuffer
 		select {
@@ -413,11 +414,11 @@ func (d *directNet) fromStack() {
 		case <-d.ctx.Done():
 			return
 		}
-		v := pkb.ToView()
-		b := slices.Clone(v.AsSlice())
-		v.Release()
+		v := pkb.ToView() // a copy, which the router may change
 		pkb.DecRef()
-		_, _ = d.pipe.Write([][]byte{b}, 0) // fails only once the pipe is closed
+		bufs[0] = v.AsSlice()
+		_, _ = d.pipe.Write(bufs, 0) // fails only once the pipe is closed
+		v.Release()                  // the router keeps nothing of it
 	}
 }
 
@@ -627,6 +628,10 @@ func (d *directNet) onUDP(req *udp.ForwarderRequest) bool {
 	return true
 }
 
+// udpBufs reuses relayUDP's buffers. Every DNS lookup is a flow of its own and
+// needs two, far more memory than the lookup itself.
+var udpBufs = sync.Pool{New: func() any { return new([directUDPBuf]byte) }}
+
 // relayUDP passes datagrams both ways until neither way has carried one
 // for idle, or either side fails.
 func (d *directNet) relayUDP(in, out net.Conn, idle time.Duration) {
@@ -643,7 +648,9 @@ func (d *directNet) relayUDP(in, out net.Conn, idle time.Duration) {
 	last.Store(time.Now().UnixNano())
 	pump := func(dst, src net.Conn) {
 		defer func() { _ = in.Close(); _ = out.Close() }() // ends the other way too
-		b := make([]byte, directUDPBuf)
+		buf, _ := udpBufs.Get().(*[directUDPBuf]byte)
+		defer udpBufs.Put(buf)
+		b := buf[:]
 		for {
 			_ = src.SetReadDeadline(time.Unix(0, last.Load()).Add(idle))
 			n, err := src.Read(b)
