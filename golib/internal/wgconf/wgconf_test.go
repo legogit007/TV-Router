@@ -26,6 +26,18 @@ func genKey(t *testing.T) (privB64, pubB64 string, privHex, pubHex string) {
 		hex.EncodeToString(priv), hex.EncodeToString(pub)
 }
 
+// Some Windows programs start a UTF-8 file with a byte-order mark. The phone's
+// browser drops it, but a file sent over adb still has it.
+func TestParseByteOrderMark(t *testing.T) {
+	priv, pub, _, _ := genKey(t)
+	conf := fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = 10.2.0.2/32\nDNS = 10.2.0.1\n[Peer]\nPublicKey = %s\nAllowedIPs = 0.0.0.0/0\nEndpoint = 198.51.100.7:51820\n", priv, pub)
+	for _, text := range []string{conf, "\ufeff" + conf, "\ufeff# saved on Windows\r\n" + conf} {
+		if _, err := Parse(text); err != nil {
+			t.Errorf("%.12q…: %v", text, err)
+		}
+	}
+}
+
 func TestParseConfig(t *testing.T) {
 	priv, pub, privHex, pubHex := genKey(t)
 	conf := fmt.Sprintf(`# comment
