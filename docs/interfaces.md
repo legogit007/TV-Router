@@ -99,6 +99,9 @@ the phone page or in a text file. It's read by
   ones also take several, `KEY:KEY`. They need the TV's clock to be right.
   Older stream ciphers and `none` are refused, because they don't protect the
   traffic.
+  If you choose the server's cipher, take a `chacha20` one: many TVs run 32-bit
+  apps only, where the AES ones are several times slower (on a Google TV
+  Streamer, about 6 MB/s per processor core against 33).
 - **Hysteria 2 ports:** a link can give several, such as `443,5000-6000`. One is
   chosen at random for each connection to the server, and doesn't change while
   that connection lasts.

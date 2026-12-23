@@ -39,6 +39,10 @@ how things work.
   is the same. A proxy country's DNS lookups go to Cloudflare's `1.1.1.1` through
   the proxy, which is also asked now and then whether the proxy still works.
 - A backup that holds a proxy link can't be restored by an older TV Router.
+- The app is a smaller download, about 20 MB, and takes up less room on the TV
+  than the same version would have before.
+- Apps with a proxy country, and apps filtered on the normal connection, use less
+  memory and processor time while downloading and looking up addresses.
 
 ### Fixed
 - A fast download through the normal connection, in an app with no country, could
