@@ -231,10 +231,7 @@ func TestProxyCountryBesideOthers(t *testing.T) {
 		if !lines.has("network changed: 1 tunnel(s) rebound") || !lines.has("network changed: connections through 1 proxy(s) closed") {
 			t.Errorf("log: %q", lines.all())
 		}
-		// Less than the exit's packet queue holds. On a busy machine a longer
-		// download overflows it, and recovering the lost packets can take
-		// longer than fetch waits.
-		const size = 500000
+		const size = 3000000 // several times what the exit's packet queue holds
 		if got, err := fetch(apps, fmt.Sprintf("http://%s/down?bytes=%d", proxyWeb, size)); err != nil || len(got) != size {
 			t.Fatalf("%d bytes, %v", len(got), err)
 		}

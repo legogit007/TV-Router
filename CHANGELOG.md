@@ -32,6 +32,10 @@ how things work.
   the proxy, which is also asked now and then whether the proxy still works.
 - A backup that holds a proxy link can't be restored by an older TV Router.
 
+### Fixed
+- A fast download through the normal connection, in an app with no country, could
+  slow to a crawl when the TV was busy.
+
 ## [0.23.1] - 2026-12-22
 
 ### Fixed

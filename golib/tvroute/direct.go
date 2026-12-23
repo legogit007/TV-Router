@@ -78,6 +78,7 @@ const (
 
 	directUDPIdle   = 60 * time.Second
 	directDNSIdle   = 10 * time.Second
+	directQueue     = 512 // packets from the stack that the router hasn't taken yet
 	directTCPQueued = 512 // TCP handshakes in progress (tcp.NewForwarder maxInFlight)
 	directUDPBuf    = 65535
 )
@@ -243,14 +244,38 @@ func joinAddrs(as []netip.Addr) string {
 	return strings.Join(s, ", ")
 }
 
+// directLink is the stack's link. gVisor's own channel link drops what its
+// queue can't hold, and TCP takes many seconds to recover from the hundreds of
+// packets a fast download can lose that way when the router falls behind.
+// This one has the stack wait. Nothing the router does with a packet waits
+// for the stack, so the queue always moves on.
+type directLink struct {
+	*channel.Endpoint // its queue isn't used
+	out               chan *stack.PacketBuffer
+	done              <-chan struct{} // closed when the exit closes: nothing waits any more
+}
+
+func (l *directLink) WritePackets(pkts stack.PacketBufferList) (int, tcpip.Error) {
+	for i, pkt := range pkts.AsSlice() {
+		p := pkt.Clone()
+		select {
+		case l.out <- p:
+		case <-l.done:
+			p.DecRef()
+			return i, &tcpip.ErrClosedForSend{}
+		}
+	}
+	return pkts.Len(), nil
+}
+
 // directNet is one direct exit: a gVisor stack fed from the tunnel's pipe.
 type directNet struct {
 	st     *stack.Stack
-	ep     *channel.Endpoint
+	ep     *directLink
 	pipe   *pipeTUN
 	opts   directOpts
 	dns    atomic.Pointer[[]netip.Addr]
-	ctx    context.Context // cancelled by close: ends dials and the pumps
+	ctx    context.Context // cancelled by close: ends dials, the pumps and waits for the queue
 	cancel context.CancelFunc
 	pumps  sync.WaitGroup // the two packet pumps
 	flows  sync.WaitGroup // one per open connection
@@ -271,10 +296,11 @@ func newDirectNet(p *pipeTUN, dns []netip.Addr, opts directOpts, logf func(strin
 		NetworkProtocols:   []stack.NetworkProtocolFactory{ipv4.NewProtocol, ipv6.NewProtocol},
 		TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol, udp.NewProtocol},
 	})
-	ep := channel.New(512, directMTU, "")
+	ctx, cancel := context.WithCancel(context.Background())
+	ep := &directLink{Endpoint: channel.New(0, directMTU, ""), out: make(chan *stack.PacketBuffer, directQueue), done: ctx.Done()}
 	fail := func(step string, e tcpip.Error) (*directNet, error) {
+		cancel()
 		st.Close()
-		ep.Close()
 		st.Wait()
 		return nil, fmt.Errorf("direct exit: %s: %s", step, e)
 	}
@@ -298,7 +324,6 @@ func newDirectNet(p *pipeTUN, dns []netip.Addr, opts directOpts, logf func(strin
 		return fail("TCP SACK", e)
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
 	d := &directNet{st: st, ep: ep, pipe: p, opts: opts, ctx: ctx, cancel: cancel, conns: map[io.Closer]struct{}{}, logf: logf}
 	d.setDNS(dns)
 	st.SetTransportProtocolHandler(tcp.ProtocolNumber, tcp.NewForwarder(st, 0, directTCPQueued, d.onTCP).HandlePacket)
@@ -339,9 +364,11 @@ func (d *directNet) toStack() {
 func (d *directNet) fromStack() {
 	defer d.pumps.Done()
 	for {
-		pkb := d.ep.ReadContext(d.ctx)
-		if pkb == nil {
-			return // closed
+		var pkb *stack.PacketBuffer
+		select {
+		case pkb = <-d.ep.out:
+		case <-d.ctx.Done():
+			return
 		}
 		v := pkb.ToView()
 		b := slices.Clone(v.AsSlice())
@@ -606,7 +633,6 @@ func (d *directNet) close() {
 		_ = c.Close()
 	}
 	d.st.Close()
-	d.ep.Close()
 	d.pumps.Wait()
 	d.flows.Wait()
 	d.st.Wait()
