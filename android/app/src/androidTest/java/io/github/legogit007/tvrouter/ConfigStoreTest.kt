@@ -87,7 +87,8 @@ class ConfigStoreTest {
         File(dir, "store/ZZ.enc").writeText("damaged")
         assertEquals("", store.configs("ZZ").list.first().kind)
         assertEquals(listOf(null, "b", "c"), store.load("ZZ").configs.map { it.getOrNull() })
-        assertThrows(IllegalStateException::class.java) { store.makeMain("ZZ", 1, store.stamp("ZZ")) }
+        val e = assertThrows(IllegalStateException::class.java) { store.makeMain("ZZ", 1, store.stamp("ZZ")) }
+        assertEquals("the main config can't be read; remove it first", e.message)
         store.remove("ZZ", 0, store.stamp("ZZ"))
         assertEquals(listOf("b", "c"), all())
     }

@@ -158,8 +158,9 @@ func (r *Router) setNames(what, names string, set func(*abConfig, *filter.List))
 
 // SiteName is the site in what someone typed or pasted, such as
 // "https://www.Example.com/page", as the lists hold it ("www.example.com");
-// "" when there is none. An ending that unrelated sites share, such as com or
-// co.uk, is none: it would block all of them.
+// "" when there is none. A registry's ending, such as com or co.uk, is none: it
+// would block a whole country's or kind of sites. One company's, such as
+// github.io, is a site, though others have pages under it.
 func SiteName(text string) string {
 	s := strings.TrimSpace(text)
 	if _, rest, ok := strings.Cut(s, "://"); ok {
@@ -180,7 +181,7 @@ func SiteName(text string) string {
 	if _, err := netip.ParseAddr(n); err == nil {
 		return "" // the lists hold names; an address is not looked up
 	}
-	if suffix, shared := publicsuffix.PublicSuffix(n); shared && suffix == n {
+	if suffix, registry := publicsuffix.PublicSuffix(n); registry && suffix == n {
 		return ""
 	}
 	return n

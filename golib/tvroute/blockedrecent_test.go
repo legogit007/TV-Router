@@ -222,6 +222,7 @@ func TestSiteName(t *testing.T) {
 		"example.com?x":                           "example.com",
 		"co.uk":                                   "",
 		"bbc.co.uk":                               "bbc.co.uk",
+		"github.io":                               "github.io", // shared, but one company's
 		"com":                                     "",
 		"":                                        "",
 		"exa mple.com":                            "",

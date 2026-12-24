@@ -259,20 +259,6 @@ fun BlockASite() = Screen(
     running().copy(addingSite = true, siteError = "That isn’t a site’s name. It needs a dot, as in ads.example.com.")
 )
 
-/** The Routing pane whole: the lists' last check, and sites blocked and allowed by hand. */
-@PreviewTest
-@TallTvPreview
-@Composable
-fun RoutingLists() = Screen(
-    running().copy(
-        autoListsOn = true,
-        listsResult = "HaGeZi’s lists: updated · TV Router’s own lists: already the newest",
-        allowed = listOf("cdn.example.net"),
-        blockedSites = listOf("ads.example.com", "metrics.example.org")
-    ),
-    start = Dest.Routing
-)
-
 @Composable
 private fun Screen(state: UiState, start: Dest? = null) = TvRouterTheme {
     RouterScreenContent(state, { sampleStats }, { sampleLog }, NoActions, start)

@@ -2,6 +2,7 @@ package tvroute
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"strings"
 	"testing"
@@ -9,6 +10,8 @@ import (
 
 	"golang.zx2c4.com/wireguard/device"
 
+	"github.com/legogit007/tv-router/golib/internal/wgconf"
+	"github.com/legogit007/tv-router/golib/internal/wgengine"
 	"github.com/legogit007/tv-router/golib/internal/wgtest"
 )
 
@@ -76,6 +79,48 @@ func TestStallAsksTheServerSparingly(t *testing.T) {
 	}
 	if !s.ask(now.Add(stallAskEvery), now, device.RekeyTimeout) {
 		t.Error("never asked again")
+	}
+}
+
+type fakeDevice struct {
+	wgengine.Device
+	handshake time.Time
+}
+
+func (d *fakeDevice) AskPeer(string) {}
+
+func (d *fakeDevice) IpcGet() (string, error) {
+	return fmt.Sprintf("last_handshake_time_sec=%d\nlast_handshake_time_nsec=%d\n", d.handshake.Unix(), d.handshake.Nanosecond()), nil
+}
+
+// The server's answer and the app's data can arrive between the same two samples.
+func TestStallAnswerSeenWithTheData(t *testing.T) {
+	t0 := time.Unix(1_000_000, 0)
+	for name, c := range map[string]struct {
+		answer time.Duration // after the watch asked
+		silent int64
+	}{
+		"in time":  {stallAnswer - 100*time.Millisecond, 0},
+		"too late": {stallAnswer + 100*time.Millisecond, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dev := &fakeDevice{handshake: t0.Add(-time.Minute)}
+			tun := &tunnel{country: "GB", dev: dev, cfg: &wgconf.Config{Peers: make([]wgconf.Peer, 1)}}
+			r := NewRouter(&lineLog{}, fakeOwner{})
+			s := &stallWatch{}
+			tun.stalls.heard.Store(1)
+			r.watchStall(tun, s, t0)
+			tun.stalls.asked.Store(1)
+			r.watchStall(tun, s, t0)
+			asked := t0.Add(stallAfter)
+			r.watchStall(tun, s, asked)
+			dev.handshake = asked.Add(c.answer)
+			tun.stalls.heard.Store(2)
+			r.watchStall(tun, s, asked.Add(stallAnswer+150*time.Millisecond))
+			if all, silent := tun.stalls.all.Load(), tun.stalls.silent.Load(); all != 1 || silent != c.silent {
+				t.Errorf("all %d, silent %d, want 1, %d", all, silent, c.silent)
+			}
+		})
 	}
 }
 

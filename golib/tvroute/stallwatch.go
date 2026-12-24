@@ -155,17 +155,16 @@ func (r *Router) watchStalls(stop <-chan struct{}) {
 
 func (r *Router) watchStall(t *tunnel, s *stallWatch, now time.Time) {
 	began, lasted := s.sample(now, t.stalls.asked.Load(), t.stalls.heard.Load())
+	if (s.stalled || lasted > 0) && !began && s.waiting && !s.answered {
+		// One that completes later may be the engine's own, once the server is
+		// back: that is the end of its silence, not an answer.
+		at := lastHandshake(t.dev)
+		s.answered = at.After(s.handshake) && !at.After(s.sentAt.Add(stallAnswer))
+	}
 	switch {
 	case began:
 		if s.ask(now, lastHandshake(t.dev), max(device.RekeyTimeout, t.cfg.RekeyTimeout())) {
 			t.dev.AskPeer(t.cfg.Peers[0].PublicKeyHex)
-		}
-	case s.stalled:
-		// One that completes later may be the engine's own, once the server is
-		// back: that is the end of its silence, not an answer.
-		if s.waiting && !s.answered {
-			at := lastHandshake(t.dev)
-			s.answered = at.After(s.handshake) && !at.After(s.sentAt.Add(stallAnswer))
 		}
 	case lasted > 0:
 		t.stalls.all.Add(1)

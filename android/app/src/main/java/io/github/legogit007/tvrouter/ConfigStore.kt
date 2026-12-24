@@ -162,7 +162,10 @@ class ConfigStore(private val context: Context) {
                 // Each is encrypted for its place, so one that can't be read can't move.
                 val conf = runCatching {
                     read(cc, from)
-                }.getOrElse { throw IllegalStateException("spare ${from - 1} can't be read; remove it first", it) }
+                }.getOrElse {
+                    val name = if (from == 1) "the main config" else "spare ${from - 1}"
+                    throw IllegalStateException("$name can't be read; remove it first", it)
+                }
                 i + 1 to encrypt(cc, i + 1, conf)
             }
         )

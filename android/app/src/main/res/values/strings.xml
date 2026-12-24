@@ -473,7 +473,7 @@
     <string name="block_site">Block a site</string>
     <string name="block_site_info">Blocks a site the lists don’t, for every app with blocking on.</string>
     <string name="block_site_screen">Type the site’s name, for example ads.example.com. That site and every site under it are blocked for all apps with blocking on, so a short name blocks more.</string>
-    <string name="block_site_invalid">That isn’t a site’s name. It needs a dot, as in ads.example.com, and only letters, digits, hyphens and dots. An ending that many sites share, such as co.uk, can’t be blocked.</string>
+    <string name="block_site_invalid">That isn’t a site’s name. It needs a dot, as in ads.example.com, and only letters, digits, hyphens and dots. A whole ending, such as com or co.uk, can’t be blocked.</string>
     <string name="block_site_confirm">Block it</string>
     <string name="block_site_cancel">Cancel</string>
     <string name="my_blocked_off">No longer blocked by you</string>

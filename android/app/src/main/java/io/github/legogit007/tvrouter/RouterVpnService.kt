@@ -194,7 +194,10 @@ class RouterVpnService : VpnService() {
         }
     }
 
-    /** Config stamp each running tunnel was started from (ConfigStore.stamp). Worker thread only. */
+    /**
+     * The configs each country's tunnel was last started from, or tried with
+     * (ConfigStore.stamp). Worker thread only.
+     */
     private val tunnelStamps = mutableMapOf<String, Long>()
 
     /** The start request the worker has got to. Worker thread only. */
@@ -483,6 +486,7 @@ class RouterVpnService : VpnService() {
         for (country in wanted - countriesOf(r)) {
             try {
                 val stored = store.load(country)
+                tunnelStamps[country] = stored.stamp
                 if (stored.configs.isEmpty()) {
                     log("[$country] no config imported for this country")
                     missing += country
@@ -506,7 +510,6 @@ class RouterVpnService : VpnService() {
                     }
                 }
                 r.addTunnel(country, texts.first())
-                tunnelStamps[country] = stored.stamp
             } catch (e: Exception) {
                 log("[$country] tunnel failed: ${e.message}")
                 failed += country
