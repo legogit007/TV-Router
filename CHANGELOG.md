@@ -7,6 +7,8 @@ how things work.
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-24
+
 ### Added
 - AmneziaWG config files. A country, or a spare, can use one like any WireGuard
   config, from a phone or over adb. AmneziaWG changes how WireGuard's packets
@@ -367,7 +369,8 @@ The first versions were a prototype: a Go router bound to Android with
 gomobile, one VPN carrying only chosen apps, one WireGuard tunnel per country,
 and the leak rule (an app whose country can't connect gets no network).
 
-[Unreleased]: https://github.com/legogit007/tv-router/compare/v0.23.1...HEAD
+[Unreleased]: https://github.com/legogit007/tv-router/compare/v0.24.0...HEAD
+[0.24.0]: https://github.com/legogit007/tv-router/compare/v0.23.1...v0.24.0
 [0.23.1]: https://github.com/legogit007/tv-router/compare/v0.23.0...v0.23.1
 [0.23.0]: https://github.com/legogit007/tv-router/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/legogit007/tv-router/compare/v0.21.1...v0.22.0

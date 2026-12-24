@@ -33,8 +33,8 @@ android {
         applicationId = "io.github.legogit007.tvrouter"
         minSdk = 29 // getConnectionOwnerUid, which per-app routing needs, is API 29
         targetSdk = 37
-        versionCode = 60
-        versionName = "0.23.1"
+        versionCode = 61
+        versionName = "0.24.0"
 
         // Ship ARM code only: Android TV devices (Google TV Streamer, Chromecast,
         // Shield, TV sets) are ARM. The x86/x86_64 copies of the Go library are
