@@ -325,3 +325,103 @@ func TestGCForgetsIdleFlowsAndExpiredLookups(t *testing.T) {
 		drain(tn)
 	})
 }
+
+// An open TCP connection may be quiet for hours and then hear from its
+// server, so its flow outlives flowIdle. A closed one, and one that never
+// opened, don't.
+func TestOpenTCPConnectionOutlivesFlowIdle(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := NewRouter(nil, uidByPort{40000: 10001, 40001: 10001, 40002: 10001, 40003: 10001})
+		tn := fakeTunnel(r, "UK")
+		if err := r.mapUID(10001, "UK"); err != nil {
+			t.Fatal(err)
+		}
+		h := &hostCapture{}
+		r.host = h
+		app := func(port uint16, flags byte) {
+			r.fromApps(tcpAt(t, "203.0.113.7", port, 443, flags, 1000, nil))
+		}
+		server := func(port uint16, flags byte) {
+			b := buildPacket(t, false, protoTCP, "203.0.113.7", "10.2.0.2", 443, port, nil)
+			p, _ := parse(b)
+			b[p.l4+13] = flags
+			r.fromTunnel(tn, b)
+		}
+		for port := uint16(40000); port < 40003; port++ {
+			app(port, tcpSYN)
+			server(port, tcpSYN|tcpACK)
+			app(port, tcpACK)
+		}
+		app(40001, tcpFIN|tcpACK) // closed by both ends
+		server(40001, tcpFIN|tcpACK)
+		server(40002, tcpRST) // ended by the server
+		app(40003, tcpSYN)    // never answered
+		h.take()
+		drain(tn)
+
+		kept := func() int {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			return len(r.flows)
+		}
+		stop := make(chan struct{})
+		r.wg.Add(1)
+		go r.gcFlows(stop)
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		server(40000, tcpACK)
+		if len(h.take()) != 1 {
+			t.Error("a quiet connection's server isn't heard after an hour")
+		}
+		if n := kept(); n != 1 {
+			t.Errorf("%d flows kept, want the open one only", n)
+		}
+		time.Sleep(3 * time.Hour)
+		synctest.Wait()
+		if n := kept(); n != 0 {
+			t.Errorf("%d flows kept for good", n)
+		}
+		close(stop)
+		r.wg.Wait()
+	})
+}
+
+// Quiet open connections are kept for hours, but never at the cost of new
+// ones: a full table drops them first.
+func TestFullTableDropsQuietConnections(t *testing.T) {
+	r := NewRouter(nil, uidByPort{40000: 10001})
+	tn := fakeTunnel(r, "UK")
+	if err := r.mapUID(10001, "UK"); err != nil {
+		t.Fatal(err)
+	}
+	quiet := time.Now().Add(-2 * flowIdle).Unix()
+	for i := range maxFlows {
+		f := &flow{t: tn, uid: 10001, st: &appStats{}}
+		f.tcp.Store(tcpOpen)
+		f.lastSeen.Store(quiet)
+		r.flows[flowKey{protoTCP, uint16(i), netip4("198.51.100.1"), uint16(i >> 8)}] = f
+	}
+	r.fromApps(udpFromApp(t, 40000))
+	if len(drain(tn)) != 1 || len(r.flows) != 1 {
+		t.Fatalf("%d flows; the new one was dropped", len(r.flows))
+	}
+}
+
+// What the filter refused isn't open, though the server had answered.
+func TestRefusedConnectionIsNotKeptOpen(t *testing.T) {
+	r, tn, h := labRouter(t, fullConf)
+	r.fromApps(tcpAt(t, "203.0.113.7", 41000, 443, tcpSYN, 1000, nil))
+	b := buildPacket(t, false, protoTCP, "203.0.113.7", "10.2.0.2", 443, 41000, nil)
+	p, _ := parse(b)
+	b[p.l4+13] = tcpSYN | tcpACK
+	r.fromTunnel(tn, b)
+	f := r.flows[flowKey{protoTCP, 41000, netip4("203.0.113.7"), 443}]
+	if f.tcp.Load() != tcpOpen {
+		t.Fatal("not open after the server's answer")
+	}
+	h.take()
+	r.fromApps(tcpAt(t, "203.0.113.7", 41000, 443, 0x18, 1001, clientHello(t, "tracker.example")))
+	if len(h.take()) != 1 || f.tcp.Load() != tcpEnding {
+		t.Fatal("a refused connection still counts as open")
+	}
+}

@@ -87,16 +87,57 @@ class RouterViewModel(private val context: Application) : ViewModel() {
     /** Main thread only. */
     private val logLines = ArrayDeque<String>()
 
-    private val prober: Prober by lazy {
-        Wgprobe.newProber(object : Logger {
-            // Called from Go; gobind: an exception crossing the boundary exits the program.
-            override fun log(line: String) {
-                try {
-                    append(line)
-                } catch (_: Throwable) {}
-            }
-        })
+    /**
+     * For checks that run the countries' tunnels themselves, with routing off.
+     * Apart from [worker]: they take up to half a minute per country, and the
+     * Routing switch and everything else must not wait for them.
+     */
+    private val probeWorker = SafeExecutor { e -> append("Unexpected error: ${e.javaClass.simpleName}: ${e.message}") }
+
+    /** One check's tunnels. Stopping it is final, so none of them can start once routing may. */
+    private class Probe(val prober: Prober) : KeyGate.Check {
+        @Volatile var stopped = false
+            private set
+
+        override fun stop() {
+            stopped = true
+            prober.stopAll()
+        }
     }
+
+    /** Checks that run or wait their turn. */
+    private val probes = java.util.concurrent.CopyOnWriteArraySet<Probe>()
+
+    /**
+     * Runs [block] on [probeWorker] and closes its tunnels after it. While
+     * routing has the keys, [block] runs with the probe already stopped.
+     */
+    private fun probe(block: (Probe) -> Unit) {
+        val p = Probe(
+            Wgprobe.newProber(object : Logger {
+                // Called from Go; gobind: an exception crossing the boundary exits the program.
+                override fun log(line: String) {
+                    try {
+                        append(line)
+                    } catch (_: Throwable) {}
+                }
+            })
+        )
+        probes.add(p)
+        probeWorker.execute {
+            try {
+                if (!KeyGate.keys.enter(p)) p.stop()
+                block(p)
+            } finally {
+                p.stop()
+                KeyGate.keys.leave(p)
+                probes.remove(p)
+            }
+        }
+    }
+
+    /** Routing runs or is about to: its tunnels use the keys a check would. */
+    private val routingBusy: Boolean get() = RoutingState.router != null || RoutingState.phase != RoutingState.Phase.OFF
 
     /** Updater progress. The install confirmation itself is MainActivity's. */
     private val updateListener: () -> Unit = {
@@ -156,8 +197,9 @@ class RouterViewModel(private val context: Application) : ViewModel() {
     override fun onCleared() {
         stopPhoneImport()
         Updater.listeners.remove(updateListener)
-        worker.execute { prober.stopAll() }
+        worker.execute { probes.forEach { it.stop() } }
         worker.shutdown()
+        probeWorker.shutdown()
     }
 
     /** Debug builds only: see [demoStats]. Main thread. */
@@ -578,14 +620,6 @@ class RouterViewModel(private val context: Application) : ViewModel() {
         }
     }
 
-    /**
-     * Before Android is asked for the VPN: stop any tunnel a check or speed
-     * test runs, so the same keys never run twice at once.
-     */
-    fun stopProbes() {
-        worker.execute { prober.stopAll() }
-    }
-
     /** Android allowed the VPN (or already had): start routing. */
     fun startRouting() {
         sendToService(RouterVpnService.ACTION_START)
@@ -856,23 +890,25 @@ class RouterViewModel(private val context: Application) : ViewModel() {
     /** Exit-IP check: brings every stored config up on its own and fetches its exit IP. */
     fun checkExitIps() {
         dismissNotice()
-        if (RoutingState.router != null) {
+        if (routingBusy) {
             notice(context.getString(R.string.notice_exit_ips_routing_on))
             return
         }
-        worker.execute {
+        probe { p ->
             if (store.countries().isEmpty()) append("No countries imported yet.")
             val kinds = mutableMapOf<String, String>()
             for (cc in store.countries()) {
+                if (p.stopped) break
                 try {
                     val text = store.get(cc)
-                    prober.addTunnel(cc, text)
+                    p.prober.addTunnel(cc, text)
                     kinds[cc] = Tvroute.configKind(text)
                 } catch (e: Exception) {
                     append("[$cc] ${e.message}")
                 }
             }
-            val rows = JSONArray(prober.probeAll("", 15))
+            val rows = JSONArray(p.prober.probeAll("", 15))
+            if (p.stopped) return@probe
             for (i in 0 until rows.length()) {
                 val r = rows.getJSONObject(i)
                 append(
@@ -893,7 +929,6 @@ class RouterViewModel(private val context: Application) : ViewModel() {
                         if (isProxy(kind)) "" else " | DNS ${r.optString("dns")} | AllowedIPs ${r.optString("allowedIps")}"
                 )
             }
-            prober.stopAll()
         }
     }
 
@@ -920,37 +955,16 @@ class RouterViewModel(private val context: Application) : ViewModel() {
         dismissNotice()
         val state = _state.value
         if (!state.locationOn || state.locationChecking) return
+        val router = RoutingState.router
+        if (router == null && routingBusy) return // starting: its tunnels are ready in a moment
         _state.update { it.copy(locationChecking = true) }
-        // While routing runs, on its own thread: the check can take a while
-        // and the worker must stay free (Stop routing, for one). With routing
-        // off it uses the prober, which only the worker touches.
-        val run: (Runnable) -> Unit = if (RoutingState.router != null) {
-            { r -> Thread(r, "location-check").start() }
-        } else {
-            worker::execute
-        }
-        run {
+        // The check can take a while, so it never runs on the worker, which
+        // must stay free (Stop routing, for one).
+        fun check(stopped: () -> Boolean, ask: (String) -> String) {
             val key = LocationCheck.proxycheckKey(context)
             var rows = emptyList<LocationCheck.Row>()
             try {
-                val router = RoutingState.router
-                val json = if (router != null) {
-                    router.checkLocations(key)
-                } else {
-                    for (cc in store.countries()) {
-                        try {
-                            prober.addTunnel(cc, store.get(cc))
-                        } catch (e: Exception) {
-                            append("[$cc] location check: tunnel failed: ${e.message}")
-                        }
-                    }
-                    try {
-                        prober.checkLocations(key, 45)
-                    } finally {
-                        prober.stopAll()
-                    }
-                }
-                rows = LocationCheck.parse(json)
+                rows = LocationCheck.parse(ask(key))
                 for (r in rows) {
                     val seen = r.error ?: r.seen.joinToString(", ") { s ->
                         "${s.source} ${s.country ?: s.name ?: "error: ${s.error}"}" +
@@ -966,9 +980,37 @@ class RouterViewModel(private val context: Application) : ViewModel() {
                 _state.update {
                     it.copy(
                         locationChecking = false,
-                        // This run's results only: a country it didn't reach shows none.
-                        locations = if (it.locationOn) rows.associateBy { r -> r.country } else emptyMap()
+                        locations = when {
+                            !it.locationOn -> emptyMap()
+
+                            stopped() -> it.locations
+
+                            // This run's results only: a country it didn't reach shows none.
+                            else -> rows.associateBy { r -> r.country }
+                        }
                     )
+                }
+            }
+        }
+        if (router != null) {
+            Thread({ check({ RoutingState.router !== router }) { key -> router.checkLocations(key) } }, "location-check").start()
+            return
+        }
+        probe { p ->
+            var cut = false
+            check({ cut }) { key ->
+                for (cc in store.countries()) {
+                    if (p.stopped) break
+                    try {
+                        p.prober.addTunnel(cc, store.get(cc))
+                    } catch (e: Exception) {
+                        append("[$cc] location check: tunnel failed: ${e.message}")
+                    }
+                }
+                try {
+                    p.prober.checkLocations(key, 45)
+                } finally {
+                    cut = p.stopped // read now: every check ends with stop()
                 }
             }
         }
@@ -1214,7 +1256,7 @@ class RouterViewModel(private val context: Application) : ViewModel() {
         dismissNotice()
         val state = _state.value
         if (state.speedTesting) return
-        if (RoutingState.router != null) {
+        if (routingBusy) {
             notice(context.getString(R.string.notice_speed_routing_on))
             return
         }
@@ -1223,18 +1265,19 @@ class RouterViewModel(private val context: Application) : ViewModel() {
             return
         }
         _state.update { it.copy(speedTesting = true) }
-        worker.execute {
+        probe { p ->
             val results = mutableMapOf<String, String>()
             try {
                 for (cc in store.countries()) {
+                    if (p.stopped) break
                     try {
-                        prober.addTunnel(cc, store.get(cc))
+                        p.prober.addTunnel(cc, store.get(cc))
                     } catch (e: Exception) {
                         append("[$cc] speed test: tunnel failed: ${e.message}")
                         results[cc] = context.getString(R.string.speed_failed)
                     }
                 }
-                val rows = JSONArray(prober.speedTestAll("", SPEED_TEST_BYTES, 30))
+                val rows = JSONArray(p.prober.speedTestAll("", SPEED_TEST_BYTES, 30))
                 for (i in 0 until rows.length()) {
                     val row = rows.getJSONObject(i)
                     val cc = row.getString("name")
@@ -1250,9 +1293,8 @@ class RouterViewModel(private val context: Application) : ViewModel() {
                 }
             } catch (e: Exception) {
                 append("Speed test failed: ${e.message}")
-            } finally {
-                prober.stopAll()
             }
+            if (p.stopped) results.clear() // cut short: they say nothing about the countries
             main.post { _state.update { it.copy(speedTesting = false, speedResults = it.speedResults + results) } }
         }
     }

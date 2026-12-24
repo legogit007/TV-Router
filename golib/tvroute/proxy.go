@@ -19,6 +19,7 @@ package tvroute
 
 import (
 	"cmp"
+	"context"
 	"encoding/binary"
 	"fmt"
 	"net/netip"
@@ -87,23 +88,27 @@ func ConfigKind(text string) (kind string, err error) {
 }
 
 // newTunnel parses confText and brings up what it describes, without adding
-// it to the router. Errors start with the country.
-func (r *Router) newTunnel(country, confText string) (*tunnel, error) {
+// it to the router. Errors start with the country. resolve looks up a server's
+// name; without an address from it, the tunnel waits for one (spares.go).
+func (r *Router) newTunnel(country, confText string, resolve resolver) (*tunnel, error) {
 	c, err := parseConfig(confText, true)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", country, err)
 	}
 	if c.link != nil {
-		return r.newProxyTunnel(country, c.link)
+		return r.newProxyTunnel(country, c.link, resolve)
 	}
-	return r.newWGTunnel(country, c.wg)
+	return r.newWGTunnel(country, c.wg, resolve)
 }
 
-func (r *Router) newProxyTunnel(country string, l *proxylink.Link) (*tunnel, error) {
+// resolver is resolveEndpoint, or noAddressYet.
+type resolver = func(ctx context.Context, host string) (netip.Addr, error)
+
+func (r *Router) newProxyTunnel(country string, l *proxylink.Link, resolve resolver) (*tunnel, error) {
 	addr, err := netip.ParseAddr(l.Host)
 	if err != nil {
-		if addr, err = resolveEndpoint(l.Host); err != nil {
-			return nil, fmt.Errorf("%s: looking up the proxy's name: %w", country, proxyclient.Cause(err))
+		if addr, err = resolve(r.lifetime(), l.Host); err != nil {
+			return nil, fmt.Errorf("%s: %w: %w", country, errNoAddress, proxyclient.Cause(err))
 		}
 	}
 	client, err := proxyclient.New(l, netip.AddrPortFrom(addr, l.Port), func(f string, a ...any) {
@@ -113,6 +118,7 @@ func (r *Router) newProxyTunnel(country string, l *proxylink.Link) (*tunnel, err
 		return nil, fmt.Errorf("%s: %w", country, err)
 	}
 	t := &tunnel{country: country, link: l, proxy: client, addr4: directAddr4, dns4: directDNS4}
+	t.noAddr.Store(!addr.IsValid())
 	t.pipe = newPipeTUN(directMTU, func(b []byte) { r.fromTunnel(t, b) })
 	opts := proxyOpts
 	opts.name, opts.dial = country, client.DialContext
@@ -127,9 +133,12 @@ func (r *Router) newProxyTunnel(country string, l *proxylink.Link) (*tunnel, err
 
 // relookupProxy is relookup for a proxy's name.
 func (r *Router) relookupProxy(t *tunnel, first bool) {
-	addrs, err := lookupHost(t.link.Host)
+	waiting := t.noAddr.Load()
+	addrs, err := lookupHost(r.lifetime(), t.link.Host)
 	if err != nil {
-		r.logf("[%s] looking up its server's name again failed: %v", t.country, proxyclient.Cause(err))
+		if !waiting {
+			r.logf("[%s] looking up its server's name again failed: %v", t.country, proxyclient.Cause(err))
+		}
 		return
 	}
 	next, why := nextAddr(addrs, t.proxy.Server().Addr())
@@ -143,6 +152,10 @@ func (r *Router) relookupProxy(t *tunnel, first bool) {
 		return
 	}
 	t.proxy.SetServer(netip.AddrPortFrom(next, t.link.Port))
+	if waiting {
+		why = foundAddr
+		t.noAddr.Store(false)
+	}
 	r.logf("[%s] %s (%s)", t.country, why, family(next))
 }
 

@@ -813,18 +813,19 @@ func TestProxyFollowsMovedName(t *testing.T) {
 	})
 }
 
-// A country that doesn't start has no exit: its app's packets are dropped.
-func TestProxyStartFailure(t *testing.T) {
+// While a proxy's name can't be looked up, nothing leaves the TV for its app,
+// not even by way of the system's dialer, and no secret is logged.
+func TestProxyWithoutAnAddress(t *testing.T) {
 	fakeNames(t, func(string) []netip.Addr { return nil })
 	lookupFail := resolveEndpoint
-	resolveEndpoint = func(string) (netip.Addr, error) {
+	resolveEndpoint = func(context.Context, string) (netip.Addr, error) {
 		return netip.Addr{}, &net.DNSError{Err: "no such host", Name: "proxy.example"}
 	}
 	t.Cleanup(func() { resolveEndpoint = lookupFail })
-	var dialled bool
+	var dialled atomic.Bool
 	dial := proxyclient.DialHost
 	proxyclient.DialHost = func(context.Context, string, string) (net.Conn, error) {
-		dialled = true
+		dialled.Store(true)
 		return nil, errors.New("no")
 	}
 	t.Cleanup(func() { proxyclient.DialHost = dial })
@@ -832,25 +833,32 @@ func TestProxyStartFailure(t *testing.T) {
 	r := NewRouter(lines, ownerAll(10001))
 	defer r.Stop()
 	for _, link := range []string{"socks5://someuser:somepass@proxy.example:1080#tag", "ss://aes-256-gcm:somepass@proxy.example:8388#tag", "hy2://someuser:somepass@proxy.example#tag"} {
-		err := r.AddTunnel("SE", link)
-		if err == nil || !strings.HasPrefix(err.Error(), "SE: ") || !strings.Contains(err.Error(), "no such host") {
-			t.Fatalf("err = %v", err)
+		if err := r.AddTunnel("SE", link); err != nil {
+			t.Fatal(err)
 		}
-		for _, s := range []string{"someuser", "somepass", "proxy.example", "tag"} {
-			if strings.Contains(err.Error()+strings.Join(lines.all(), ""), s) {
-				t.Errorf("%q in %v", s, err)
-			}
+		if err := r.SetUidMap("10001=SE"); err != nil {
+			t.Fatal(err)
+		}
+		if s := tunnelStatus(t, r, "SE"); !s.NotResponding || s.HandshakeAgeSec != -1 {
+			t.Errorf("status %+v", s)
+		}
+		r.fromApps(tcpTo(t, "203.0.113.5", 40000, 80, 0x02, nil))
+		r.fromApps(buildPacket(t, false, protoUDP, HostIPv4, DNSIPv4, 40001, 53, dnsQuery("a.example", 1)))
+		time.Sleep(100 * time.Millisecond)
+		if dialled.Load() {
+			t.Error("something was dialled")
+		}
+		if err := r.RemoveTunnel("SE"); err != nil {
+			t.Fatal(err)
 		}
 	}
-	if r.Countries() != "" || r.SetUidMap("10001=SE") == nil {
-		t.Error("the country is there")
+	if !lines.has("no such host") {
+		t.Errorf("the reason isn't logged: %q", lines.all())
 	}
-	h := &hostCapture{}
-	r.host = h
-	r.fromApps(tcpTo(t, "203.0.113.5", 40000, 80, 0x02, nil))
-	r.fromApps(buildPacket(t, false, protoUDP, HostIPv4, DNSIPv4, 40001, 53, dnsQuery("a.example", 1)))
-	if dialled || len(h.take()) != 0 || r.unrout.Load() != 2 {
-		t.Error("the app's packets went somewhere")
+	for _, s := range []string{"someuser", "somepass", "proxy.example", "tag"} {
+		if strings.Contains(strings.Join(lines.all(), ""), s) {
+			t.Errorf("%q in %q", s, lines.all())
+		}
 	}
 }
 
@@ -1215,7 +1223,7 @@ func TestProxyEndsPromptly(t *testing.T) {
 			r.mu.Lock()
 			tun := r.tuns["SE"]
 			r.mu.Unlock()
-			r.switchConfig(tun)
+			r.switchConfig(tun, false)
 			if st := tunnelStatus(t, r, "SE"); st.Config != 2 {
 				t.Errorf("config %d", st.Config)
 			}

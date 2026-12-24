@@ -1,5 +1,5 @@
 // Package wgprobe runs several WireGuard tunnels at the same
-// time, each on its own userspace network stack (wireguard-go tun/netstack),
+// time, each on its own userspace network stack (internal/memtun),
 // and probes the exit IP of each one. A config can also be a Shadowsocks,
 // SOCKS5 or Hysteria 2 link, probed through that proxy. Config parsing is shared with the
 // router (internal/wgconf, internal/proxylink).
@@ -23,11 +23,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/legogit007/tv-router/golib/internal/memtun"
 	"github.com/legogit007/tv-router/golib/internal/proxyclient"
 	"github.com/legogit007/tv-router/golib/internal/proxylink"
 	"github.com/legogit007/tv-router/golib/internal/wgconf"
 	"github.com/legogit007/tv-router/golib/internal/wgengine"
-	"golang.zx2c4.com/wireguard/tun/netstack"
 )
 
 // Logger receives human-readable log lines. Implemented in Kotlin.
@@ -75,11 +75,41 @@ type Prober struct {
 	mu      sync.Mutex
 	log     Logger
 	tunnels map[string]*tunnel
+	ctx     context.Context // ends with StopAll
+	cancel  context.CancelFunc
 }
+
+var errStopped = errors.New("the check was stopped")
 
 // NewProber creates an empty Prober. logger may be nil.
 func NewProber(logger Logger) *Prober {
-	return &Prober{log: logger, tunnels: map[string]*tunnel{}}
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Prober{log: logger, tunnels: map[string]*tunnel{}, ctx: ctx, cancel: cancel}
+}
+
+// add takes over t, or closes it if there is no place for it any more.
+func (s *Prober) add(t *tunnel) error {
+	s.mu.Lock()
+	err := s.free(t.name)
+	if err == nil {
+		s.tunnels[t.name] = t
+	}
+	s.mu.Unlock()
+	if err != nil {
+		t.close()
+	}
+	return err
+}
+
+// free reports why no tunnel called name can start; s.mu is held.
+func (s *Prober) free(name string) error {
+	if s.ctx.Err() != nil {
+		return fmt.Errorf("%s: %w", name, errStopped)
+	}
+	if s.tunnels[name] != nil {
+		return fmt.Errorf("%s: already running", name)
+	}
+	return nil
 }
 
 // recoverTo converts a panic into an error. gobind docs: "Exceptions and
@@ -112,21 +142,27 @@ func (s *Prober) AddTunnel(name, confText string) (err error) {
 	if err != nil {
 		return fmt.Errorf("%s: %w", name, err)
 	}
-	if s.running(name) {
-		return fmt.Errorf("%s: already running", name)
+	if err := s.canStart(name); err != nil {
+		return err
 	}
 
-	uapi, err := cfg.UAPI(wgconf.ResolveOnHostNetwork)
+	uapi, err := cfg.UAPI(func(host string) (netip.Addr, error) {
+		a, err := wgconf.ResolveOnHostNetwork(s.ctx, host)
+		if err != nil {
+			return a, proxyclient.Cause(err)
+		}
+		return a, nil
+	})
 	if err != nil {
 		return fmt.Errorf("%s: %w", name, err)
 	}
 
-	tunDev, tnet, err := netstack.CreateNetTUN(cfg.Addresses, cfg.DNS, cfg.MTU)
+	mem, err := memtun.New(cfg.Addresses, cfg.DNS, cfg.MTU)
 	if err != nil {
-		return fmt.Errorf("%s: netstack: %w", name, err)
+		return fmt.Errorf("%s: network stack: %w", name, err)
 	}
 
-	dev := wgengine.New(tunDev, cfg.AmneziaWG(), func(format string, args ...any) {
+	dev := wgengine.New(mem, cfg.AmneziaWG(), func(format string, args ...any) {
 		s.logf("[%s] wireguard error: "+format, append([]any{name}, args...)...)
 	})
 	if err := dev.IpcSet(uapi); err != nil {
@@ -138,17 +174,17 @@ func (s *Prober) AddTunnel(name, confText string) (err error) {
 		return fmt.Errorf("%s: up: %w", name, err)
 	}
 
-	s.mu.Lock()
-	s.tunnels[name] = &tunnel{name: name, cfg: cfg, dev: dev, dial: tnet.DialContext}
-	s.mu.Unlock()
+	if err := s.add(&tunnel{name: name, cfg: cfg, dev: dev, dial: mem.DialContext}); err != nil {
+		return err
+	}
 	s.logf("[%s] up, address %s", name, joinAddrs(cfg.Addresses))
 	return nil
 }
 
-func (s *Prober) running(name string) bool {
+func (s *Prober) canStart(name string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.tunnels[name] != nil
+	return s.free(name)
 }
 
 func (s *Prober) addProxy(name, link string) error {
@@ -156,12 +192,12 @@ func (s *Prober) addProxy(name, link string) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", name, err)
 	}
-	if s.running(name) {
-		return fmt.Errorf("%s: already running", name)
+	if err := s.canStart(name); err != nil {
+		return err
 	}
 	addr, err := netip.ParseAddr(l.Host)
 	if err != nil {
-		if addr, err = wgconf.ResolveOnHostNetwork(l.Host); err != nil {
+		if addr, err = wgconf.ResolveOnHostNetwork(s.ctx, l.Host); err != nil {
 			return fmt.Errorf("%s: looking up the proxy's name: %w", name, proxyclient.Cause(err))
 		}
 	}
@@ -171,9 +207,9 @@ func (s *Prober) addProxy(name, link string) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", name, err)
 	}
-	s.mu.Lock()
-	s.tunnels[name] = &tunnel{name: name, proxy: c, dial: c.DialContext}
-	s.mu.Unlock()
+	if err := s.add(&tunnel{name: name, proxy: c, dial: c.DialContext}); err != nil {
+		return err
+	}
 	s.logf("[%s] proxy set up", name)
 	return nil
 }
@@ -243,14 +279,14 @@ func (s *Prober) ProbeAll(probeURL string, timeoutSec int) (out string) {
 			}()
 			r := ProbeResult{Name: t.name}
 			began := time.Now()
-			ip, err := probe(t.dial, probeURL, time.Duration(timeoutSec)*time.Second)
+			ip, err := probe(s.ctx, t.dial, probeURL, time.Duration(timeoutSec)*time.Second)
 			if err != nil {
 				r.Error = err.Error()
 			} else {
 				r.ExitIP = ip
 				r.LatencyMs = time.Since(began).Milliseconds()
 			}
-			if ip, err := probe(t.dial, DirectProbeURL, time.Duration(timeoutSec)*time.Second); err != nil {
+			if ip, err := probe(s.ctx, t.dial, DirectProbeURL, time.Duration(timeoutSec)*time.Second); err != nil {
 				r.DirectError = err.Error()
 			} else {
 				r.DirectIP = traceIP(ip)
@@ -321,7 +357,7 @@ func (s *Prober) SpeedTestAll(urlFmt string, sizeBytes int64, timeoutSec int) (o
 	results := make([]SpeedResult, 0, len(list))
 	for _, t := range list {
 		r := SpeedResult{Name: t.name}
-		n, latency, dur, err := download(t.dial, fmt.Sprintf(urlFmt, sizeBytes), sizeBytes, time.Duration(timeoutSec)*time.Second)
+		n, latency, dur, err := download(s.ctx, t.dial, fmt.Sprintf(urlFmt, sizeBytes), sizeBytes, time.Duration(timeoutSec)*time.Second)
 		r.Bytes, r.LatencyMs = n, latency.Milliseconds()
 		switch {
 		case err != nil && n == 0:
@@ -341,7 +377,7 @@ func (s *Prober) SpeedTestAll(urlFmt string, sizeBytes int64, timeoutSec int) (o
 // download fetches url through dial and discards up to limit bytes. It
 // returns the bytes read, the time to the response headers, and the time
 // spent reading the body (so TLS setup doesn't lower the speed figure).
-func download(dial dialer, url string, limit int64, timeout time.Duration) (n int64, latency, dur time.Duration, err error) {
+func download(ctx context.Context, dial dialer, url string, limit int64, timeout time.Duration) (n int64, latency, dur time.Duration, err error) {
 	client := &http.Client{
 		Timeout: timeout,
 		Transport: &http.Transport{
@@ -351,8 +387,12 @@ func download(dial dialer, url string, limit int64, timeout time.Duration) (n in
 			DisableCompression:  true,
 		},
 	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return 0, 0, 0, err
+	}
 	began := time.Now()
-	resp, err := client.Get(url)
+	resp, err := client.Do(req)
 	if err != nil {
 		return 0, 0, 0, err
 	}
@@ -366,10 +406,12 @@ func download(dial dialer, url string, limit int64, timeout time.Duration) (n in
 	return n, latency, time.Since(bodyStart), err
 }
 
-// StopAll closes every tunnel.
+// StopAll closes every tunnel and ends the checks that run. The Prober can't
+// be used again, so no tunnel can start after it.
 func (s *Prober) StopAll() {
 	defer func() { _ = recover() }() // see recoverTo; nothing useful to return here
 	s.mu.Lock()
+	s.cancel()
 	list := s.tunnels
 	s.tunnels = map[string]*tunnel{}
 	s.mu.Unlock()
@@ -379,7 +421,7 @@ func (s *Prober) StopAll() {
 	}
 }
 
-func probe(dial dialer, url string, timeout time.Duration) (string, error) {
+func probe(ctx context.Context, dial dialer, url string, timeout time.Duration) (string, error) {
 	client := &http.Client{
 		Timeout: timeout,
 		Transport: &http.Transport{
@@ -388,7 +430,11 @@ func probe(dial dialer, url string, timeout time.Duration) (string, error) {
 			DisableKeepAlives:   true,
 		},
 	}
-	resp, err := client.Get(url)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
 	}

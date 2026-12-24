@@ -21,6 +21,7 @@
 package tvroute
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -98,6 +99,8 @@ type tunnel struct {
 	confs   []string
 	confIdx int
 	busy    atomic.Bool // a re-lookup or switch is running (spares.go)
+	// noAddr: a server's name couldn't be looked up yet (spares.go).
+	noAddr atomic.Bool
 }
 
 // close shuts the exit down. Closing a WireGuard device closes its pipe.
@@ -159,6 +162,10 @@ const (
 	maxNeg   = 4096                   // failed lookups remembered at most
 	negTTL   = 500 * time.Millisecond // below TCP's 1 s initial RTO (RFC 6298 2.1), so a retried SYN gets a fresh lookup
 	flowIdle = 5 * time.Minute
+	// An open TCP connection may be quiet for as long as TCP's own keep-alive
+	// waits, two hours, and then hear from its server first.
+	flowIdleOpen = 2*time.Hour + 4*time.Minute
+	fullSweep    = time.Second // at most this often, a full table is searched for flows idle for flowIdle
 	// A UDP key reused after this many seconds of quiet may belong to
 	// another app by now (its socket closed and the port was handed out
 	// again), so its owner is looked up again. Whole seconds: lastSeen is.
@@ -182,8 +189,27 @@ type flow struct {
 	// different one on the same key is a new connection, a repeat is not.
 	isn uint32
 	syn bool
+	tcp atomic.Int32 // tcpNew, tcpOpen or tcpEnding
 	// conn notes how the connection went (connlog.go); nil if not watched.
 	conn *connWatch
+}
+
+// What is known of a flow's TCP connection.
+const (
+	tcpNew    int32 = iota // the server hasn't answered
+	tcpOpen                // it has
+	tcpEnding              // either side has sent a FIN or RST
+)
+
+// noteTCP follows the connection that p, from either side, belongs to.
+func (f *flow) noteTCP(p pkt, fromServer bool) {
+	switch {
+	case p.proto != protoTCP:
+	case p.b[p.l4+13]&(tcpFIN|tcpRST) != 0:
+		f.tcp.Store(tcpEnding)
+	case fromServer && f.tcp.Load() == tcpNew:
+		f.tcp.CompareAndSwap(tcpNew, tcpOpen)
+	}
 }
 
 // appStats counts one routed app's bytes through the router, so the app can
@@ -205,8 +231,11 @@ type Router struct {
 	uids          map[int]string      // uid -> country
 	flows         map[flowKey]*flow
 	neg           map[flowKey]int64 // failed owner lookups -> expiry (unix ms)
+	swept         time.Time         // when a full flow table was last searched
 	host          tun.Device
 	stop          chan struct{}
+	life          context.Context // ends with Stop; nil before Start
+	endLife       context.CancelFunc
 	wg            sync.WaitGroup
 	unrout        atomic.Int64 // packets dropped: owner unknown or unmapped
 	unsupp        atomic.Int64 // packets dropped: not TCP/UDP, fragment, or family the tunnel lacks
@@ -238,6 +267,17 @@ func NewRouter(log Logger, owner OwnerLookup) *Router {
 		flows: map[flowKey]*flow{}, neg: map[flowKey]int64{}, warned: map[int]bool{},
 		apps: map[int]*appStats{}, ab: newAdblock(),
 	}
+}
+
+// lifetime ends when routing stops, so that Stop never waits for a lookup or
+// check made while routing runs. Before Start there is nothing to end it.
+func (r *Router) lifetime() context.Context {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.life == nil {
+		return context.Background()
+	}
+	return r.life
 }
 
 func recoverTo(err *error) {
@@ -277,9 +317,14 @@ func (r *Router) AddTunnel(country, confText string) (err error) {
 		return fmt.Errorf("%s: already added", country)
 	}
 	var t *tunnel
+	later := -1 // the first config that only lacks its server's address
+	var whyLater error
 	for i, c := range confs {
-		nt, e := r.newTunnel(country, c)
+		nt, e := r.newTunnel(country, c, resolveEndpoint)
 		if e != nil {
+			if later < 0 && errors.Is(e, errNoAddress) {
+				later, whyLater = i, e
+			}
 			if i == 0 {
 				err = e
 			} else {
@@ -293,6 +338,14 @@ func (r *Router) AddTunnel(country, confText string) (err error) {
 		nt.confs, nt.confIdx = confs, i
 		t = nt
 		break
+	}
+	if t == nil && later >= 0 {
+		if nt, e := r.newTunnel(country, confs[later], noAddressYet); e == nil {
+			nt.confs, nt.confIdx = confs, later
+			nt.notResponding.Store(true)
+			t = nt
+			r.logf("%v; its apps have no network until it can", whyLater)
+		}
 	}
 	if t == nil {
 		r.mu.Lock()
@@ -326,15 +379,24 @@ func (r *Router) AddTunnel(country, confText string) (err error) {
 }
 
 // newWGTunnel brings up a WireGuard device for cfg.
-func (r *Router) newWGTunnel(country string, cfg *wgconf.Config) (*tunnel, error) {
+func (r *Router) newWGTunnel(country string, cfg *wgconf.Config, resolve resolver) (*tunnel, error) {
 	if cfg.AmneziaIgnored != nil {
 		r.logf("[%s] AmneziaWG settings ignored: %v", country, cfg.AmneziaIgnored)
 	}
-	uapi, err := cfg.UAPI(resolveEndpoint)
+	t := &tunnel{country: country, cfg: cfg}
+	uapi, err := cfg.UAPI(func(host string) (netip.Addr, error) {
+		a, err := resolve(r.lifetime(), host)
+		if err != nil {
+			return a, fmt.Errorf("%w: %w", errNoAddress, proxyclient.Cause(err))
+		}
+		if !a.IsValid() {
+			t.noAddr.Store(true)
+		}
+		return a, nil
+	})
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", country, err)
 	}
-	t := &tunnel{country: country, cfg: cfg}
 	for _, a := range cfg.Addresses {
 		if a.Is4() && !t.addr4.IsValid() {
 			t.addr4 = a
@@ -350,6 +412,9 @@ func (r *Router) newWGTunnel(country string, cfg *wgconf.Config) (*tunnel, error
 	}
 	t.pipe = newPipeTUN(cfg.MTU, func(b []byte) { r.fromTunnel(t, b) })
 	t.dev = wgengine.New(t.pipe, cfg.AmneziaWG(), func(f string, a ...any) {
+		if t.noAddr.Load() {
+			return // each try to send says that there is no address
+		}
 		r.logf("[%s] wireguard error: "+f, append([]any{country}, a...)...)
 	})
 	if err := t.dev.IpcSet(uapi); err != nil {
@@ -500,8 +565,8 @@ func (r *Router) MTU() int {
 	return m
 }
 
-// Start takes ownership of the VpnService TUN file descriptor (from
-// ParcelFileDescriptor.detachFd) and starts routing.
+// Start starts routing on the VpnService TUN file descriptor. It works on a
+// duplicate, so the caller closes its own, whatever Start returns.
 func (r *Router) Start(fd int) (err error) {
 	defer recoverTo(&err)
 	dev, err := openTUN(fd)
@@ -520,6 +585,7 @@ func (r *Router) startWithDevice(dev tun.Device) error {
 	}
 	r.host = dev
 	r.stop = make(chan struct{})
+	r.life, r.endLife = context.WithCancel(context.Background())
 	stop := r.stop
 	r.mu.Unlock()
 	r.wg.Add(3)
@@ -531,7 +597,7 @@ func (r *Router) startWithDevice(dev tun.Device) error {
 }
 
 // ReplaceTUN switches a running router to a new VpnService TUN file
-// descriptor without stopping any tunnel. Use it after establish() returned
+// descriptor (duplicated, as in Start) without stopping any tunnel. Use it after establish() returned
 // a new interface: the VpnService reference says "The existing interface is
 // deactivated when a new one is created", so traffic moves to the new
 // interface with no gap, and only then is the old descriptor closed.
@@ -565,7 +631,7 @@ func (r *Router) replaceHost(dev tun.Device) error {
 func (r *Router) Stop() {
 	defer func() { _ = recover() }()
 	r.mu.Lock()
-	host, stop := r.host, r.stop
+	host, stop, endLife := r.host, r.stop, r.endLife
 	r.host, r.stop = nil, nil
 	tuns := r.tuns
 	r.tuns = map[string]*tunnel{}
@@ -574,6 +640,7 @@ func (r *Router) Stop() {
 	r.mu.Unlock()
 	if stop != nil {
 		close(stop)
+		endLife()
 	}
 	if host != nil {
 		_ = host.Close() // unblocks readHost; stopping regardless
@@ -667,7 +734,10 @@ func (r *Router) fromApps(b []byte) {
 	if f != nil && ownerMayHaveChanged(f, p, now) {
 		u := r.owner.OwnerUid(int(p.proto), p.src.String(), int(p.sport), p.dst.String(), int(p.dport))
 		changed := u >= 0 && u != f.uid
-		if changed || (syn && (!f.syn || isn != f.isn)) {
+		// The app that had the port was on the normal connection. The one that
+		// has it now may have a country, so it must not go out the same way.
+		lost := u < 0 && f.t.direct != nil && !f.t.isCountry()
+		if changed || lost || (syn && (!f.syn || isn != f.isn)) {
 			r.mu.Lock()
 			if r.flows[key] == f {
 				delete(r.flows, key)
@@ -677,7 +747,7 @@ func (r *Router) fromApps(b []byte) {
 			if changed {
 				r.reowned.Add(1)
 			}
-			if u < 0 {
+			if u < 0 && !lost {
 				u = f.uid
 			}
 			f, uid = nil, u
@@ -692,6 +762,11 @@ func (r *Router) fromApps(b []byte) {
 			return
 		}
 		full := len(r.flows) >= maxFlows
+		if t := time.Now(); full && t.Sub(r.swept) >= fullSweep {
+			r.swept = t
+			r.forgetIdle(t, flowIdle)
+			full = len(r.flows) >= maxFlows
+		}
 		r.mu.Unlock()
 		if full {
 			r.flowFull.Add(1)
@@ -809,6 +884,7 @@ func (r *Router) fromApps(b []byte) {
 	if f.ab != nil {
 		fwd, reply := r.ab.onPacket(p, f)
 		if reply != nil {
+			f.tcp.Store(tcpEnding) // the only reply is a RST
 			r.writeHost(reply)
 		}
 		if !fwd {
@@ -829,6 +905,7 @@ func (r *Router) fromApps(b []byte) {
 		return
 	}
 	p.setSrc(src)
+	f.noteTCP(p, false)
 	if p.proto == protoTCP && p.b[p.l4+13]&(tcpFIN|tcpRST) != 0 {
 		r.ab.conns.closed(f.conn) // before the server can answer it
 	}
@@ -910,6 +987,7 @@ func (r *Router) fromTunnel(t *tunnel, b []byte) {
 		return
 	}
 	f.lastSeen.Store(time.Now().Unix())
+	f.noteTCP(p, true)
 	if remote != p.src {
 		p.setSrc(remote)
 	}
@@ -927,6 +1005,7 @@ func (r *Router) fromTunnel(t *tunnel, b []byte) {
 	} else if f.ab != nil {
 		fwd, reply := r.ab.onTunnelPacket(p, f)
 		if reply != nil {
+			f.tcp.Store(tcpEnding)
 			r.writeHost(reply)
 		}
 		if !fwd {
@@ -978,8 +1057,23 @@ var hostBatch = sync.Pool{New: func() any {
 	return &b
 }}
 
-// gcFlows forgets idle flows until stop is closed. Forgetting is harmless:
-// the next packet of a still-open connection triggers a fresh owner lookup.
+// forgetIdle forgets the flows idle for flowIdle, and open TCP connections
+// idle for open. r.mu is held. The app's next packet makes the flow again,
+// after a fresh owner lookup, but what a server sends before that is lost.
+func (r *Router) forgetIdle(now time.Time, open time.Duration) {
+	cut, cutOpen := now.Add(-flowIdle).Unix(), now.Add(-open).Unix()
+	for k, f := range r.flows {
+		c := cut
+		if f.tcp.Load() == tcpOpen {
+			c = cutOpen
+		}
+		if f.lastSeen.Load() < c {
+			delete(r.flows, k)
+		}
+	}
+}
+
+// gcFlows forgets idle flows until stop is closed.
 // stop is passed in, not read from r.stop: Stop sets r.stop to nil, and a
 // loop that read the nil channel would never return, so Stop's wg.Wait would
 // hang (found by the race detector).
@@ -993,14 +1087,9 @@ func (r *Router) gcFlows(stop <-chan struct{}) {
 			return
 		case <-tick.C:
 			now := time.Now()
-			cut := now.Add(-flowIdle).Unix()
 			nowMs := now.UnixMilli()
 			r.mu.Lock()
-			for k, f := range r.flows {
-				if f.lastSeen.Load() < cut {
-					delete(r.flows, k)
-				}
-			}
+			r.forgetIdle(now, flowIdleOpen)
 			for k, exp := range r.neg {
 				if exp <= nowMs {
 					delete(r.neg, k)

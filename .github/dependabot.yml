@@ -21,6 +21,12 @@ updates:
       default-days: 7
     commit-message:
       prefix: "deps(android)"
+    # CodeQL can't read Kotlin 2.4.30 or newer yet. In one group with the other
+    # updates it fails CodeQL and holds all of them back. Remove this once a
+    # CodeQL release supports it.
+    ignore:
+      - dependency-name: "org.jetbrains.kotlin*"
+        versions: ["[2.4.30,)"]
     groups:
       android:
         patterns: ["*"]

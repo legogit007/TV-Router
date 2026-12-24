@@ -125,9 +125,12 @@ object RoutingState {
         _snapshot.update { it.copy(blocked = blocked, blockedPrivacy = blockedPrivacy, filteredHome = filteredHome) }
     }
 
-    /** Routing stopped: no engine, no blocked or filtered apps, phase OFF. */
-    internal fun stopped() {
-        _snapshot.update { Snapshot() }
+    /**
+     * [router] stopped: no engine, no blocked or filtered apps, phase OFF.
+     * Does nothing when another router runs by now.
+     */
+    internal fun stopped(router: Router?) {
+        _snapshot.update { if (it.router == null || it.router === router) Snapshot() else it }
         stateChanged()
     }
 

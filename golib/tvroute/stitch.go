@@ -75,7 +75,7 @@ func (s *stitchState) refuse(uid int, levelAds bool, h filter.Hello) (refuse, pa
 	case splitResetH2:
 		refuse = h.OffersH2()
 	case splitResetH1:
-		refuse = !h.OffersH2()
+		refuse = h.ALPNKnown() && !h.OffersH2()
 	}
 	if !refuse {
 		return false, false

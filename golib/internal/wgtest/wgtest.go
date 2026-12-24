@@ -73,7 +73,10 @@ func Conf(t testing.TB, exit, settings, iface, peer string) (conf, port string) 
 						http.Error(w, "bad size", http.StatusBadRequest)
 						return
 					}
-					_, _ = w.Write(make([]byte, n)) // #nosec G705 -- zeros
+					// In pieces: a client that goes leaves this waiting for minutes.
+					for piece := make([]byte, 32<<10); n > 0 && err == nil; n -= len(piece) {
+						_, err = w.Write(piece[:min(n, len(piece))]) // #nosec G705 -- zeros
+					}
 					return
 				}
 				_, _ = io.WriteString(w, exit)

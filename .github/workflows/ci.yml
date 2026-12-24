@@ -42,6 +42,13 @@ jobs:
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - name: Vet
         run: go vet ./...
+      # The Fuzz workflow names its targets one by one, so a new one that isn't
+      # added there would never be fuzzed.
+      - name: Every fuzz target is in the Fuzz workflow
+        shell: bash
+        run: |
+          diff <(grep -rhoE '^func Fuzz[A-Za-z0-9_]+' --include='*_test.go' . | cut -d' ' -f2 | sort) \
+               <(grep -oE 'target: Fuzz[A-Za-z0-9_]+' ../.github/workflows/fuzz.yml | cut -d' ' -f2 | sort)
       # The race detector also sets the coverage mode to atomic, so one run
       # gives both.
       - name: Tests (race detector, coverage)

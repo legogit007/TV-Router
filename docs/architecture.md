@@ -95,6 +95,7 @@ TV Router has two halves:
 | `phonesend`                                       | A short-lived LAN http server for config upload and backup ([send-from-phone.md](send-from-phone.md))                                                                           |
 | `internal/wgconf`                                 | wg-quick `.conf` parser with AmneziaWG's settings, shared by the router and the prober. Its errors never include keys                                                          |
 | `internal/wgengine`                               | Runs a config on wireguard-go, or on amneziawg-go when it has AmneziaWG settings that are on                                                                                   |
+| `internal/memtun`                                 | The in-memory tunnel side of a check: its own network stack, with names looked up at the config's DNS servers                                                                  |
 | `internal/proxylink`                              | Reads `ss://`, `socks5://` and `hysteria2://` links. Its errors are fixed text, so they never repeat a password                                                               |
 | `internal/proxyclient`                            | Shadowsocks, SOCKS5 and Hysteria 2 client: TCP, UDP, DNS over TCP, and whether the proxy still answers. Connects to the proxy server only                                     |
 | `internal/listbundle`                             | Builds and checks signed blocklist bundles, and checks the optional daily downloads                                                                                            |
@@ -140,7 +141,10 @@ Inside `tvroute`:
    UDP and its connections to proxies use the normal network and need no `protect()`.
 2. A packet from an allowed app arrives on the TUN. For a new TCP or UDP flow
    the router asks Android which app owns it (`getConnectionOwnerUid`), then
-   looks up that UID's country. The answer is cached in the flow table.
+   looks up that UID's country. The answer is cached in the flow table. An open
+   TCP connection stays there for 2 hours 4 minutes without traffic (RFC 5382),
+   anything else for 5 minutes. A full table drops flows quiet for 5 minutes
+   before it refuses a new one.
 3. The filter sees the first bytes: DNS queries on port 53 to any address,
    the TLS ClientHello, the QUIC Initial. A blocked name gets `0.0.0.0` or
    `::` (UDP DNS), a RST (TCP) or a drop (QUIC). Every failure path forwards
@@ -152,7 +156,10 @@ Inside `tvroute`:
    country's wireguard-go or amneziawg-go device. Replies are rewritten back.
 6. An app with no country but a blocking level maps to the **direct exit**
    instead. A gVisor stack ends each of its flows and opens it again with an
-   ordinary socket on the normal connection, after the same filter.
+   ordinary socket on the normal connection, after the same filter. If the
+   network has several DNS servers, the next is asked when one fails or takes
+   more than a second. The first is then checked by itself, and only if it stays
+   silent is the other one asked first, for 5 minutes.
 7. A **proxy country** ends each flow in the same kind of stack, but opens it again
    through the proxy: only the proxy server is ever connected to, so a proxy that
    fails leaves nothing that could go out directly. UDP DNS becomes DNS over
@@ -180,6 +187,13 @@ Inside `tvroute`:
   proxy where the proxy says that it's there (`internal/proxyclient/linkdns.go`).
   `spares` first looks the endpoint name up again (dynamic DNS), then moves the country
   to its next spare config. The app-to-country map stays the same.
+- **Starting offline.** A tunnel whose server name can't be looked up yet starts
+  without an address, and its apps stay blocked. `spares` looks the name up every
+  5 seconds for 2 minutes, then every 30 seconds, in turns with trying the spares.
+- **One key, one device.** The checks in the app run a country's tunnels
+  themselves while routing is off. `KeyGate` ends them however routing starts, and waits
+  until their tunnels are closed. It does the same for a VPN service that is still
+  stopping when Android starts a new one.
 - **Process death.** `GuardService` runs in its own `:guard` process, bound
   by the VPN service. When the main process dies, Android unbinds it, and it
   restarts routing within about a second, because Android doesn't restart a

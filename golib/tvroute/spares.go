@@ -19,10 +19,17 @@ package tvroute
 //     end and are made again by the apps.
 //     The tunnel stays on the config that works until routing restarts.
 //
+// A server's name that can't be looked up at the start, such as when the TV
+// has just been turned on and isn't online yet, doesn't keep the country from
+// starting: its tunnel waits without an address (tunnel.noAddr), its apps
+// have no network, and the name is looked up until it gives one.
+//
 // Every change is logged. The lookups use the TV's normal connection (the
 // VPN never includes this app), the same lookup the tunnel made at start.
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -31,6 +38,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/legogit007/tv-router/golib/internal/proxyclient"
 	"github.com/legogit007/tv-router/golib/internal/wgconf"
 )
 
@@ -41,6 +49,7 @@ const MaxSpares = 4
 var (
 	reresolveEvery  = 30 * time.Second
 	spareAfter      = 30 * time.Second
+	waitingEager    = 2 * time.Minute // a tunnel without an address looks its name up at every sample this long, then every reresolveEvery
 	lookupHost      = wgconf.ResolveAllOnHostNetwork
 	resolveEndpoint = wgconf.ResolveOnHostNetwork
 )
@@ -67,6 +76,13 @@ func (r *Router) AddSpare(country, confText string) (err error) {
 	r.spares[country] = append(r.spares[country], confText)
 	return nil
 }
+
+// errNoAddress is why a config can't start yet, though nothing is wrong with
+// it as far as is known.
+var errNoAddress = errors.New("its server's name can't be looked up")
+
+// noAddressYet stands in for resolveEndpoint when the lookup is left for later.
+func noAddressYet(context.Context, string) (netip.Addr, error) { return netip.Addr{}, nil }
 
 // configName names config i of n for the log.
 func configName(i, n int) string {
@@ -115,11 +131,20 @@ func (r *Router) recoverSilent(t *tunnel, h *tunnelHealth, now time.Time) {
 		return
 	}
 	named := t.hasNamedPeer()
+	every := lookupEvery(t.cfg)
+	if t.noAddr.Load() {
+		if every = reresolveEvery; now.Sub(h.since) < waitingEager {
+			every = 0
+		}
+	}
 	var step func()
 	switch {
-	case len(t.confs) > 1 && now.Sub(h.downAt) >= spareAfter && (!named || !h.lastLookup.IsZero()):
-		step = func() { r.switchConfig(t) }
-	case named && (h.lastLookup.IsZero() || now.Sub(h.lastLookup) >= lookupEvery(t.cfg)):
+	// Between tries, the name gets its turns: the spares may never start.
+	case h.down && len(t.confs) > 1 && now.Sub(h.downAt) >= spareAfter && now.Sub(h.lastSwitch) >= spareAfter && (!named || !h.lastLookup.IsZero()):
+		again := !h.lastSwitch.IsZero()
+		h.lastSwitch = now
+		step = func() { r.switchConfig(t, again) }
+	case named && (h.lastLookup.IsZero() || now.Sub(h.lastLookup) >= every):
 		first := h.lastLookup.IsZero()
 		h.lastLookup = now
 		step = func() { r.relookup(t, first) }
@@ -149,12 +174,15 @@ func (r *Router) stillIn(t *tunnel) bool {
 
 // relookup looks up each named peer's server again and moves the peer to a
 // new or the next address. first: the first lookup since the country went
-// silent (only then is "no change" logged).
+// silent (only then is "no change" logged). While t waits for an address,
+// only the peers without one are looked up, and failures aren't logged again.
 func (r *Router) relookup(t *tunnel, first bool) {
+	waiting := t.noAddr.Load()
 	if t.proxy != nil {
 		r.relookupProxy(t, first)
 		return
 	}
+	missing := false
 	for _, p := range t.cfg.Peers {
 		host, port, err := net.SplitHostPort(p.Endpoint)
 		if err != nil {
@@ -163,12 +191,19 @@ func (r *Router) relookup(t *tunnel, first bool) {
 		if _, err := netip.ParseAddr(host); err == nil {
 			continue // an IP address: nothing to look up
 		}
-		addrs, err := lookupHost(host)
-		if err != nil {
-			r.logf("[%s] looking up its server's name again failed: %v", t.country, err)
+		cur := peerEndpoint(t.dev, p.PublicKeyHex).Addr()
+		if waiting && cur.IsValid() {
 			continue
 		}
-		next, why := nextAddr(addrs, peerEndpoint(t.dev, p.PublicKeyHex).Addr())
+		addrs, err := lookupHost(r.lifetime(), host)
+		if err != nil {
+			missing = true
+			if !waiting {
+				r.logf("[%s] looking up its server's name again failed: %v", t.country, proxyclient.Cause(err))
+			}
+			continue
+		}
+		next, why := nextAddr(addrs, cur)
 		if !next.IsValid() {
 			if first {
 				r.logf("[%s] its server's name still gives the same, single address", t.country)
@@ -186,12 +221,22 @@ func (r *Router) relookup(t *tunnel, first bool) {
 			return
 		}
 		if err := t.dev.IpcSet(fmt.Sprintf("public_key=%s\nupdate_only=true\nendpoint=%s\n", p.PublicKeyHex, ap)); err != nil {
+			missing = true
 			r.logf("[%s] couldn't change its server address: %v", t.country, err)
 			continue
 		}
+		if waiting {
+			why = foundAddr
+		}
 		r.logf("[%s] %s (%s)", t.country, why, family(next))
 	}
+	if waiting && !missing {
+		t.noAddr.Store(false)
+	}
 }
+
+// foundAddr is logged when a waiting tunnel gets its address.
+const foundAddr = "its server's name could be looked up now: using its address"
 
 func family(a netip.Addr) string {
 	if a.Is6() {
@@ -242,16 +287,22 @@ func peerEndpoint(dev interface{ IpcGet() (string, error) }, pubHex string) neti
 
 // switchConfig replaces t with a tunnel built from the next config that
 // starts, keeping the country's app map. Nothing changes if none starts.
-func (r *Router) switchConfig(t *tunnel) {
+// again: it was tried before. A TV that stays offline tries all day, so then
+// names that still can't be looked up aren't logged.
+func (r *Router) switchConfig(t *tunnel, again bool) {
 	n := len(t.confs)
+	quiet := again
 	for k := 1; k < n; k++ {
 		i := (t.confIdx + k) % n
 		if !r.stillIn(t) {
 			return
 		}
-		nt, err := r.newTunnel(t.country, t.confs[i])
+		nt, err := r.newTunnel(t.country, t.confs[i], resolveEndpoint)
 		if err != nil {
-			r.logf("[%s] %s didn't start: %v", t.country, configName(i, n), err)
+			if !again || !errors.Is(err, errNoAddress) {
+				quiet = false
+				r.logf("[%s] %s didn't start: %v", t.country, configName(i, n), err)
+			}
 			continue
 		}
 		nt.confs, nt.confIdx = t.confs, i
@@ -273,5 +324,7 @@ func (r *Router) switchConfig(t *tunnel) {
 		r.logf("[%s] not responding: switched to %s", t.country, configName(i, n))
 		return
 	}
-	r.logf("[%s] no other config started; staying on %s", t.country, configName(t.confIdx, n))
+	if !quiet {
+		r.logf("[%s] no other config started; staying on %s", t.country, configName(t.confIdx, n))
+	}
 }

@@ -11,9 +11,12 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/legogit007/tv-router/golib/internal/wgconf"
+	"github.com/legogit007/tv-router/golib/internal/wgtest"
 	"golang.org/x/crypto/curve25519"
 	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
@@ -153,5 +156,80 @@ func TestTwoTunnelsAtOnce(t *testing.T) {
 	}
 	if len(results) != 2 {
 		t.Fatalf("got %d results", len(results))
+	}
+}
+
+// Routing is about to start with the same keys: a check that waits for a dead
+// server ends now, and nothing starts after it.
+func TestStopAllEndsRunningChecks(t *testing.T) {
+	silent, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = silent.Close() }()
+	priv, _, _, _ := genKey(t)
+	_, pub, _, _ := genKey(t)
+	conf := fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = 10.0.0.2/32\nDNS = 10.0.0.1\n\n[Peer]\nPublicKey = %s\nAllowedIPs = 0.0.0.0/0\nEndpoint = %s\n", priv, pub, silent.LocalAddr())
+	for name, check := range map[string]func(*Prober){
+		"exit IPs":  func(p *Prober) { p.ProbeAll("http://10.0.0.1/", 20) },
+		"speed":     func(p *Prober) { p.SpeedTestAll("http://10.0.0.1/?bytes=%d", 1<<20, 20) },
+		"locations": func(p *Prober) { _, _ = p.CheckLocations("", 20) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := NewProber(nil)
+			for _, cc := range []string{"NZ", "UK"} {
+				if err := p.AddTunnel(cc, conf); err != nil {
+					t.Fatal(err)
+				}
+			}
+			done := make(chan struct{})
+			go func() { defer close(done); check(p) }()
+			time.Sleep(200 * time.Millisecond)
+			began := time.Now()
+			p.StopAll()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Errorf("still running %v after StopAll", time.Since(began))
+				<-done
+			}
+			if err := p.AddTunnel("IE", conf); err == nil {
+				t.Error("a tunnel started after StopAll")
+				p.StopAll()
+			}
+		})
+	}
+}
+
+// The app logs the error, and the log must not name the server.
+func TestLookupErrorDoesNotNameTheServer(t *testing.T) {
+	priv, _, _, _ := genKey(t)
+	_, pub, _, _ := genKey(t)
+	p := NewProber(nil)
+	defer p.StopAll()
+	err := p.AddTunnel("NZ", fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = 10.0.0.2/32\n\n[Peer]\nPublicKey = %s\nAllowedIPs = 0.0.0.0/0\nEndpoint = myserver.invalid:51820\n", priv, pub))
+	if err == nil || strings.Contains(err.Error(), "myserver") {
+		t.Errorf("%v", err)
+	}
+}
+
+// Stopping a check while data flows must not end the process.
+func TestStopInMidDownload(t *testing.T) {
+	conf, _ := wgtest.Conf(t, "x", "", "", "")
+	for i := range 60 {
+		p := NewProber(nil)
+		if err := p.AddTunnel("a", conf); err != nil {
+			t.Fatal(err)
+		}
+		dial := p.tunnels["a"].dial
+		var downloads sync.WaitGroup
+		for range 4 {
+			downloads.Go(func() {
+				_, _, _, _ = download(p.ctx, dial, "http://10.0.0.1/down?bytes=16000000", 16000000, 5*time.Second)
+			})
+		}
+		time.Sleep(time.Duration(40+i) * time.Millisecond)
+		p.StopAll()
+		downloads.Wait()
 	}
 }

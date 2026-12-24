@@ -30,9 +30,11 @@ jobs:
       matrix:
         include:
           - { package: ./filter, target: FuzzParseList }
+          - { package: ./filter, target: FuzzParseListEquivalence }
           - { package: ./filter, target: FuzzDNS }
           - { package: ./filter, target: FuzzTLS }
           - { package: ./filter, target: FuzzQUIC }
+          - { package: ./filter, target: FuzzQUICReply }
           - { package: ./internal/wgconf, target: FuzzParse }
           - { package: ./internal/proxylink, target: FuzzProxyLink }
           - { package: ./internal/proxyclient, target: FuzzProxyAnswers }

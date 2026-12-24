@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -393,5 +394,39 @@ func TestSeveralBlockFiles(t *testing.T) {
 	jsonInto(t, r.BlockStatusJSON(), &s)
 	if !s.On || s.Domains != 3 {
 		t.Fatalf("a failed reload must keep the previous lists: %+v", s)
+	}
+}
+
+// Allowing a site while the lists are loading must not be undone when the
+// load finishes with the allow list it read before.
+func TestAllowDuringListLoadIsKept(t *testing.T) {
+	r, _, _ := labRouter(t, fullConf)
+	dir := t.TempDir()
+	block, allow, doh := filepath.Join(dir, "block.txt"), filepath.Join(dir, "allow.txt"), filepath.Join(dir, "doh.txt")
+	writeFile(t, block, "tracker.example\n")
+	writeFile(t, allow, "")
+	// The load stops at the pipe, after it has read the allow list.
+	if err := syscall.Mkfifo(doh, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loaded := make(chan error, 1)
+	go func() { loaded <- r.LoadBlocklists(block, allow, doh) }()
+	pipe, err := os.OpenFile(doh, os.O_WRONLY, 0) // waits for the load to open it
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, allow, "tracker.example\n")
+	allowed := make(chan error, 1)
+	go func() { allowed <- r.SetAllowList("tracker.example\n") }()
+	time.Sleep(100 * time.Millisecond)
+	_ = pipe.Close()
+	if err := <-loaded; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-allowed; err != nil {
+		t.Fatal(err)
+	}
+	if r.ab.cfg.Load().match("tracker.example") {
+		t.Fatal("the allowed site is blocked again")
 	}
 }

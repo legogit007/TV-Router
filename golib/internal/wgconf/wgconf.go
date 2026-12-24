@@ -252,7 +252,8 @@ func (p *Peer) set(key, val string) error {
 
 // UAPI renders the config in the wireguard-go IPC ("UAPI") set format.
 // The endpoint host is resolved here, on the normal network, because a
-// WireGuard peer endpoint must be an IP address.
+// WireGuard peer endpoint must be an IP address. If resolve returns the zero
+// Addr and no error, the peer is left without an endpoint, to be set later.
 func (c *Config) UAPI(resolve func(host string) (netip.Addr, error)) (string, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "private_key=%s\nreplace_peers=true\n%s", c.PrivateKeyHex, c.amnezia.uapi())
@@ -273,7 +274,9 @@ func (c *Config) UAPI(resolve func(host string) (netip.Addr, error)) (string, er
 		if p.PresharedKeyHex != "" {
 			fmt.Fprintf(&b, "preshared_key=%s\n", p.PresharedKeyHex)
 		}
-		fmt.Fprintf(&b, "endpoint=%s\n", netip.AddrPortFrom(ip, uint16(portN)))
+		if ip.IsValid() {
+			fmt.Fprintf(&b, "endpoint=%s\n", netip.AddrPortFrom(ip, uint16(portN)))
+		}
 		if p.Keepalive.hi > 0 {
 			fmt.Fprintf(&b, "persistent_keepalive_interval=%s\n", p.Keepalive)
 		}
@@ -305,8 +308,8 @@ func splitList(s string) []string {
 
 // ResolveOnHostNetwork resolves a peer endpoint host name on the device's
 // normal network (WireGuard endpoints must be IP addresses).
-func ResolveOnHostNetwork(host string) (netip.Addr, error) {
-	addrs, err := ResolveAllOnHostNetwork(host)
+func ResolveOnHostNetwork(ctx context.Context, host string) (netip.Addr, error) {
+	addrs, err := ResolveAllOnHostNetwork(ctx, host)
 	if err != nil {
 		return netip.Addr{}, err
 	}
@@ -318,8 +321,8 @@ func ResolveOnHostNetwork(host string) (netip.Addr, error) {
 // resolver (net/addrselect.go) and Android's getaddrinfo sort by RFC 6724
 // destination address selection, so an address family the device has no
 // route for comes last. Never empty when err is nil.
-func ResolveAllOnHostNetwork(host string) ([]netip.Addr, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func ResolveAllOnHostNetwork(ctx context.Context, host string) ([]netip.Addr, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	found, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 	if err != nil {

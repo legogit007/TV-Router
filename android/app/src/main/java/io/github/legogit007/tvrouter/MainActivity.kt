@@ -190,7 +190,6 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestVpnThenStart() {
-        vm.stopProbes()
         val consent = VpnService.prepare(this)
         if (consent != null) vpnConsent.launch(consent) else vm.startRouting()
     }

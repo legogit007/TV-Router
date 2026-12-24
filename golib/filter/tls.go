@@ -12,7 +12,14 @@ type Hello struct {
 	// OkHttp offers "h2","http/1.1"; Android's built-in HttpURLConnection
 	// offers only "http/1.1" (tvroute/split.go uses the difference).
 	ALPN []string
+	// Partial: the message was cut short after the SNI, so what else is
+	// missing here may still follow.
+	Partial bool
 }
+
+// ALPNKnown reports whether ALPN is the client's list, or its lack of one,
+// rather than not seen yet.
+func (h Hello) ALPNKnown() bool { return !h.Partial || h.ALPN != nil }
 
 // maxALPN caps how many protocol names are kept from one ClientHello.
 const maxALPN = 8
@@ -93,9 +100,10 @@ func ParseHandshake(hs []byte) (h Hello, res HelloResult) {
 	}
 	h.Bytes = n + 4
 	if len(hs) < 4+n {
-		// Walk what we have: if the SNI is already visible, use it.
+		// Walk what we have: if the SNI is already visible, a listed name can
+		// be refused now.
 		if h2, ok := walkHello(hs[4:], true); ok && h2.SNI != "" {
-			h2.Bytes = h.Bytes
+			h2.Bytes, h2.Partial = h.Bytes, true
 			return h2, HelloOK
 		}
 		return h, HelloNeedMore
