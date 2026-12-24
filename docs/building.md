@@ -72,7 +72,7 @@ cd golib && go test -run='^$' -bench=. -benchmem -count=10 ./filter ./tvroute > 
 ```
 
 Fuzz the parsers that read untrusted input (configs, proxy links and answers, DNS and the
-phone upload) before a release. All fourteen fuzz targets also run for 5 minutes each every
+phone upload) before a release. All sixteen fuzz targets also run for 5 minutes each every
 week in the [Fuzz workflow](../.github/workflows/fuzz.yml), which can be
 started by hand from the Actions tab:
 
