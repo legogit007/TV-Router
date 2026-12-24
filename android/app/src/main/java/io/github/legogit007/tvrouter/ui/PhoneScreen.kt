@@ -58,6 +58,7 @@ import androidx.tv.material3.ListItem
 import androidx.tv.material3.ListItemDefaults
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import io.github.legogit007.tvrouter.Backup
 import io.github.legogit007.tvrouter.ConfigStore
 import io.github.legogit007.tvrouter.R
 import kotlinx.coroutines.delay
@@ -123,7 +124,7 @@ internal fun PhoneScreen(phone: PhoneUi, actions: UiActions) {
                 lines = listOf(
                     stringResource(R.string.restore_title) to true,
                     stringResource(R.string.phone_confirm_from, r.fromIp) to false,
-                    stringResource(R.string.restore_made, sum.created.take(10), sum.appVersion) to false,
+                    stringResource(R.string.restore_made, Backup.madeOn(sum.created), sum.appVersion) to false,
                     stringResource(
                         R.string.restore_countries,
                         sum.countries.entries.joinToString(", ") { (cc, n) -> "${countryName(cc)} ($n)" }
@@ -322,12 +323,22 @@ private fun PhoneQuestion(
 }
 
 /**
- * Your proxycheck.io key, typed with the TV's on-screen keyboard. Focus
- * starts in the field; Save checks it (letters, digits and hyphens).
+ * Something typed with the TV's on-screen keyboard: a title, what to type, the
+ * field, then [buttons]. Focus starts in the field, which takes only the
+ * characters in [keep], [max] of them at most. Others are dropped rather than the
+ * whole edit refused, so a pasted text with a stray space still goes in.
  */
 @Composable
-internal fun KeyScreen(keySet: Boolean, actions: UiActions) {
-    val keyField = rememberTextFieldState()
+private fun TypeScreen(
+    title: String,
+    text: String,
+    keep: (Char) -> Boolean,
+    max: Int,
+    keyboard: KeyboardType,
+    onDone: (String) -> Unit,
+    buttons: @Composable (typed: String) -> Unit
+) {
+    val field = rememberTextFieldState()
     val focus = remember { FocusRequester() }
     var typing by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
@@ -338,16 +349,12 @@ internal fun KeyScreen(keySet: Boolean, actions: UiActions) {
         } catch (_: IllegalStateException) {}
     }
     Column(Modifier.fillMaxWidth(0.7f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        val title = stringResource(R.string.proxycheck_key)
         Text(title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
-        PaneText(stringResource(R.string.proxycheck_key_screen))
+        PaneText(text)
         BasicTextField(
-            state = keyField,
-            // Only what a key can hold (ASCII letters, digits, hyphens), so Save
-            // can't fail. Other characters are dropped rather than the whole
-            // edit refused, so a pasted key with a stray space still goes in.
+            state = field,
             inputTransformation = {
-                val kept = asCharSequence().filter { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' }.take(64)
+                val kept = asCharSequence().filter(keep).take(max)
                 if (!kept.contentEquals(asCharSequence())) replace(0, length, kept)
             },
             lineLimits = TextFieldLineLimits.SingleLine,
@@ -356,17 +363,13 @@ internal fun KeyScreen(keySet: Boolean, actions: UiActions) {
                 fontFamily = FontFamily.Monospace
             ),
             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-            keyboardOptions = KeyboardOptions(
-                autoCorrectEnabled = false,
-                keyboardType = KeyboardType.Password,
-                imeAction = ImeAction.Done
-            ),
-            onKeyboardAction = { actions.saveProxycheckKey(keyField.text.toString()) },
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = keyboard, imeAction = ImeAction.Done),
+            onKeyboardAction = { onDone(field.text.toString()) },
             modifier = Modifier
                 .fillMaxWidth()
                 .focusRequester(focus)
                 .onFocusChanged { typing = it.isFocused }
-                // A text field keeps the D-pad's Down on TV; move on to Save.
+                // A text field keeps the D-pad's Down on TV; move on to the buttons.
                 .onPreviewKeyEvent { e ->
                     if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionDown) {
                         focusManager.moveFocus(FocusDirection.Down)
@@ -384,25 +387,69 @@ internal fun KeyScreen(keySet: Boolean, actions: UiActions) {
                 // screen's title, so a screen reader says what to type.
                 .semantics { contentDescription = title }
         )
+        buttons(field.text.toString())
+    }
+}
+
+/** Your proxycheck.io key: only what one can hold (ASCII letters, digits, hyphens), so Save can't fail. */
+@Composable
+internal fun KeyScreen(keySet: Boolean, actions: UiActions) = TypeScreen(
+    stringResource(R.string.proxycheck_key),
+    stringResource(R.string.proxycheck_key_screen),
+    keep = { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' },
+    max = 64,
+    KeyboardType.Password,
+    actions::saveProxycheckKey
+) { typed ->
+    ListItem(
+        selected = false,
+        enabled = typed.isNotEmpty(),
+        onClick = { actions.saveProxycheckKey(typed) },
+        headlineContent = { Text(stringResource(R.string.proxycheck_key_save)) }
+    )
+    if (keySet) {
         ListItem(
             selected = false,
-            enabled = keyField.text.isNotEmpty(),
-            onClick = { actions.saveProxycheckKey(keyField.text.toString()) },
-            headlineContent = { Text(stringResource(R.string.proxycheck_key_save)) }
-        )
-        if (keySet) {
-            ListItem(
-                selected = false,
-                onClick = { actions.saveProxycheckKey("") },
-                headlineContent = { Text(stringResource(R.string.proxycheck_key_remove)) }
-            )
-        }
-        ListItem(
-            selected = false,
-            onClick = { actions.editProxycheckKey(false) },
-            headlineContent = { Text(stringResource(R.string.proxycheck_key_cancel)) }
+            onClick = { actions.saveProxycheckKey("") },
+            headlineContent = { Text(stringResource(R.string.proxycheck_key_remove)) }
         )
     }
+    ListItem(
+        selected = false,
+        onClick = { actions.editProxycheckKey(false) },
+        headlineContent = { Text(stringResource(R.string.proxycheck_key_cancel)) }
+    )
+}
+
+/** A site to block, or an address copied from a browser: the site's name is taken from it. */
+@Composable
+internal fun SiteScreen(error: String?, actions: UiActions) = TypeScreen(
+    stringResource(R.string.block_site),
+    stringResource(R.string.block_site_screen),
+    keep = { it in '!'..'~' },
+    max = 500,
+    KeyboardType.Uri,
+    actions::blockSite
+) { typed ->
+    error?.let {
+        Text(
+            it,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.padding(horizontal = 16.dp).semantics { liveRegion = LiveRegionMode.Polite }
+        )
+    }
+    ListItem(
+        selected = false,
+        enabled = typed.isNotEmpty(),
+        onClick = { actions.blockSite(typed) },
+        headlineContent = { Text(stringResource(R.string.block_site_confirm)) }
+    )
+    ListItem(
+        selected = false,
+        onClick = { actions.addBlockedSite(false) },
+        headlineContent = { Text(stringResource(R.string.block_site_cancel)) }
+    )
 }
 
 /** A numbered step heading on the phone screen, in the primary colour. */

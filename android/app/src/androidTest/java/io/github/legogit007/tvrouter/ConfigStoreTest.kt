@@ -10,6 +10,7 @@ import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -52,5 +53,42 @@ class ConfigStoreTest {
             assertEquals("round $round", added.toSet(), ConfigStore(context).spares("ZZ").toSet())
             assertEquals(added.size, ConfigStore(context).deleteSpares("ZZ"))
         }
+    }
+
+    private fun all() = ConfigStore(context).run { listOf(get("ZZ")) + spares("ZZ") }
+
+    /** A moved config is encrypted for its new place, so it must still open there. */
+    @Test fun configsMoveAndGo() {
+        val store = ConfigStore(context)
+        store.replaceAll("ZZ", listOf("a", "b", "c"))
+        store.makeMain("ZZ", 2, store.stamp("ZZ"))
+        assertEquals(listOf("c", "a", "b"), all())
+        store.remove("ZZ", 1, store.stamp("ZZ"))
+        assertEquals(listOf("c", "b"), all())
+        store.remove("ZZ", 0, store.stamp("ZZ"))
+        assertEquals(listOf("b"), all())
+        store.remove("ZZ", 0, store.stamp("ZZ"))
+        assertEquals(emptyList<String>(), store.countries())
+    }
+
+    @Test fun aChoiceFromAnOlderListDoesNothing() {
+        val store = ConfigStore(context)
+        store.replaceAll("ZZ", listOf("a", "b"))
+        val seen = store.stamp("ZZ")
+        store.addSpare("ZZ", "c")
+        assertThrows(IllegalStateException::class.java) { store.remove("ZZ", 1, seen) }
+        assertEquals(listOf("a", "b", "c"), all())
+    }
+
+    /** One that can't be read must not keep itself, or the country, on the TV. */
+    @Test fun aDamagedConfigCanBeRemoved() {
+        val store = ConfigStore(context)
+        store.replaceAll("ZZ", listOf("a", "b", "c"))
+        File(dir, "store/ZZ.enc").writeText("damaged")
+        assertEquals("", store.configs("ZZ").list.first().kind)
+        assertEquals(listOf(null, "b", "c"), store.load("ZZ").configs.map { it.getOrNull() })
+        assertThrows(IllegalStateException::class.java) { store.makeMain("ZZ", 1, store.stamp("ZZ")) }
+        store.remove("ZZ", 0, store.stamp("ZZ"))
+        assertEquals(listOf("b", "c"), all())
     }
 }

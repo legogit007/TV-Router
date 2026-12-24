@@ -11,6 +11,8 @@ import (
 	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/tun"
+
+	_ "github.com/legogit007/tv-router/golib/internal/boringssl/accel" // faster encryption on 32-bit ARM
 )
 
 // Device is what TV Router uses of either engine.
@@ -20,6 +22,11 @@ type Device interface {
 	Up() error
 	Close()
 	BindUpdate() error
+	// AskPeer sends the peer with this public key a handshake, which only a
+	// server that can be reached answers. Nothing else changes: open
+	// connections go on. An engine that sent one a moment ago (5 s, unless the
+	// config says otherwise) sends no other.
+	AskPeer(publicKeyHex string)
 }
 
 // New creates a device that is down and not configured yet. It takes over t
@@ -27,14 +34,36 @@ type Device interface {
 // would be a larger surface for leaks.
 func New(t tun.Device, amneziaWG bool, errorf func(format string, args ...any)) Device {
 	if !amneziaWG {
-		return device.NewDevice(t, conn.NewDefaultBind(), &device.Logger{Verbosef: device.DiscardLogf, Errorf: errorf})
+		return wgDevice{device.NewDevice(t, conn.NewDefaultBind(), &device.Logger{Verbosef: device.DiscardLogf, Errorf: errorf})}
 	}
 	a := &awgTUN{Device: t, events: make(chan awgtun.Event)}
 	go a.passEvents()
 	return awgDevice{awgdevice.NewDevice(a, awgconn.NewDefaultBind(), &awgdevice.Logger{Verbosef: awgdevice.DiscardLogf, Errorf: errorf})}
 }
 
+type wgDevice struct{ *device.Device }
+
+func (d wgDevice) AskPeer(publicKeyHex string) {
+	var k device.NoisePublicKey
+	if k.FromHex(publicKeyHex) != nil {
+		return
+	}
+	if p := d.LookupPeer(k); p != nil {
+		_ = p.SendHandshakeInitiation(false) // the engine logs why it can't send
+	}
+}
+
 type awgDevice struct{ *awgdevice.Device }
+
+func (d awgDevice) AskPeer(publicKeyHex string) {
+	var k awgdevice.NoisePublicKey
+	if k.FromHex(publicKeyHex) != nil {
+		return
+	}
+	if p := d.LookupPeer(k); p != nil {
+		_ = p.SendHandshakeInitiation(false) // the engine logs why it can't send
+	}
+}
 
 // IpcSet applies the device's settings before it adds any peer. In one call,
 // the engine applies them last, but a peer starts sending as soon as the next

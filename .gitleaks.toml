@@ -7,6 +7,10 @@ description = "SHA-256 fingerprint of TV Router's release certificate, published
 regexes = ['''06429726bc4c24beec2c38cf47051ebd98cd500de1f9875c0454a0a2f88d068d''']
 
 [[allowlists]]
+description = "Project Wycheproof's public test vectors"
+paths = ['''^golib/internal/boringssl/src/third_party/wycheproof_testvectors/''']
+
+[[allowlists]]
 description = "Keys in golib's tests, made of the bytes 1, 2, 3 and so on"
 regexes = ['''^AQIDBAUGBwgJCgsMDQ4PE(A==|BESExQVFhcYGRobHB0eHyA=)$''']
 

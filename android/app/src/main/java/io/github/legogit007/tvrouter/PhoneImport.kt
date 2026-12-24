@@ -166,9 +166,10 @@ class PhoneImport(
             } catch (_: Throwable) {}
         }
 
-        // Codes only, no keys: lets the phone page say which file replaces one.
+        // Codes only, no keys: lets the phone page say what the TV will offer.
         override fun countries(): String = try {
-            ConfigStore(context).countries().joinToString(",")
+            val store = ConfigStore(context)
+            store.countries().joinToString(",") { if (store.spareCount(it) >= ConfigStore.MAX_SPARES) "$it+" else it }
         } catch (_: Throwable) {
             ""
         }

@@ -111,6 +111,12 @@ internal fun countConfigs(configs: List<Pair<String, Boolean>>): ConfigCount {
     return ConfigCount(keyed.count { it.second }, keyed.size, of(SHADOWSOCKS), of(SOCKS5), of(HYSTERIA2))
 }
 
+/** One stored config as the screen names it; [kind] is "" when it can't be read. No key material. */
+data class UiConfig(val kind: String = "", val psk: Boolean = false, val server: String = "")
+
+/** A country's configs, main one first, and the ConfigStore.stamp they were read at. */
+data class CountryConfigs(val stamp: Long = 0, val list: List<UiConfig> = emptyList())
+
 /** What routing is doing right now, as reported by the VPN service. */
 enum class RoutingPhase { OFF, STARTING, ON, UPDATING }
 
@@ -134,6 +140,9 @@ data class UiState(
     /** "Update lists automatically" (Blocking.autoUpdateEnabled), and when it last checked (0 = never). */
     val autoListsOn: Boolean = false,
     val listsChecked: Long = 0L,
+    /** "Update lists now": a check is running, and what the last one found ("" before one ran). */
+    val listsChecking: Boolean = false,
+    val listsResult: String = "",
     /** "Local network access" (LocalNetwork.kt): wanted, and whether this Android supports it. */
     val localDevices: Boolean = false,
     val localDevicesSupported: Boolean = true,
@@ -150,8 +159,15 @@ data class UiState(
     val permissions: List<UiPermission> = emptyList(),
     /** The user accepted Android's VPN request (VpnService.prepare returned null). */
     val vpnAllowed: Boolean = false,
-    /** Sites you allowed for every app (Blocking.allowed), in the order allowed. */
+    /** Sites you allowed for every app (Blocking.sites), in the order allowed. */
     val allowed: List<String> = emptyList(),
+    /** Sites you blocked yourself, in the order blocked. */
+    val blockedSites: List<String> = emptyList(),
+    /** The screen for typing a site to block is open, and what was wrong with the last one typed. */
+    val addingSite: Boolean = false,
+    val siteError: String? = null,
+    /** Country → its configs (ConfigStore.configs). */
+    val configs: Map<String, CountryConfigs> = emptyMap(),
     /** Country → spare configs it has (ConfigStore.spareCount); countries with none are left out. */
     val spares: Map<String, Int> = emptyMap(),
     /** Country → (configs with a preshared key, configs that can have one), spares included; proxies are in [proxies]. */
@@ -257,8 +273,26 @@ interface UiActions {
     /** "Something broke": pause blocking for this app for 15 minutes, or end the pause. */
     fun togglePause(pkg: String)
 
-    /** Allow [name] for every app, or block it again. */
+    /** Allow [name] for every app, or leave it to the lists again. */
     fun setAllowed(name: String, allow: Boolean)
+
+    /** Open or close the screen for typing a site to block. */
+    fun addBlockedSite(open: Boolean)
+
+    /** Block the site in [text], as typed or pasted, for every app with blocking on. */
+    fun blockSite(text: String)
+
+    /** Block [name], one of your sites, again, or stop blocking it. */
+    fun setBlocked(name: String, block: Boolean)
+
+    /** Check both list sources now. */
+    fun updateLists()
+
+    /** Make config [index] of [country] (0 is the main one) the main config. [seen]: [CountryConfigs.stamp]. */
+    fun makeMain(country: String, index: Int, seen: Long)
+
+    /** Remove config [index] of [country], or ([index] null) the country with all its configs. */
+    fun removeConfig(country: String, index: Int?, seen: Long)
     fun toggleAdJump()
 
     /** Opens Settings › Apps, the way to Notification access that works with a remote. */

@@ -116,6 +116,19 @@ func testBackup(t *testing.T) string {
 	return string(j)
 }
 
+func TestBackupNameUsesTheTVsDate(t *testing.T) {
+	for made, want := range map[string]string{
+		"2026-12-25T08:00:00+11:00": "tv-router-backup-2026-12-25.age", // still the 24th in UTC
+		"2026-12-24T22:00:00Z":      "tv-router-backup-2026-12-24.age",
+		"":                          "tv-router-backup.age",
+		"\"\r\nX: y":                "tv-router-backup.age",
+	} {
+		if got := backupName(made); got != want {
+			t.Errorf("%q: %s, want %s", made, got, want)
+		}
+	}
+}
+
 func TestBackupMadeAfterAllowAndDownloaded(t *testing.T) {
 	r, ev, u, c := startBackupTest(t)
 	payload := testBackup(t)
@@ -143,6 +156,9 @@ func TestBackupMadeAfterAllowAndDownloaded(t *testing.T) {
 	code, file, h := get(t, c, u+"/backup?id=1")
 	if code != 200 || !strings.HasPrefix(h.Get("Content-Disposition"), "attachment;") || h.Get("Cache-Control") != "no-store" {
 		t.Fatalf("download %d %v", code, h)
+	}
+	if !strings.Contains(h.Get("Content-Disposition"), `"tv-router-backup-2026-12-11.age"`) {
+		t.Fatalf("file name: %s", h.Get("Content-Disposition"))
 	}
 	if bytes.Contains(file, []byte("PrivateKey")) {
 		t.Fatal("backup file holds plain text")
@@ -277,6 +293,9 @@ func TestCheckBackupRefuses(t *testing.T) {
 	if _, err := CheckBackup(good); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := CheckBackup(strings.Replace(good, `"allowed":`, `"blocked":["ads.example.net"],"allowed":`, 1)); err != nil {
+		t.Fatalf("sites blocked on the TV refused: %v", err)
+	}
 	conf := validConf(t)
 	key := conf[strings.Index(conf, "PrivateKey = ")+13 : strings.Index(conf, "\nAddress")]
 	bad := map[string]string{
@@ -290,6 +309,7 @@ func TestCheckBackupRefuses(t *testing.T) {
 		"bad setting":    strings.Replace(good, `"blocking"`, `"somethingNew"`, 1),
 		"bad app":        strings.Replace(good, `"in.startv.hotstar"]`, `"../etc"]`, 1),
 		"bad site":       strings.Replace(good, `"example.com"`, `"Example .com"`, 1),
+		"bad own site":   strings.Replace(good, `"allowed":`, `"blocked":["Example .com"],"allowed":`, 1),
 		"bad level":      strings.Replace(good, `"com.example.tv":2`, `"com.example.tv":99`, 1),
 		"broken config":  strings.Replace(good, "[Peer]", "[Nope]", 1),
 		"no countries":   `{"format":"tv-router-backup","version":1,"countries":{}}`,

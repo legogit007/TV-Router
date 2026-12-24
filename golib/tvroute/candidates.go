@@ -103,7 +103,7 @@ func (t *candTable) record(c *abConfig, uid int, name string, viaTLS bool) {
 	if _, ok := c.allow.Match(n); ok {
 		return
 	}
-	if _, ok := c.block.Match(n); ok {
+	if c.listed(n) {
 		return
 	}
 	if _, ok := c.doh.Match(n); ok {

@@ -494,3 +494,48 @@ func TestVersionTime(t *testing.T) {
 		}
 	}
 }
+
+// The published bundle is downloaded again every day until a newer one takes
+// its place: the same one again is no error and changes nothing.
+func TestInstallFetched(t *testing.T) {
+	f := newFx(t)
+	data := f.bundle(t, map[string]string{"tv-extras.txt": "2026.1121.0900.1"})
+	fetched := func(data []byte) (string, error) {
+		p := filepath.Join(t.TempDir(), "lists.tvrl")
+		if err := os.WriteFile(p, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return InstallFetched(p, f.pub, f.dir)
+	}
+	if got, err := fetched(data); err != nil || got != "tv-extras.txt 2026.1121.0900.1" {
+		t.Fatalf("first: %q, %v", got, err)
+	}
+	before := f.inUse(t)
+	entries := func() int {
+		e, err := os.ReadDir(f.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(e)
+	}
+	n := entries()
+	if got, err := fetched(data); err != nil || got != "" {
+		t.Fatalf("again: %q, %v", got, err)
+	}
+	if entries() != n {
+		t.Error("a download with nothing newer left files behind")
+	}
+	// An older one (a host serving yesterday's copy) changes nothing either.
+	if got, err := fetched(f.bundle(t, map[string]string{"tv-extras.txt": "2026.1120.0900.1"})); err != nil || got != "" {
+		t.Fatalf("older: %q, %v", got, err)
+	}
+	// The signature counts just the same.
+	bad := bytes.Clone(f.bundle(t, map[string]string{"tv-extras.txt": "2026.1122.0900.1"}))
+	bad[len(bad)-1] ^= 1
+	if _, err := fetched(bad); err == nil {
+		t.Fatal("changed bundle accepted")
+	}
+	if after := f.inUse(t); after["tv-extras.txt"] != before["tv-extras.txt"] {
+		t.Fatalf("lists changed: %v", after)
+	}
+}

@@ -20,6 +20,13 @@ internal fun running(): UiState {
         phase = RoutingPhase.ON,
         vpnAllowed = true,
         countries = listOf("NZ", "GB"),
+        configs = mapOf(
+            "NZ" to CountryConfigs(
+                7,
+                listOf(UiConfig("wireguard", true, "192.0.2.10:51820"), UiConfig("socks5", false, "192.0.2.11:1080"))
+            ),
+            "GB" to CountryConfigs(8, listOf(UiConfig("wireguard", true, "198.51.100.20:51820")))
+        ),
         apps = listOf(
             UiApp("com.example.news", "News Player", icon, country = "GB", blocked = false),
             UiApp("com.example.sport", "Sport Live", icon, country = "NZ", blocked = false, blockLevel = 2),
@@ -58,6 +65,19 @@ internal class RecordingActions : UiActions {
     override fun setBlockLevel(pkg: String, level: Int) = Unit
     override fun togglePause(pkg: String) = Unit
     override fun setAllowed(name: String, allow: Boolean) = Unit
+    override fun addBlockedSite(open: Boolean) = Unit
+    override fun blockSite(text: String) = Unit
+    override fun setBlocked(name: String, block: Boolean) = Unit
+    override fun updateLists() = Unit
+
+    override fun makeMain(country: String, index: Int, seen: Long) {
+        calls += "makeMain $country $index $seen"
+    }
+
+    override fun removeConfig(country: String, index: Int?, seen: Long) {
+        calls += "removeConfig $country $index $seen"
+    }
+
     override fun toggleAdJump() = Unit
     override fun openNotificationAccess() = Unit
     override fun toggleFinder() = Unit

@@ -155,7 +155,7 @@ The QR code is drawn with [ZXing](https://github.com/zxing/zxing) core.
 mode: the same server, code, session key, limits and checks, with a page that
 makes a backup or restores one. The backup holds every country's configs (the
 WireGuard private keys) and proxy links, the apps and their countries, the per-app blocking
-levels, the allowed sites and the settings (your proxycheck.io key for the
+levels, the allowed and blocked sites and the settings (your proxycheck.io key for the
 location check is left out). It's JSON with a format name and
 version; the TV encrypts it, so the plain backup never leaves the TV.
 
@@ -187,7 +187,7 @@ tool. *Suggest one* makes 20 characters from 32 (100 random bits) with
    not another device that copied the session code.
 3. On **Allow** the TV builds the backup, checks it, encrypts it and forgets
    the passphrase. The page offers it at `/<code>/backup?id=N`
-   (`Content-Disposition: attachment`, `tv-router-backup-YYYY-MM-DD.age`), at
+   (`Content-Disposition: attachment`, `tv-router-backup-YYYY-MM-DD.age`, the TV's own date), at
    most 5 downloads, only while the session is open.
 
 **Restoring.** The page seals `{"action":"restore","passphrase","file"}` (the

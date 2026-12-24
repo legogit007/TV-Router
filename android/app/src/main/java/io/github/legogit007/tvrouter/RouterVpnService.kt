@@ -87,8 +87,8 @@ class RouterVpnService : VpnService() {
         }
 
         /**
-         * A country's config was replaced while routing runs (adb or phone
-         * import): restart that tunnel with the new key now, instead of at
+         * A country's configs changed while routing runs (on the TV, from a
+         * phone or over adb): restart that tunnel with them now, instead of at
          * the next route change. The running service picks up the
          * changed ConfigStore.stamp and swaps only that tunnel; the VPN
          * interface stays up, so nothing leaks meanwhile.
@@ -99,9 +99,9 @@ class RouterVpnService : VpnService() {
                 // The VPN service is already in the foreground, so this is a
                 // start of a running service, not a new foreground start.
                 ctx.startService(Intent(ctx, RouterVpnService::class.java).setAction(ACTION_RESTART))
-                RoutingState.log("[$country] new config: restarting that tunnel with the new key.")
+                RoutingState.log("[$country] configs changed: applying them now.")
             } catch (e: Exception) {
-                RoutingState.log("[$country] new config saved; it applies at the next route change (${e.javaClass.simpleName}).")
+                RoutingState.log("[$country] configs changed; that applies at the next route change (${e.javaClass.simpleName}).")
             }
         }
 
@@ -156,7 +156,7 @@ class RouterVpnService : VpnService() {
     private val listTicks = android.os.Handler(android.os.Looper.getMainLooper())
     private val listTick = object : Runnable {
         override fun run() {
-            Blocking.updateIfDue(this@RouterVpnService, router)
+            Blocking.updateIfDue(this@RouterVpnService)
             listTicks.postDelayed(this, LIST_CHECK_EVERY_MS)
         }
     }
@@ -385,6 +385,12 @@ class RouterVpnService : VpnService() {
         router = r
         RoutingState.setRouter(r)
         setPhase(RoutingState.Phase.ON)
+        // Configs changed while routing was starting: applyReimport had no
+        // router to tell yet.
+        runOnWorker {
+            val store = ConfigStore(this)
+            if (router === r && tunnelStamps.any { (country, stamp) -> store.stamp(country) != stamp }) guarded { updateRouting() }
+        }
         // Exit-IP log (golib/tvroute/exitlog.go): each country's public IP
         // every 5 minutes, in memory only, so a "not available in your
         // location" can be matched to the exit IP of that moment.
@@ -473,35 +479,45 @@ class RouterVpnService : VpnService() {
             }
         }
         val failed = mutableListOf<String>()
+        val missing = mutableListOf<String>()
         for (country in wanted - countriesOf(r)) {
             try {
-                val stamp = store.stamp(country)
+                val stored = store.load(country)
+                if (stored.configs.isEmpty()) {
+                    log("[$country] no config imported for this country")
+                    missing += country
+                    continue
+                }
+                // "" stands for one that can't be read: the others are used.
+                val texts = stored.configs.mapIndexed { i, conf ->
+                    conf.getOrElse {
+                        log("[$country] config ${i + 1} can't be read: ${it.message}")
+                        ""
+                    }
+                }
                 // Spares first: the router tries them if the main config
                 // can't start, and moves to them when it stops answering.
-                // A spare that can't be read never costs the main config.
-                try {
-                    for (spare in store.spares(country)) r.addSpare(country, spare)
-                } catch (e: Exception) {
-                    log("[$country] spare configs skipped: ${e.message}")
+                for (spare in texts.drop(1)) {
+                    try {
+                        r.addSpare(country, spare)
+                    } catch (e: Exception) {
+                        log("[$country] spare config skipped: ${e.message}")
+                        r.addSpare(country, "")
+                    }
                 }
-                r.addTunnel(country, store.get(country))
-                tunnelStamps[country] = stamp
-            } catch (_: java.io.FileNotFoundException) {
-                log("[$country] no config imported for this country")
-                failed += country
+                r.addTunnel(country, texts.first())
+                tunnelStamps[country] = stored.stamp
             } catch (e: Exception) {
                 log("[$country] tunnel failed: ${e.message}")
                 failed += country
             }
         }
-        if (failed.isNotEmpty()) {
-            notice(
-                getString(
-                    R.string.notice_countries_failed,
-                    failed.sorted().joinToString(", ") { io.github.legogit007.tvrouter.ui.countryName(it) }
-                )
-            )
-        }
+        val problems = listOf(R.string.notice_countries_failed to failed, R.string.notice_countries_missing to missing)
+            .filter { it.second.isNotEmpty() }
+            .joinToString(" ") { (text, countries) ->
+                getString(text, countries.sorted().joinToString(", ") { io.github.legogit007.tvrouter.ui.countryName(it) })
+            }
+        if (problems.isNotEmpty()) notice(problems)
         val up = countriesOf(r)
         val direct = applyDirect(r, home)
 

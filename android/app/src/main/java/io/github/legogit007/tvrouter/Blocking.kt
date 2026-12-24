@@ -7,10 +7,16 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import java.io.File
+import java.io.FileNotFoundException
+import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.UnknownHostException
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLException
 import tvroute.Router
 import tvroute.Tvroute
 
@@ -30,7 +36,9 @@ import tvroute.Tvroute
  * Your allow list is files/blocklists/allow.txt (one domain per line; it
  * also allows its subdomains, for every app). You set it on the
  * TV: an app's pane lists what was blocked for it recently, each with an
- * Allowed switch, and the Routing pane lists what you allowed ([setAllowed]).
+ * Allowed switch, and the Routing pane lists what you allowed. Sites you
+ * block yourself are in blocked.txt in the same form, typed on the Routing
+ * pane ([setSite]).
  *
  * Signed list updates (golib/internal/listbundle):
  * a bundle signed on a computer (golib/cmd/listsign) arrives over adb
@@ -41,17 +49,19 @@ import tvroute.Tvroute
  * the APK's (so a newer APK's lists win over an older update). If updated
  * lists ever fail to load, the built-in lists are used instead.
  *
- * Automatic list downloads (off until you turn them on): HaGeZi's three lists,
- * fetched by the TV itself over HTTPS from jsDelivr (golib listbundle.Sources)
- * at most once a day while routing runs, on the normal connection (the VPN
- * never includes this app). HaGeZi's GitHub repository, which jsDelivr serves,
+ * List downloads: when you choose Update lists now, and at most once a day
+ * while routing runs if you turn on automatic updates (off by default). The TV
+ * fetches HaGeZi's three lists itself over HTTPS from jsDelivr (golib
+ * listbundle.Sources), and TV Router's own lists from GitHub, on the normal
+ * connection (the VPN never includes this app). HaGeZi's GitHub repository, which jsDelivr serves,
  * publishes once a day (HaGeZi README, "Update Interval/Official Mirrors").
- * They get the checks a signed update gets, except the signature: HTTPS to
+ * HaGeZi's get the checks a signed update gets, except the signature: HTTPS to
  * jsDelivr stands in for it. Because they're unsigned, a list whose version
  * (its UTC date and time) is more than 36 hours ahead of the TV's clock is
- * refused: a made-up future version would otherwise outrank every later list. TV Router's own lists still come only signed, over
- * adb. Nothing is sent but the requests themselves; jsDelivr sees the TV's
- * address.
+ * refused: a made-up future version would otherwise outrank every later list.
+ * TV Router's own lists come in a signed bundle, the same one adb takes, so
+ * GitHub isn't trusted with what is in them. Nothing is sent but the requests
+ * themselves; jsDelivr and GitHub see the TV's address.
  */
 object Blocking {
     internal const val FILE = "blocking"
@@ -75,6 +85,7 @@ object Blocking {
     private const val AUTO_RETRY_MS = 60 * 60 * 1000L
 
     /** Largest list accepted from a download (golib listbundle.MaxBundle; Pro is ~5 MB). */
+    private const val FETCH_LIMIT_NS = 5 * 60 * 1_000_000_000L
     private const val MAX_DOWNLOAD_BYTES = 32L shl 20
     private val HAGEZI = listOf("hagezi-pro.txt", "hagezi-doh.txt", "hagezi-doh-ips.txt")
     private val BLOCK = listOf("hagezi-pro.txt", "tv-extras.txt")
@@ -241,53 +252,72 @@ object Blocking {
     private fun dir(ctx: Context) = File(ctx.filesDir, "blocklists")
 
     private const val ALLOW = "allow.txt"
+    private const val MINE = "blocked.txt"
 
-    /** Your allowed sites, in the order you allowed them. Worker thread. */
+    /** The sites you allowed and those you blocked, each in the order you chose them. A site is in one of them at most. */
+    data class Sites(val allowed: List<String> = emptyList(), val blocked: List<String> = emptyList())
+
+    /** Worker thread. */
     @Synchronized
-    fun allowed(ctx: Context): List<String> {
-        val f = File(dir(ctx), ALLOW)
+    fun sites(ctx: Context): Sites {
+        val allowed = readSites(ctx, ALLOW)
+        return Sites(allowed, readSites(ctx, MINE) - allowed.toSet()) // in both only if [save] was cut short
+    }
+
+    private fun readSites(ctx: Context, file: String): List<String> {
+        val f = File(dir(ctx), file)
         if (!f.isFile) return emptyList()
         return f.readLines(Charsets.UTF_8).map { it.substringBefore('#').trim() }.filter { it.isNotEmpty() }.distinct()
     }
 
     /**
-     * [current] with [name] added ([allow]) or taken out. Names come from the
+     * [current] with [name] added ([add]) or taken out. Names come from the
      * router, already in its normal form (lower case, no trailing dot). Pure.
      */
-    fun withAllowed(current: List<String>, name: String, allow: Boolean): List<String> {
+    internal fun withSite(current: List<String>, name: String, add: Boolean): List<String> {
         val n = name.trim().lowercase().removeSuffix(".")
         if (n.isEmpty()) return current
-        return if (allow) (current - n) + n else current - n
+        return if (add) (current - n) + n else current - n
     }
+
+    /** What the sites become when [name] is allowed, blocked, or ([allow] null) neither. Pure. */
+    internal fun decide(now: Sites, name: String, allow: Boolean?) =
+        Sites(withSite(now.allowed, name, allow == true), withSite(now.blocked, name, allow == false))
 
     /**
-     * Allows [name] (and its subdomains) for every app, or blocks it again,
-     * and hands the new list to a running router at once; the block lists
-     * aren't reloaded (tvroute.Router.SetAllowList). The router never lets
-     * an allowed name open an encrypted-DNS server. Worker thread.
+     * Allows [name] (and its subdomains) for every app, blocks it, or
+     * ([allow] null) leaves it to the lists again. A running router has it at
+     * once; the block lists aren't reloaded. The router never lets an allowed
+     * name open an encrypted-DNS server. Worker thread.
      */
     @Synchronized
-    fun setAllowed(ctx: Context, name: String, allow: Boolean): List<String> {
-        val next = withAllowed(allowed(ctx), name, allow)
-        val d = dir(ctx).apply { mkdirs() }
-        val text = if (next.isEmpty()) "" else next.joinToString("\n", postfix = "\n")
-        val tmp = File(d, "$ALLOW.tmp")
-        tmp.writeText(text, Charsets.UTF_8)
-        check(tmp.renameTo(File(d, ALLOW))) { "could not save $ALLOW" }
-        RoutingState.router?.setAllowList(text)
-        return next
+    fun setSite(ctx: Context, name: String, allow: Boolean?): Sites = decide(sites(ctx), name, allow).also { save(ctx, it) }
+
+    /** Replaces your sites (restoring a backup). Worker thread. */
+    @Synchronized
+    fun replaceSites(ctx: Context, allowed: List<String>, blocked: List<String>) {
+        val all = blocked.fold(Sites()) { s, n -> decide(s, n, false) }
+        save(ctx, allowed.fold(all) { s, n -> decide(s, n, true) })
     }
 
-    /** Replaces your allowed sites with [names] (restoring a backup). Worker thread. */
-    @Synchronized
-    fun replaceAllowed(ctx: Context, names: List<String>) {
-        val next = names.fold(emptyList<String>()) { acc, n -> withAllowed(acc, n, true) }
-        val d = dir(ctx).apply { mkdirs() }
-        val text = if (next.isEmpty()) "" else next.joinToString("\n", postfix = "\n")
-        val tmp = File(d, "$ALLOW.tmp")
-        tmp.writeText(text, Charsets.UTF_8)
-        check(tmp.renameTo(File(d, ALLOW))) { "could not save $ALLOW" }
-        RoutingState.router?.setAllowList(text)
+    private fun save(ctx: Context, sites: Sites) {
+        dir(ctx).mkdirs()
+        // The file that gains names first: power lost in between then leaves a
+        // moved site in both, never in neither.
+        val files = listOf(ALLOW to sites.allowed, MINE to sites.blocked).map { (file, names) -> Triple(file, names, readSites(ctx, file)) }
+        for ((file, names, old) in files.sortedByDescending { (_, names, old) -> (names - old.toSet()).size }) {
+            if (names == old) continue
+            val tmp = File(dir(ctx), "$file.tmp")
+            tmp.outputStream().use {
+                it.write(names.joinToString("") { n -> "$n\n" }.toByteArray(Charsets.UTF_8))
+                it.fd.sync()
+            }
+            check(tmp.renameTo(File(dir(ctx), file))) { "could not save $file" }
+        }
+        RoutingState.router?.let { r ->
+            r.setAllowList(sites.allowed.joinToString("\n"))
+            r.setBlockedSites(sites.blocked.joinToString("\n"))
+        }
     }
 
     /** Copies the bundled lists when this app version hasn't yet. Worker thread. */
@@ -345,13 +375,15 @@ object Blocking {
      */
     @Synchronized
     fun installUpdate(ctx: Context, bundle: File): String {
-        val key = try {
-            ctx.assets.open(UPDATE_KEY_ASSET).bufferedReader().use { it.readText() }
-        } catch (_: java.io.IOException) {
-            error("list updates aren't set up in this build (no update key)")
-        }
+        val key = updateKey(ctx)
         install(ctx)
         return Tvroute.installListBundle(bundle.path, key, dir(ctx).path)
+    }
+
+    private fun updateKey(ctx: Context): String = try {
+        ctx.assets.open(UPDATE_KEY_ASSET).bufferedReader().use { it.readText() }
+    } catch (_: IOException) {
+        error("list updates aren't set up in this build (no update key)")
     }
 
     /**
@@ -373,6 +405,8 @@ object Blocking {
         return try {
             install(ctx)
             val d = dir(ctx)
+            // Before the lists, so there's no moment with blocking on and yours missing.
+            r.setBlockedSites(readSites(ctx, MINE).joinToString("\n"))
             val allow = File(d, ALLOW).takeIf { it.isFile }?.path ?: ""
             fun load(useUpdates: Boolean) = r.loadBlocklists(
                 BLOCK.joinToString(",") { path(ctx, it, useUpdates) },
@@ -425,34 +459,51 @@ object Blocking {
 
     private val downloading = AtomicBoolean(false)
 
-    /**
-     * Starts a download check on its own thread when automatic updates are
-     * on and one is due ([force]: due now), unless one is running. [r] is
-     * the running router, reloaded when lists changed. Never throws.
-     */
-    fun updateIfDue(ctx: Context, r: Router?, force: Boolean = false) {
+    /** What the last list check found, in words for the screen; "" before the first one. */
+    @Volatile var checkResult = ""
+        private set
+
+    val checking: Boolean get() = downloading.get()
+
+    /** Starts the daily check on its own thread when automatic updates are on and one is due. Never throws. */
+    fun updateIfDue(ctx: Context) {
         val s = settings(ctx)
         val now = System.currentTimeMillis()
-        val due = force ||
-            (elapsed(now, s[KEY_AUTO_OK] ?: 0L, AUTO_EVERY_MS) && elapsed(now, s[KEY_AUTO_TRY] ?: 0L, AUTO_RETRY_MS))
-        if (!enabled(ctx) || !autoUpdateEnabled(ctx) || !due || !downloading.compareAndSet(false, true)) return
+        val due = elapsed(now, s[KEY_AUTO_OK] ?: 0L, AUTO_EVERY_MS) && elapsed(now, s[KEY_AUTO_TRY] ?: 0L, AUTO_RETRY_MS)
+        if (enabled(ctx) && autoUpdateEnabled(ctx) && due) update(ctx)
+    }
+
+    /** Checks both list sources now, on its own thread, unless a check is running. Never throws. */
+    fun update(ctx: Context) {
+        if (!downloading.compareAndSet(false, true)) return
         val app = ctx.applicationContext
         Thread({
             try {
-                s.edit { it[KEY_AUTO_TRY] = System.currentTimeMillis() }
-                val newer = download(app)
-                s.edit { it[KEY_AUTO_OK] = System.currentTimeMillis() }
-                if (newer.isEmpty()) {
-                    RoutingState.log("Ad and tracker lists checked: HaGeZi's are already the newest.")
-                } else {
-                    if (r != null && r === RoutingState.router && !apply(app, r)) {
-                        RoutingState.notice(app.getString(R.string.notice_blocking_failed))
-                    }
-                    RoutingState.notice(app.getString(R.string.notice_lists_downloaded, newer.lines().joinToString(", ")))
+                RoutingState.stateChanged()
+                settings(app).edit { it[KEY_AUTO_TRY] = System.currentTimeMillis() }
+                // One source failing doesn't hold up the other.
+                val hagezi = runCatching { downloadHaGeZi(app) }
+                val own = runCatching { downloadOwn(app) }
+                val newer = listOf(hagezi, own).mapNotNull { it.getOrNull()?.ifEmpty { null } }
+                if (newer.isNotEmpty()) {
+                    RoutingState.router?.let { if (!apply(app, it)) RoutingState.notice(app.getString(R.string.notice_blocking_failed)) }
                 }
-            } catch (e: Exception) {
+                // HaGeZi's alone sets the pace: they change daily and are megabytes, so
+                // a failure of the small bundle must not fetch them again every hour.
+                if (hagezi.isSuccess) settings(app).edit { it[KEY_AUTO_OK] = System.currentTimeMillis() }
+                checkResult = describe(app, hagezi, own)
+                listOf(hagezi, own).mapNotNull { it.exceptionOrNull() }.forEach {
+                    RoutingState.log("List check: ${it.javaClass.simpleName}: ${it.message}. The lists in use are unchanged.")
+                }
                 RoutingState.log(
-                    "Ad and tracker lists not downloaded: ${e.javaClass.simpleName}: ${e.message}. The lists in use are unchanged."
+                    "Ad and tracker lists: $checkResult." + newer.joinToString("") {
+                        " " + it.lines().joinToString(", ") + "."
+                    }
+                )
+            } catch (e: Exception) {
+                checkResult = app.getString(R.string.lists_check_failed, reason(app, e))
+                RoutingState.log(
+                    "Ad and tracker lists not checked: ${e.javaClass.simpleName}: ${e.message}. The lists in use are unchanged."
                 )
             } finally {
                 downloading.set(false)
@@ -461,37 +512,77 @@ object Blocking {
         }, "list-download").apply { isDaemon = true }.start()
     }
 
+    /** [hagezi] and [own] are each what became newer, "" when nothing did, or why the check failed. */
+    private fun describe(ctx: Context, hagezi: Result<String>, own: Result<String>): String {
+        if (hagezi.getOrNull() == "" && own.getOrNull() == "") return ctx.getString(R.string.lists_newest)
+        return listOf(R.string.lists_name_hagezi to hagezi, R.string.lists_name_own to own).joinToString(" · ") { (name, r) ->
+            val e = r.exceptionOrNull()
+            when {
+                e != null -> ctx.getString(R.string.lists_part_failed, ctx.getString(name), reason(ctx, e))
+                r.getOrNull() == "" -> ctx.getString(R.string.lists_part_newest, ctx.getString(name))
+                else -> ctx.getString(R.string.lists_part_updated, ctx.getString(name))
+            }
+        }
+    }
+
+    private fun reason(ctx: Context, e: Throwable): String = when (e) {
+        is UnknownHostException, is SocketException, is SocketTimeoutException, is SSLException -> ctx.getString(R.string.lists_no_answer)
+        else -> e.message ?: e.javaClass.simpleName
+    }
+
     /**
      * Downloads HaGeZi's lists and installs those that are newer. Returns them ("" if none).
      * Only the installing holds the lock: everything else about blocking, and
      * turning routing off, would wait for a slow server otherwise. [downloading]
      * lets one run at a time.
      */
-    private fun download(ctx: Context): String {
+    private fun downloadHaGeZi(ctx: Context): String = withTemp(ctx) { tmp ->
+        for (name in HAGEZI) fetch(Tvroute.listSourceURL(name), File(tmp, name))
+        synchronized(this) {
+            install(ctx)
+            Tvroute.installDownloadedLists(tmp.path, dir(ctx).path)
+        }
+    }
+
+    /** The same for TV Router's own lists, in the signed bundle it publishes; "" also while none is published. */
+    private fun downloadOwn(ctx: Context): String = withTemp(ctx) { tmp ->
+        val key = updateKey(ctx)
+        val bundle = File(tmp, "lists.tvrl")
+        try {
+            fetch(Tvroute.ownListsURL(), bundle)
+        } catch (_: FileNotFoundException) {
+            RoutingState.log("List check: TV Router has published no lists newer than the app's.")
+            return@withTemp ""
+        }
+        synchronized(this) {
+            install(ctx)
+            Tvroute.installFetchedBundle(bundle.path, key, dir(ctx).path)
+        }
+    }
+
+    private fun withTemp(ctx: Context, block: (File) -> String): String {
         val tmp = File(ctx.cacheDir, "lists-download").apply {
             deleteRecursively()
             mkdirs()
         }
         try {
-            for (name in HAGEZI) fetch(Tvroute.listSourceURL(name), File(tmp, name))
-            return synchronized(this) {
-                install(ctx)
-                Tvroute.installDownloadedLists(tmp.path, dir(ctx).path)
-            }
+            return block(tmp)
         } finally {
             tmp.deleteRecursively()
         }
     }
 
-    /** GET [url] over HTTPS into [dst], with time and size limits. */
+    /** GET [url] over HTTPS into [dst], with time and size limits. [FileNotFoundException] when there is no such file. */
     private fun fetch(url: String, dst: File) {
         require(url.startsWith("https://")) { "no source for ${dst.name}" }
         val c = URL(url).openConnection() as HttpsURLConnection
+        val giveUp = System.nanoTime() + FETCH_LIMIT_NS
         try {
             c.connectTimeout = 30_000
             c.readTimeout = 60_000
-            c.instanceFollowRedirects = false // jsDelivr serves the file itself
+            c.instanceFollowRedirects = false // both servers send the file itself
             c.useCaches = false
+            if (c.responseCode == HttpURLConnection.HTTP_NOT_FOUND) throw FileNotFoundException("${dst.name}: HTTP 404")
             check(c.responseCode == HttpURLConnection.HTTP_OK) { "${dst.name}: HTTP ${c.responseCode}" }
             c.inputStream.use { input ->
                 dst.outputStream().use { out ->
@@ -502,6 +593,8 @@ object Blocking {
                         if (n < 0) break
                         total += n
                         check(total <= MAX_DOWNLOAD_BYTES) { "${dst.name} is too large" }
+                        // The timeouts above are for one read each.
+                        if (System.nanoTime() - giveUp > 0) throw SocketTimeoutException("${dst.name}: too slow")
                         out.write(buf, 0, n)
                     }
                 }

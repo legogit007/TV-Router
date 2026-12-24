@@ -1,0 +1,71 @@
+// Copyright 2016 The Go Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+//go:build !amd64 || !gc || purego
+
+// Changed for TV Router: stands in for the file of the same name in
+// golang.org/x/crypto (scripts/speed-up-crypto.sh) and adds SetFast.
+
+package chacha20poly1305
+
+import "golang.org/x/crypto/internal/alias"
+
+// SealFunc encrypts plaintext into out, which is len(plaintext)+Overhead long.
+type SealFunc func(out []byte, key *[KeySize]byte, nonce, plaintext, additionalData []byte) bool
+
+// OpenFunc decrypts ciphertext (with its tag) into out, which is
+// len(ciphertext)-Overhead long. When it returns false, out holds only zeros.
+type OpenFunc func(out []byte, key *[KeySize]byte, nonce, ciphertext, additionalData []byte) bool
+
+var (
+	fastSeal SealFunc
+	fastOpen OpenFunc
+)
+
+// SetFast makes every AEAD of this package use seal and open. Call it from an
+// init function, before anything is encrypted.
+func SetFast(seal SealFunc, open OpenFunc) { fastSeal, fastOpen = seal, open }
+
+func (c *chacha20poly1305) seal(dst, nonce, plaintext, additionalData []byte) []byte {
+	if fastSeal == nil {
+		return c.sealGeneric(dst, nonce, plaintext, additionalData)
+	}
+	ret, out := sliceForAppend(dst, len(plaintext)+Overhead)
+	if alias.InexactOverlap(out, plaintext) {
+		panic("chacha20poly1305: invalid buffer overlap of output and input")
+	}
+	if alias.AnyOverlap(out, additionalData) {
+		panic("chacha20poly1305: invalid buffer overlap of output and additional data")
+	}
+	if alias.AnyOverlap(out, nonce) {
+		// Allowed here, but not by the fast code.
+		nonce = append([]byte(nil), nonce...)
+	}
+	if !fastSeal(out, &c.key, nonce, plaintext, additionalData) {
+		panic("chacha20poly1305: encryption failed")
+	}
+	return ret
+}
+
+func (c *chacha20poly1305) open(dst, nonce, ciphertext, additionalData []byte) ([]byte, error) {
+	if fastOpen == nil {
+		return c.openGeneric(dst, nonce, ciphertext, additionalData)
+	}
+	n := len(ciphertext) - Overhead
+	ret, out := sliceForAppend(dst, n)
+	if alias.InexactOverlap(out, ciphertext[:n]) {
+		panic("chacha20poly1305: invalid buffer overlap of output and input")
+	}
+	if alias.AnyOverlap(out, additionalData) {
+		panic("chacha20poly1305: invalid buffer overlap of output and additional data")
+	}
+	if alias.AnyOverlap(out, nonce) || alias.AnyOverlap(out, ciphertext[n:]) {
+		// Allowed here, but not by the fast code.
+		return c.openGeneric(dst, nonce, ciphertext, additionalData)
+	}
+	if !fastOpen(out, &c.key, nonce, ciphertext, additionalData) {
+		return nil, errOpen
+	}
+	return ret, nil
+}

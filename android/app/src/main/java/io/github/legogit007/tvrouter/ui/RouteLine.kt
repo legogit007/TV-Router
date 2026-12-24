@@ -75,10 +75,11 @@ internal fun routeWords(state: RouteState, filteredHome: Boolean): String = stri
 
 /** Why a route isn't connected and what to do about it, for the app's own pane; null when it is. [dnsDown]: only the link's DNS server is silent. */
 @Composable
-internal fun routeHelp(app: UiApp, state: RouteState, dnsDown: Boolean): String? {
+internal fun routeHelp(app: UiApp, state: RouteState, dnsDown: Boolean, hasConfig: Boolean): String? {
     val country = countryName(app.country.orEmpty())
     return when (state) {
-        RouteState.NO_NETWORK -> stringResource(R.string.route_help_no_network, country)
+        RouteState.NO_NETWORK ->
+            stringResource(if (hasConfig) R.string.route_help_no_network else R.string.route_help_no_config, country)
 
         RouteState.NOT_RESPONDING ->
             stringResource(if (dnsDown) R.string.route_help_dns_not_responding else R.string.route_help_not_responding, country)
@@ -250,6 +251,7 @@ internal fun RouteLineDetail(
     app: UiApp,
     state: RouteState,
     dnsDown: Boolean,
+    hasConfig: Boolean,
     aim: Aim?,
     trackersBlocked: Int,
     focused: Boolean,
@@ -302,7 +304,7 @@ internal fun RouteLineDetail(
                 )
             }
         }
-        routeHelp(app, state, dnsDown)?.let {
+        routeHelp(app, state, dnsDown, hasConfig)?.let {
             val broken = state.lineStyle() == LineStyle.BROKEN
             Text(
                 it,

@@ -332,6 +332,11 @@ adb shell 'content write --uri content://io.github.legogit007.tvrouter.import/li
 The TV shows whether the update was used, and Diagnostics › How it works shows
 each list's version.
 
+To publish TV Router's own lists for every TV, build the bundle with `-own-only`
+as above and commit it as `lists.tvrl` on the repository's `lists` branch, alone
+in the top folder. *Update lists now* and the daily check fetch it from there.
+While the branch doesn't exist, they find nothing newer.
+
 ## 7. Check on the TV
 
 `scripts/test-on-tv.sh before` checks the install, routing, start time and
