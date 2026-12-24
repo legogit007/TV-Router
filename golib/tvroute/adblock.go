@@ -193,6 +193,7 @@ type abFlow struct {
 
 type adblock struct {
 	cfg    atomic.Pointer[abConfig]
+	cfgMu  sync.Mutex // held from reading what a new cfg is made of until it is stored, so no change is lost
 	mu     sync.Mutex
 	apps   map[int]*abApp
 	dohIPs map[netip.Addr]struct{} // learned from answers
@@ -334,6 +335,8 @@ func loadList(paths string) (*filter.List, []netip.Addr, error) {
 // and routing is unaffected.
 func (r *Router) LoadBlocklists(blockPath, allowPath, dohPath string) (err error) {
 	defer recoverTo(&err)
+	r.ab.cfgMu.Lock()
+	defer r.ab.cfgMu.Unlock()
 	t0 := time.Now()
 	c := &abConfig{on: true, dohIPs: map[netip.Addr]struct{}{}}
 	if c.block, _, err = loadList(blockPath); err != nil {
@@ -363,6 +366,8 @@ func (r *Router) LoadBlocklists(blockPath, allowPath, dohPath string) (err error
 // SetBlocking turns blocking off (lists stay loaded) or back on.
 func (r *Router) SetBlocking(on bool) {
 	defer func() { _ = recover() }() // gobind: a panic must not cross into Kotlin
+	r.ab.cfgMu.Lock()
+	defer r.ab.cfgMu.Unlock()
 	old := r.ab.cfg.Load()
 	c := *old
 	c.on = on && old.block != nil
@@ -377,6 +382,8 @@ func (r *Router) SetBlocking(on bool) {
 // previous list stays.
 func (r *Router) LoadAdList(path string) (err error) {
 	defer recoverTo(&err)
+	r.ab.cfgMu.Lock()
+	defer r.ab.cfgMu.Unlock()
 	l, _, err := loadList(path)
 	if err != nil {
 		return fmt.Errorf("ads list: %w", err)
@@ -619,11 +626,17 @@ func (a *adblock) onPacket(p pkt, f *flow) (forward bool, reply []byte) {
 		}
 		ab.segs++
 		h, res := filter.ParseTLSRecords(ab.up.buf)
-		if res == filter.HelloNeedMore && ab.segs < helloMaxSegs && len(ab.up.buf) < helloMaxBytes && now-ab.t0 < helloMaxMs {
+		more := ab.segs < helloMaxSegs && len(ab.up.buf) < helloMaxBytes && now-ab.t0 < helloMaxMs
+		if res == filter.HelloNeedMore && more {
+			return true, nil
+		}
+		listed := res == filter.HelloOK && h.SNI != "" && c.match(h.SNI)
+		// The protocols tell an ad session from the video: wait for them.
+		if res == filter.HelloOK && !listed && !h.ALPNKnown() && more {
 			return true, nil
 		}
 		ab.pending, ab.up = false, tcpStream{}
-		if res == filter.HelloOK && h.SNI != "" && c.match(h.SNI) {
+		if listed {
 			a.app(f.uid).sni.Add(1)
 			a.blockedName(c, f.uid, h.SNI)
 			ab.blocked = true

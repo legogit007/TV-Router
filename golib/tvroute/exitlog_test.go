@@ -336,3 +336,31 @@ func (l *lineLog) count(sub string) (n int) {
 	}
 	return n
 }
+
+// Turning routing off must not wait for a check that a dead server leaves
+// hanging: the Routing switch would look stuck.
+func TestStopEndsARunningCheck(t *testing.T) {
+	pointExitCheckAt(t, 10*time.Millisecond)
+	r := NewRouter(nil, fakeOwner{})
+	for _, cc := range []string{"NZ", "UK"} {
+		cPriv, _, _, _ := genKey(t)
+		_, sPub, _, _ := genKey(t)
+		if err := r.AddTunnel(cc, fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = 10.0.0.2/32\n\n[Peer]\nPublicKey = %s\nAllowedIPs = 0.0.0.0/0\nEndpoint = %s\n", cPriv, sPub, silentPeer(t))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tn := r.tuns["NZ"]
+	startRouter(t, r)
+	if err := r.StartExitLog(300); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the check", &lineLog{}, func() bool { return tn.probe.Load() != nil })
+	began := time.Now()
+	r.Stop()
+	if d := time.Since(began); d > 3*time.Second {
+		t.Fatalf("Stop took %v", d)
+	}
+	if n := len(exitEntries(t, r)); n != 0 {
+		t.Errorf("%d checks recorded that Stop cut short", n)
+	}
+}

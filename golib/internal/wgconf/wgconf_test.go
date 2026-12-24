@@ -96,7 +96,7 @@ func TestParseConfigErrorsDoNotLeakKeys(t *testing.T) {
 }
 
 func TestResolveAllOnHostNetwork(t *testing.T) {
-	addrs, err := ResolveAllOnHostNetwork("localhost")
+	addrs, err := ResolveAllOnHostNetwork(t.Context(), "localhost")
 	if err != nil {
 		t.Skipf("no resolver here: %v", err)
 	}
@@ -107,11 +107,11 @@ func TestResolveAllOnHostNetwork(t *testing.T) {
 		}
 		seen[a] = true
 	}
-	first, err := ResolveOnHostNetwork("localhost")
+	first, err := ResolveOnHostNetwork(t.Context(), "localhost")
 	if err != nil || first != addrs[0] {
 		t.Fatalf("ResolveOnHostNetwork = %v, %v; want %v", first, err, addrs[0])
 	}
-	if _, err := ResolveAllOnHostNetwork("name.invalid"); err == nil {
+	if _, err := ResolveAllOnHostNetwork(t.Context(), "name.invalid"); err == nil {
 		t.Fatal(".invalid resolved")
 	}
 }
@@ -186,6 +186,10 @@ func TestUAPIResolvesAndChecksEndpoint(t *testing.T) {
 	uapi, err := conf("vpn.example:51820").UAPI(resolve)
 	if err != nil || !strings.Contains(uapi, "endpoint=[2001:db8::7]:51820\n") || !strings.Contains(uapi, "preshared_key="+pskHex+"\n") {
 		t.Fatalf("%q %v", uapi, err)
+	}
+	uapi, err = conf("vpn.example:51820").UAPI(func(string) (netip.Addr, error) { return netip.Addr{}, nil })
+	if err != nil || strings.Contains(uapi, "endpoint=") || !strings.Contains(uapi, "public_key=") {
+		t.Fatalf("no address yet: %q %v", uapi, err)
 	}
 	for _, ep := range []string{"gone.example:51820", "198.51.100.7:0", "198.51.100.7:65536", "198.51.100.7:http"} {
 		if _, err := conf(ep).UAPI(resolve); err == nil {

@@ -52,14 +52,14 @@ func fastRecovery(t *testing.T) {
 func fakeNames(t *testing.T, names func(host string) []netip.Addr) *atomic.Int64 {
 	look, res := lookupHost, resolveEndpoint
 	n := new(atomic.Int64)
-	lookupHost = func(host string) ([]netip.Addr, error) {
+	lookupHost = func(_ context.Context, host string) ([]netip.Addr, error) {
 		n.Add(1)
 		if a := names(host); len(a) > 0 {
 			return a, nil
 		}
 		return nil, errors.New("no such host")
 	}
-	resolveEndpoint = func(host string) (netip.Addr, error) {
+	resolveEndpoint = func(_ context.Context, host string) (netip.Addr, error) {
 		if a := names(host); len(a) > 0 {
 			return a[0], nil
 		}
@@ -296,13 +296,12 @@ func TestAddTunnelStartsSpareWhenMainFails(t *testing.T) {
 		t.Fatalf("log: %q", lines.all())
 	}
 
-	// Every config failing reports the main config's error.
+	// Every config failing for good reports the main config's error.
+	noPort := strings.Replace(bad, "gone.example:", "gone.example:9", 1) // over 65535
 	r2 := NewRouter(&lineLog{}, fakeOwner{})
 	defer r2.Stop()
-	if err := r2.AddSpare("NZ", bad); err != nil {
-		t.Fatal(err)
-	}
-	if err := r2.AddTunnel("NZ", bad); err == nil || !strings.Contains(err.Error(), "resolve endpoint") {
+	resolveEndpoint = func(context.Context, string) (netip.Addr, error) { return netip.MustParseAddr("192.0.2.1"), nil }
+	if err := r2.AddTunnel("NZ", noPort); err == nil || !strings.Contains(err.Error(), "port") {
 		t.Fatalf("err = %v", err)
 	}
 	if r2.Countries() != "" {
@@ -352,5 +351,185 @@ func TestAddSpareRules(t *testing.T) {
 	}
 	if r.MTU() == 1280 {
 		t.Fatal("removed country's spares still counted")
+	}
+}
+
+// Routing often starts before the TV's network is up, such as after a reboot.
+// A country whose server is a name must then come up by itself once the name
+// can be looked up, with its apps mapped to it (and so blocked) meanwhile.
+func TestTunnelWaitsForItsServersName(t *testing.T) {
+	fastRecovery(t)
+	var online atomic.Bool
+	fakeNames(t, func(string) []netip.Addr {
+		if online.Load() {
+			return []netip.Addr{netip.MustParseAddr("127.0.0.1")}
+		}
+		return nil
+	})
+	lines := &lineLog{}
+	r := NewRouter(lines, fakeOwner{81: 10002})
+	defer r.Stop()
+	conf, _ := fakeServerConf(t, "home.example", "203.0.113.7")
+	if err := r.AddTunnel("NZ", conf); err != nil {
+		t.Fatalf("offline: %v", err)
+	}
+	if err := r.SetUidMap("10002=NZ"); err != nil {
+		t.Fatal(err)
+	}
+	if s := tunnelStatus(t, r, "NZ"); !s.NotResponding || s.HandshakeAgeSec != -1 {
+		t.Fatalf("status while offline: %+v", s)
+	}
+	keepDialing(t, startRouter(t, r), 81)
+	time.Sleep(500 * time.Millisecond) // several failed lookups
+	if n := len(lines.all()); n > 5 {
+		t.Fatalf("waiting fills the log: %q", lines.all())
+	}
+	online.Store(true)
+	waitFor(t, "NZ answering", lines, func() bool {
+		s := tunnelStatus(t, r, "NZ")
+		return s.HandshakeAgeSec >= 0 && !s.NotResponding
+	})
+	if strings.Contains(strings.Join(lines.all(), "\n"), "home.example") {
+		t.Fatalf("server name logged: %q", lines.all())
+	}
+}
+
+// The main config's name never resolves but a spare's comes to: the country
+// moves to the spare instead of waiting for good.
+func TestWaitingTunnelMovesToSpare(t *testing.T) {
+	fastRecovery(t)
+	var online atomic.Bool
+	fakeNames(t, func(host string) []netip.Addr {
+		if online.Load() && host == "good.example" {
+			return []netip.Addr{netip.MustParseAddr("127.0.0.1")}
+		}
+		return nil
+	})
+	lines := &lineLog{}
+	r := NewRouter(lines, fakeOwner{81: 10002})
+	defer r.Stop()
+	main, _ := fakeServerConf(t, "gone.example", "203.0.113.7")
+	spare, _ := fakeServerConf(t, "good.example", "203.0.113.8")
+	if err := r.AddSpare("NZ", spare); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.AddTunnel("NZ", main); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetUidMap("10002=NZ"); err != nil {
+		t.Fatal(err)
+	}
+	keepDialing(t, startRouter(t, r), 81)
+	online.Store(true)
+	waitFor(t, "NZ on its spare", lines, func() bool {
+		s := tunnelStatus(t, r, "NZ")
+		return s.Config == 2 && s.HandshakeAgeSec >= 0 && !s.NotResponding
+	})
+}
+
+// Every spare is dead for good and the main config's name comes back: the
+// lookups must still get their turn between the tries to switch.
+func TestMainNameIsLookedUpBetweenDeadSpares(t *testing.T) {
+	fastRecovery(t)
+	var online atomic.Bool
+	fakeNames(t, func(host string) []netip.Addr {
+		if online.Load() && host == "home.example" {
+			return []netip.Addr{netip.MustParseAddr("127.0.0.1")}
+		}
+		return nil
+	})
+	lines := &lineLog{}
+	r := NewRouter(lines, fakeOwner{81: 10002})
+	defer r.Stop()
+	main, _ := fakeServerConf(t, "home.example", "203.0.113.7")
+	spare, _ := fakeServerConf(t, "gone.example", "203.0.113.8")
+	if err := r.AddSpare("NZ", spare); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.AddTunnel("NZ", main); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetUidMap("10002=NZ"); err != nil {
+		t.Fatal(err)
+	}
+	keepDialing(t, startRouter(t, r), 81)
+	waitFor(t, "a failed switch", lines, func() bool { return lines.has("no other config started") })
+	online.Store(true)
+	waitFor(t, "NZ on its main config", lines, func() bool {
+		s := tunnelStatus(t, r, "NZ")
+		return s.Config == 1 && s.HandshakeAgeSec >= 0 && !s.NotResponding
+	})
+}
+
+// A lookup that hangs, as on a network without a working DNS server, must not
+// hold up turning routing off.
+func TestStopEndsARunningLookup(t *testing.T) {
+	fastRecovery(t)
+	fakeNames(t, func(string) []netip.Addr { return nil })
+	asked := make(chan struct{}, 1)
+	lookupHost = func(ctx context.Context, _ string) ([]netip.Addr, error) {
+		select {
+		case asked <- struct{}{}:
+		default:
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(10 * time.Second):
+			return nil, errors.New("timed out")
+		}
+	}
+	r := NewRouter(nil, fakeOwner{})
+	conf, _ := fakeServerConf(t, "home.example", "203.0.113.7")
+	if err := r.AddTunnel("NZ", conf); err != nil {
+		t.Fatal(err)
+	}
+	startRouter(t, r)
+	<-asked
+	began := time.Now()
+	r.Stop()
+	if d := time.Since(began); d > 3*time.Second {
+		t.Fatalf("Stop took %v", d)
+	}
+}
+
+// Apps kept trying while their proxy waited for its address. Once it has one,
+// it gets the whole time to answer before it counts as silent.
+func TestFoundAddressGetsItsTimeToAnswer(t *testing.T) {
+	health := &tunnelHealth{keyLife: proxyKeyLife}
+	health.waiting, health.down = true, true
+	now := time.Now()
+	health.update(now, -1, 100)
+	now = now.Add(notRespondingAfter * 3)
+	health.addressFound()
+	if health.update(now, -1, 200); health.down {
+		t.Error("silent at the first sample after its address was found")
+	}
+	if health.update(now.Add(notRespondingAfter), -1, 300); !health.down {
+		t.Error("not silent though it never answered")
+	}
+}
+
+// A TV that stays offline must not push everything else out of the log.
+func TestOfflineSparesLogOnce(t *testing.T) {
+	fastRecovery(t)
+	fakeNames(t, func(string) []netip.Addr { return nil })
+	lines := &lineLog{}
+	r := NewRouter(lines, fakeOwner{})
+	defer r.Stop()
+	main, _ := fakeServerConf(t, "a.example", "203.0.113.7")
+	spare, _ := fakeServerConf(t, "b.example", "203.0.113.8")
+	if err := r.AddSpare("NZ", spare); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.AddTunnel("NZ", main); err != nil {
+		t.Fatal(err)
+	}
+	startRouter(t, r)
+	waitFor(t, "a first try", lines, func() bool { return lines.has("no other config started") })
+	n := len(lines.all())
+	time.Sleep(6 * spareAfter)
+	if got := lines.all(); len(got) != n {
+		t.Errorf("%d more lines: %q", len(got)-n, got[n:])
 	}
 }

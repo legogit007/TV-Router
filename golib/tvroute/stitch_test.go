@@ -1,6 +1,7 @@
 package tvroute
 
 import (
+	"bytes"
 	"encoding/json"
 	"testing"
 	"testing/synctest"
@@ -157,5 +158,40 @@ func TestSetStitchRulesRejectsBadSpecs(t *testing.T) {
 	}
 	if !sendHello(t, r, tn, h, 44300, "vod-origin-cdn.example", adSession) {
 		t.Fatal("previous rules lost after a rejected spec")
+	}
+}
+
+// A ClientHello larger than one segment can show the host name before the
+// list of protocols. The video player must not be taken for the ad session
+// because its "h2" is still on the way.
+func TestStitchRuleWaitsForTheProtocolList(t *testing.T) {
+	r, tn, h := labRouter(t, fullConf)
+	if err := r.SetStitchRules(appStitchRule); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetAppLevels("10001=2"); err != nil {
+		t.Fatal(err)
+	}
+	send := func(sport uint16, protos []string) (refused bool) {
+		t.Helper()
+		b := helloALPN(t, "vod-origin-cdn.example", protos)
+		cut := bytes.Index(b, append([]byte{byte(len(protos[0]))}, protos[0]...))
+		if at := bytes.Index(b, []byte("vod-origin-cdn.example")); at < 0 || cut < at {
+			t.Fatalf("host name at %d, protocols at %d", at, cut)
+		}
+		r.fromApps(tcpTo(t, "203.0.113.7", sport, 443, 0x02, nil))
+		r.fromApps(tcpTo(t, "203.0.113.7", sport, 443, 0x18, b[:cut]))
+		if got := h.take(); len(got) != 0 {
+			t.Fatal("decided before the protocols arrived")
+		}
+		r.fromApps(tcpTo(t, "203.0.113.7", sport, 443, 0x18, b[cut:]))
+		drain(tn)
+		return len(h.take()) == 1
+	}
+	if send(45000, videoPlay) {
+		t.Fatal("video client refused")
+	}
+	if !send(45001, adSession) {
+		t.Fatal("ad-session client not refused")
 	}
 }

@@ -182,8 +182,12 @@ func (r *Router) withExitStack(t *tunnel, timeout time.Duration, fn func(ctx con
 		mtu = t.cfg.MTU
 	}
 	// The exit-IP log and the location check take turns on a tunnel.
+	life := r.lifetime()
 	t.checkMu.Lock()
 	defer t.checkMu.Unlock()
+	if life.Err() != nil {
+		return errRoutingStopped
+	}
 	if t.proxy != nil {
 		t.direct.endChecks()
 	}
@@ -195,7 +199,7 @@ func (r *Router) withExitStack(t *tunnel, timeout time.Duration, fn func(ctx con
 		pr.close()
 		return errors.New("a check is already running")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(life, timeout)
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() { // stack → tunnel
@@ -343,8 +347,12 @@ func (r *Router) checkAllExits() {
 	}
 	r.mu.Unlock()
 	sort.Slice(ts, func(i, j int) bool { return ts[i].country < ts[j].country })
+	life := r.lifetime()
 	for _, t := range ts {
 		e := r.checkExit(t)
+		if life.Err() != nil {
+			return // cut short: it says nothing about the tunnel
+		}
 		prev, changed := r.exits.add(e)
 		switch {
 		case e.Err != "":

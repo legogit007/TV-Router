@@ -102,6 +102,7 @@ var (
 	errClosed = errors.New("the proxy connection is closed")
 	errReset  = errors.New("the network or the proxy's address changed")
 	errDest   = errors.New("bad destination")
+	ErrNoAddr = errors.New("the proxy's address isn't known yet")
 )
 
 // epoch is the time between two resets. Its context ends dials in progress.
@@ -146,7 +147,8 @@ type Client struct {
 }
 
 // New makes a client for the proxy l at server, and starts finding out
-// whether it carries UDP.
+// whether it carries UDP. While server has no address, every connection fails
+// at once; SetServer gives it one.
 func New(l *proxylink.Link, server netip.AddrPort, logf func(string, ...any)) (*Client, error) {
 	c := &Client{
 		link: l, dns: checkServer, logf: logf, start: clock(), conns: map[*sock]struct{}{},
@@ -585,6 +587,9 @@ func (c *Client) open(ctx context.Context, network string, port uint16, own bool
 		return nil, errClosed
 	}
 	server := ep.server
+	if !server.IsValid() {
+		return nil, ErrNoAddr // not a word to the system's dialer, which would take it for this TV
+	}
 	if port != 0 {
 		server = netip.AddrPortFrom(server.Addr(), port)
 	}

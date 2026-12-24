@@ -17,17 +17,17 @@ class RoutingStateTest {
 
     @Before fun setUp() {
         RoutingState.logcat = { synchronized(logcat) { logcat += it } }
-        RoutingState.stopped()
+        RoutingState.stopped(null)
     }
 
     @After fun tearDown() {
-        RoutingState.stopped()
+        RoutingState.stopped(null)
     }
 
     @Test fun stoppedClearsEverything() {
         RoutingState.setPhase(RoutingState.Phase.ON)
         RoutingState.setApps(listOf("a"), listOf("b"), listOf("c"))
-        RoutingState.stopped()
+        RoutingState.stopped(null)
         val s = RoutingState.snapshot.value
         assertNull(s.router)
         assertEquals(RoutingState.Phase.OFF, s.phase)

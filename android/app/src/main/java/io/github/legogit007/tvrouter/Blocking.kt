@@ -189,8 +189,10 @@ object Blocking {
      * Sends the level and pause of every app in the VPN (routed, and
      * filtered on the normal connection) to [r]. The pause end is enforced
      * inside the router, so blocking comes back on time even when this
-     * screen is closed. Never throws.
+     * screen is closed. Never throws. One at a time, so that levels read before
+     * a change can't be sent after it.
      */
+    @Synchronized
     fun applyLevels(ctx: Context, r: Router) {
         try {
             val pm = ctx.packageManager
@@ -355,8 +357,11 @@ object Blocking {
     /**
      * Loads the lists into [r] (on) or turns blocking off. Never throws:
      * routing must carry on whatever happens here. Returns false if blocking
-     * was wanted but couldn't start.
+     * was wanted but couldn't start. One at a time, from reading the switch to
+     * the router having it: a list download finishing just as you turn blocking
+     * off must not turn it on again.
      */
+    @Synchronized
     fun apply(ctx: Context, r: Router): Boolean {
         // The finder only sees names while blocking is on (it skips listed ones).
         r.setCandidates(enabled(ctx) && finderEnabled(ctx))
@@ -429,7 +434,7 @@ object Blocking {
         val s = settings(ctx)
         val now = System.currentTimeMillis()
         val due = force ||
-            (now - (s[KEY_AUTO_OK] ?: 0L) >= AUTO_EVERY_MS && now - (s[KEY_AUTO_TRY] ?: 0L) >= AUTO_RETRY_MS)
+            (elapsed(now, s[KEY_AUTO_OK] ?: 0L, AUTO_EVERY_MS) && elapsed(now, s[KEY_AUTO_TRY] ?: 0L, AUTO_RETRY_MS))
         if (!enabled(ctx) || !autoUpdateEnabled(ctx) || !due || !downloading.compareAndSet(false, true)) return
         val app = ctx.applicationContext
         Thread({
@@ -456,17 +461,23 @@ object Blocking {
         }, "list-download").apply { isDaemon = true }.start()
     }
 
-    /** Downloads HaGeZi's lists and installs those that are newer. Returns them ("" if none). */
-    @Synchronized
+    /**
+     * Downloads HaGeZi's lists and installs those that are newer. Returns them ("" if none).
+     * Only the installing holds the lock: everything else about blocking, and
+     * turning routing off, would wait for a slow server otherwise. [downloading]
+     * lets one run at a time.
+     */
     private fun download(ctx: Context): String {
-        install(ctx)
         val tmp = File(ctx.cacheDir, "lists-download").apply {
             deleteRecursively()
             mkdirs()
         }
         try {
             for (name in HAGEZI) fetch(Tvroute.listSourceURL(name), File(tmp, name))
-            return Tvroute.installDownloadedLists(tmp.path, dir(ctx).path)
+            return synchronized(this) {
+                install(ctx)
+                Tvroute.installDownloadedLists(tmp.path, dir(ctx).path)
+            }
         } finally {
             tmp.deleteRecursively()
         }

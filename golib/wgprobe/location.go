@@ -39,12 +39,15 @@ func (s *Prober) CheckLocations(proxycheckKey string, timeoutSec int) (out strin
 	sort.Slice(list, func(a, b int) bool { return list[a].name < list[b].name })
 	res := make([]locationResult, 0, len(list))
 	for _, t := range list {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutSec)*time.Second)
+		ctx, cancel := context.WithTimeout(s.ctx, time.Duration(timeoutSec)*time.Second)
 		dial := func(ctx context.Context, ap netip.AddrPort) (net.Conn, error) {
 			return t.dial(ctx, "tcp", ap.String())
 		}
 		res = append(res, locationResult{Name: t.name, Result: geocheck.Check(ctx, geocheck.DoHDial(dial), proxycheckKey)})
 		cancel()
+	}
+	if s.ctx.Err() != nil {
+		return "", errStopped
 	}
 	b, _ := json.Marshal(res)
 	return string(b), nil

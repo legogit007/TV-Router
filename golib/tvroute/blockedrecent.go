@@ -131,6 +131,8 @@ func (r *Router) SetAllowList(names string) (err error) {
 	if l.Len() == 0 {
 		l = nil
 	}
+	r.ab.cfgMu.Lock()
+	defer r.ab.cfgMu.Unlock()
 	old := r.ab.cfg.Load()
 	c := *old
 	c.allow = l

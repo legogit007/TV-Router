@@ -101,7 +101,7 @@ func (s *splitState) judge(uid int, h filter.Hello) (*splitEvent, bool) {
 	case splitResetH2:
 		reset = h.OffersH2()
 	case splitResetH1:
-		reset = !h.OffersH2()
+		reset = h.ALPNKnown() && !h.OffersH2()
 	}
 	now := time.Now().UnixMilli() - r.t0
 	ev := &splitEvent{t: now, host: h.SNI, alpn: append([]string(nil), h.ALPN...), hello: h.Bytes, reset: reset}

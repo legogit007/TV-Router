@@ -50,6 +50,9 @@ type tunnelHealth struct {
 	down       bool
 	downAt     time.Time // when down last became true
 	lastLookup time.Time // last server-name lookup while down (spares.go); zero if none
+	lastSwitch time.Time // last try to move to a spare; zero if none
+	since      time.Time // first sample
+	waiting    bool      // the tunnel had no server address at the last sample
 }
 
 // keyLife is how long after a handshake a sending tunnel may go without
@@ -88,6 +91,12 @@ func (h *tunnelHealth) update(now time.Time, hsAge, tx int64) (changed bool) {
 	return false
 }
 
+// addressFound starts the watch afresh for a tunnel that waited for its address.
+func (h *tunnelHealth) addressFound() {
+	h.waiting, h.down = false, false
+	h.lastLookup, h.trying = time.Time{}, time.Time{}
+}
+
 // watchTunnels samples every country's tunnel until stop is closed.
 func (r *Router) watchTunnels(stop <-chan struct{}) {
 	defer r.wg.Done()
@@ -119,11 +128,19 @@ func (r *Router) watchTunnels(stop <-chan struct{}) {
 			seen[t] = true
 			h := health[t]
 			if h == nil {
-				h = &tunnelHealth{keyLife: proxyKeyLife}
+				h = &tunnelHealth{keyLife: proxyKeyLife, since: now}
+				if t.noAddr.Load() {
+					h.waiting, h.down, h.downAt = true, true, now // notResponding is set already
+				}
 				if t.proxy == nil {
 					h.keyLife = keyLife(t.cfg)
 				}
 				health[t] = h
+			}
+			if h.waiting && !t.noAddr.Load() {
+				// The server has had no chance to answer yet.
+				h.addressFound()
+				t.notResponding.Store(false)
 			}
 			hs, _, tx := t.stats()
 			if h.update(now, hs, tx) {
@@ -146,7 +163,7 @@ func (r *Router) watchTunnels(stop <-chan struct{}) {
 					r.logf("[%s] responding again", t.country)
 				}
 			}
-			if h.down {
+			if h.down || h.waiting {
 				r.recoverSilent(t, h, now)
 			}
 		}

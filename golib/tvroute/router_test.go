@@ -635,3 +635,25 @@ func TestReusedPortKeepsOwnerWhenLookupFails(t *testing.T) {
 		t.Fatalf("reowned = %d, want 0", n)
 	}
 }
+
+// An app on the normal connection had the port. Without knowing who has it
+// now, sending it out the same way could show a routed app's real address.
+func TestUnknownOwnerNeverInheritsTheNormalConnection(t *testing.T) {
+	r, tn, _ := labRouter(t, "off")
+	tn.direct = &directNet{} // tn stands in for the direct exit
+	owner := &swapOwner{}
+	owner.uid.Store(10001)
+	r.owner = owner
+	r.fromApps(tcpAt(t, "203.0.113.7", 41000, 443, tcpSYN, 1000, nil))
+	r.fromApps(udpFromApp(t, 41001))
+	if n := len(drain(tn)); n != 2 {
+		t.Fatalf("%d packets sent, want 2", n)
+	}
+	owner.uid.Store(-1)
+	r.flows[flowKey{protoUDP, 41001, netip4("203.0.113.9"), 443}].recheck.Store(true)
+	r.fromApps(tcpAt(t, "203.0.113.7", 41000, 443, tcpSYN, 900000, nil))
+	r.fromApps(udpFromApp(t, 41001))
+	if n := len(drain(tn)); n != 0 {
+		t.Fatalf("%d packets of an unknown app sent over the normal connection", n)
+	}
+}

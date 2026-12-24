@@ -16,6 +16,8 @@ import (
 
 const locationTimeout = 45 * time.Second
 
+var errRoutingStopped = errors.New("routing stopped during the check")
+
 var errBadKey = errors.New("that isn't a proxycheck.io key (letters, digits and hyphens only)")
 
 // locationResult is one country's location check.
@@ -33,8 +35,8 @@ func (r *Router) CheckLocations(proxycheckKey string) (out string, err error) {
 	if !geocheck.ValidKey(proxycheckKey) {
 		return "", errBadKey
 	}
+	life := r.lifetime()
 	r.mu.Lock()
-	stop := r.stop
 	var ts []*tunnel
 	for _, t := range r.tuns {
 		if t.isCountry() { // not the direct exit
@@ -45,16 +47,14 @@ func (r *Router) CheckLocations(proxycheckKey string) (out string, err error) {
 	sort.Slice(ts, func(i, j int) bool { return ts[i].country < ts[j].country })
 	res := make([]locationResult, 0, len(ts))
 	for _, t := range ts {
-		select {
-		case <-stop: // routing stopped: its tunnels are gone
-			return "", errors.New("routing stopped during the check")
-		default:
-		}
 		lr := locationResult{Country: t.country}
 		if e := r.withExitStack(t, locationTimeout, func(ctx context.Context, dial geocheck.DialIP) {
 			lr.Result = geocheck.Check(ctx, geocheck.DoHDial(dial), proxycheckKey)
 		}); e != nil {
 			lr.Err = e.Error()
+		}
+		if life.Err() != nil {
+			return "", errRoutingStopped
 		}
 		if lr.Sources == nil {
 			lr.Sources = []geocheck.Source{}

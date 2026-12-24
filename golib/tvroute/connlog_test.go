@@ -687,7 +687,7 @@ var forgetting = map[string]func(t *testing.T, r *Router, tn *tunnel) (change fu
 		priv, pub, _, _ := genKey(t)
 		tn.confs = []string{"", fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = 10.0.0.2/32\n\n[Peer]\nPublicKey = %s\nAllowedIPs = 0.0.0.0/0\nEndpoint = 127.0.0.1:9\n", priv, pub)}
 		return func() {
-			r.switchConfig(tn)
+			r.switchConfig(tn, false)
 			if r.tuns["UK"] == tn {
 				t.Fatal("not switched")
 			}

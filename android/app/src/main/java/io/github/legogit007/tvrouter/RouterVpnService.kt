@@ -65,6 +65,9 @@ class RouterVpnService : VpnService() {
 
         /** How often each country's exit IP is checked while routing runs. */
         private const val EXIT_LOG_EVERY_SEC = 300L
+
+        /** Checks and a stopping service close their tunnels in seconds. Past this, routing starts anyway: without it, apps use the normal connection. */
+        private const val KEYS_WAIT_MS = 10_000L
         private const val LIST_CHECK_EVERY_MS = 60 * 60 * 1000L
 
         /** How often strict mode re-reads routed apps' location access while routing runs. */
@@ -119,8 +122,13 @@ class RouterVpnService : VpnService() {
 
     private enum class Outcome { ROUTING, NOTHING_TO_ROUTE, FAILED }
 
-    // Routing state lives in RoutingState; this service is its only writer.
-    private val router: Router? get() = RoutingState.router
+    /**
+     * The router this service started; RoutingState has it for everyone else.
+     * Its own, because Android can make a new service while the last one is
+     * still stopping, and that one must not stop the new one's router.
+     * Written on the worker thread.
+     */
+    @Volatile private var router: Router? = null
     private fun log(line: String) = RoutingState.log(line)
     private fun notice(line: String) = RoutingState.notice(line)
     private fun setPhase(p: RoutingState.Phase) = RoutingState.setPhase(p)
@@ -189,17 +197,25 @@ class RouterVpnService : VpnService() {
     /** Config stamp each running tunnel was started from (ConfigStore.stamp). Worker thread only. */
     private val tunnelStamps = mutableMapOf<String, Long>()
 
+    /** The start request the worker has got to. Worker thread only. */
+    private var startIdNow = 0
+
+    private fun onWorker(startId: Int, block: () -> Unit) = runOnWorker {
+        startIdNow = startId
+        block()
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
                 AutoStart.setWanted(this, false)
-                worker.execute { shutdown() }
+                onWorker(startId) { shutdown() }
             }
 
             ACTION_RESTART -> {
                 goForeground()
                 setPhase(if (router != null) RoutingState.Phase.UPDATING else RoutingState.Phase.STARTING)
-                worker.execute { guarded { updateRouting() } }
+                onWorker(startId) { guarded { updateRouting() } }
             }
 
             // Always-on VPN start (AOSP android17-release Vpn.startAlwaysOnVpn:
@@ -211,10 +227,12 @@ class RouterVpnService : VpnService() {
                     log("Always-on VPN: starting routing.")
                     goForeground()
                     if (router == null) setPhase(RoutingState.Phase.STARTING)
-                    worker.execute { guarded { startRouting() } }
-                } else if (router == null) {
-                    log("Always-on VPN: routing is off in TV Router, so it stays off.")
-                    stopSelf(startId)
+                    onWorker(startId) { guarded { startRouting() } }
+                } else {
+                    if (router == null) log("Always-on VPN: routing is off in TV Router, so it stays off.")
+                    // On the worker: a stop that is still running there leaves
+                    // ending the service to this newer request.
+                    onWorker(startId) { if (router == null) stopSelfClean() }
                     return START_NOT_STICKY
                 }
             }
@@ -224,7 +242,7 @@ class RouterVpnService : VpnService() {
                 intent?.getStringExtra(EXTRA_REASON)?.let { log("$it: restarting routing.") }
                 goForeground()
                 if (router == null) setPhase(RoutingState.Phase.STARTING)
-                worker.execute { guarded { startRouting() } }
+                onWorker(startId) { guarded { startRouting() } }
             }
         }
         // Restart after the process is killed so routed apps aren't left
@@ -318,6 +336,17 @@ class RouterVpnService : VpnService() {
             setPhase(RoutingState.Phase.ON)
             return
         }
+        try {
+            // Before any tunnel: a check, or a service still stopping, may be using the same keys.
+            if (KeyGate.keys.close(this, KEYS_WAIT_MS)) log("Stopped the check that was running: routing uses the same keys.")
+            setPhase(RoutingState.Phase.STARTING) // a service that was stopping has set it to off
+            startRouter()
+        } finally {
+            if (router == null) KeyGate.keys.open(this)
+        }
+    }
+
+    private fun startRouter() {
         val cm = getSystemService(ConnectivityManager::class.java)
         val r = Tvroute.newRouter(
             object : Logger {
@@ -337,13 +366,23 @@ class RouterVpnService : VpnService() {
             }
         )
         tunnelStamps.clear()
-        if (applyRoutes(r, running = false) != Outcome.ROUTING) {
+        val outcome = try {
+            applyRoutes(r, running = false)
+        } catch (e: Exception) {
+            // Nothing else knows r: its tunnels would run on, and the next
+            // start would use the same keys a second time.
+            r.stop()
+            tunnelStamps.clear()
+            throw e
+        }
+        if (outcome != Outcome.ROUTING) {
             r.stop()
             tunnelStamps.clear()
             setPhase(RoutingState.Phase.OFF)
             stopSelfClean()
             return
         }
+        router = r
         RoutingState.setRouter(r)
         setPhase(RoutingState.Phase.ON)
         // Exit-IP log (golib/tvroute/exitlog.go): each country's public IP
@@ -356,7 +395,7 @@ class RouterVpnService : VpnService() {
         }
         // Ad blocking loads after routing is already up (≈0.8 s on the TV),
         // and a failure only turns blocking off.
-        worker.execute {
+        runOnWorker {
             if (router === r && !Blocking.apply(this, r)) {
                 notice(getString(R.string.notice_blocking_failed))
                 // Fail open for apps on the normal connection: take them out
@@ -378,7 +417,8 @@ class RouterVpnService : VpnService() {
 
     /** Route change while routing: keeps the router and its tunnels, swaps the interface. */
     private fun updateRouting() {
-        val r = router ?: return startRouting()
+        // Off by now: turned off after this change was asked for, so it stays off.
+        val r = router ?: return if (AutoStart.isWanted(this)) startRouting() else shutdown()
         when (applyRoutes(r, running = true)) {
             Outcome.ROUTING -> {
                 // Newly routed apps get their saved blocking level (a UID map change).
@@ -551,15 +591,12 @@ class RouterVpnService : VpnService() {
             if (!running) notice(getString(R.string.notice_vpn_not_allowed))
             return Outcome.FAILED
         }
-        val fd = pfd.detachFd() // establish(): use detachFd() for native use; Go now owns it
         try {
-            if (running) r.replaceTUN(fd.toLong()) else r.start(fd.toLong())
+            // Go works on its own duplicate, so each side closes one descriptor.
+            pfd.use { if (running) r.replaceTUN(it.fd.toLong()) else r.start(it.fd.toLong()) }
         } catch (e: Exception) {
             log("Router failed to take the VPN interface: ${e.message}")
             if (!running) notice(getString(R.string.notice_start_failed))
-            try {
-                android.os.ParcelFileDescriptor.adoptFd(fd).close()
-            } catch (_: Exception) {}
             return Outcome.FAILED
         }
         RoutingState.setApps(blockedNow, privacyNow, homeNow)
@@ -801,6 +838,7 @@ class RouterVpnService : VpnService() {
     }
 
     private fun stopRouting() {
+        val r = router ?: return
         listTicks.removeCallbacks(listTick)
         listTicks.removeCallbacks(strictTick)
         unbindGuard()
@@ -813,21 +851,32 @@ class RouterVpnService : VpnService() {
         localKey = null
         directKey = null
         networkLp = null
-        router?.stop()
+        r.stop()
+        router = null
         tunnelStamps.clear()
-        RoutingState.stopped()
+        RoutingState.stopped(r)
+        KeyGate.keys.open(this)
     }
 
+    /**
+     * Ends the service unless it was started again meanwhile: that request is
+     * next on the worker, or on its way, and needs the service to live and to
+     * stay in the foreground. Worker thread.
+     */
     private fun stopSelfClean() {
         synchronized(notificationLock) {
+            if (!stopSelfResult(startIdNow)) return
             foreground = false
             stopForeground(STOP_FOREGROUND_REMOVE)
         }
-        stopSelf()
     }
 
     private fun shutdown() {
         stopRouting()
+        // Again: a start that was still running when this was asked for has
+        // set it since, and routing would come back by itself.
+        AutoStart.setWanted(this, false)
+        if (RoutingState.router == null) setPhase(RoutingState.Phase.OFF)
         log("Routing is off. Routed apps now use your normal connection.")
         stopSelfClean()
     }

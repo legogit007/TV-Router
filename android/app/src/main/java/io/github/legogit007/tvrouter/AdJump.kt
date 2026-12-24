@@ -121,17 +121,21 @@ class AdJumpService : NotificationListenerService() {
         private var notAd = -1L // a real short video found by an undone jump
         private var tries = 0
 
+        /** One object, so that a new segment ends the steps of the last one. */
+        private val step = Runnable { jump() }
+
         override fun onMetadataChanged(md: MediaMetadata?) {
             if (md == null || !AdJump.activeFor(this@AdJumpService, c.packageName)) return
             val dur = md.getLong(MediaMetadata.METADATA_KEY_DURATION)
             if (dur !in AdJump.AD_MIN_MS..AdJump.AD_MAX_MS || dur == notAd) return
             val now = SystemClock.uptimeMillis()
             if (dur == segment && now - segmentAt < dur + 5_000) return // same segment, metadata repeats
+            main.removeCallbacks(step)
+            countSkipped() // one ad followed another before the last step looked
             segment = dur
             segmentAt = now
-            tries = 0
             reportAdBreak(dur)
-            main.postDelayed(::jump, 300)
+            main.postDelayed(step, 300)
         }
 
         /**
@@ -148,6 +152,15 @@ class AdJumpService : NotificationListenerService() {
             }
         }
 
+        /** The segment is over: it was skipped if a seek was asked for. */
+        private fun countSkipped() {
+            if (tries > 0) {
+                AdJump.jumped.incrementAndGet()
+                RoutingState.log("Ad jump: skipped a ${segment / 1000} s YouTube ad.")
+            }
+            tries = 0
+        }
+
         private fun jump() {
             val dur = c.metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: -1
             val st = c.playbackState
@@ -155,30 +168,30 @@ class AdJumpService : NotificationListenerService() {
             // no actions, seen at every ad-to-video switch) or has another
             // length. Never seek again then: it would land in the video.
             if (dur != segment || st == null || st.actions == 0L) {
-                if (tries > 0) {
-                    AdJump.jumped.incrementAndGet()
-                    RoutingState.log("Ad jump: skipped a ${segment / 1000} s YouTube ad.")
-                }
+                countSkipped()
                 return
             }
             if (tries > 0 && st.state == PlaybackState.STATE_PAUSED) {
                 c.transportControls.seekTo(0)
                 c.transportControls.play()
                 notAd = dur
+                tries = 0
                 AdJump.undone.incrementAndGet()
                 RoutingState.log("Ad jump: a ${dur / 1000} s video wasn't an ad; it plays from the start.")
                 return
             }
             if (tries >= 3) {
                 RoutingState.log("Ad jump: YouTube didn't move past a ${dur / 1000} s segment.")
+                tries = 0
                 return
             }
             tries++
             c.transportControls.seekTo(dur)
-            main.postDelayed(::jump, 1_200)
+            main.postDelayed(step, 1_200)
         }
 
         override fun onSessionDestroyed() {
+            main.removeCallbacks(step)
             watched.entries.removeAll { it.value === this }
         }
     }

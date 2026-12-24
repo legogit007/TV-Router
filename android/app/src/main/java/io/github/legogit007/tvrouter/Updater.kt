@@ -218,7 +218,7 @@ object Updater {
     fun checkIfDue(ctx: Context, done: (() -> Unit)? = null): Boolean {
         val s = settings(ctx)
         val now = System.currentTimeMillis()
-        if (!dailyEnabled(ctx) || now - (s[KEY_OK] ?: 0L) < DAY_MS || now - (s[KEY_TRY] ?: 0L) < RETRY_MS) return false
+        if (!dailyEnabled(ctx) || !elapsed(now, s[KEY_OK] ?: 0L, DAY_MS) || !elapsed(now, s[KEY_TRY] ?: 0L, RETRY_MS)) return false
         return checkNow(ctx, done)
     }
 

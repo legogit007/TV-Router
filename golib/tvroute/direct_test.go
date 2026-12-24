@@ -466,3 +466,56 @@ func TestRelayUDPIdleCountsBothWays(t *testing.T) {
 		}
 	})
 }
+
+// The first DNS server is dead: lookups move on to the next one, as Android's
+// own resolver does for apps outside the VPN, and stay there.
+func TestDirectExitUsesTheNextDNSServer(t *testing.T) {
+	tcpDNS, udpDNS := startLabServers(t, "home", "dns2")
+	lab := &directLab{to: map[string]string{
+		"udp 203.0.113.53:53": silentPeer(t),
+		"udp 203.0.113.54:53": udpDNS,
+		"tcp 203.0.113.54:53": tcpDNS, // nothing takes TCP on the first
+	}}
+	r := NewRouter(nil, ownerAll(10001))
+	defer r.Stop()
+	if err := r.setDirect([]netip.Addr{netip4("203.0.113.53"), netip4("203.0.113.54")}, false, labOpts(lab)); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetUidMap("10001=" + DirectExit); err != nil {
+		t.Fatal(err)
+	}
+	apps := startRouter(t, r)
+	ask := func(wait time.Duration) (string, error) {
+		c, err := apps.DialUDP(nil, &net.UDPAddr{IP: net.ParseIP(DNSIPv4), Port: 53})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = c.Close() }()
+		_ = c.SetDeadline(time.Now().Add(wait))
+		if _, err := c.Write([]byte("q1 lookup")); err != nil {
+			t.Fatal(err)
+		}
+		b := make([]byte, 100)
+		n, err := c.Read(b)
+		return string(b[:n]), err
+	}
+	// Android's resolver waits 5 s for an answer before it asks again.
+	if got, err := ask(4 * time.Second); err != nil || got != "dns2:q1 lookup" {
+		t.Fatalf("first lookup: %q, %v", got, err)
+	}
+	time.Sleep(dnsGiveUp) // by then the first server counts as dead
+	began := time.Now()
+	if got, err := ask(4 * time.Second); err != nil || got != "dns2:q1 lookup" {
+		t.Fatalf("second lookup: %q, %v", got, err)
+	}
+	if d := time.Since(began); d > 500*time.Millisecond {
+		t.Errorf("second lookup took %v: the dead server is still asked first", d)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	c, err := apps.DialContext(ctx, "tcp4", DNSIPv4+":53")
+	if err != nil {
+		t.Fatalf("over TCP: %v", err)
+	}
+	_ = c.Close()
+}

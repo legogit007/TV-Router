@@ -14,8 +14,8 @@ package tvroute
 //
 // What the direct exit opens:
 //   - public (global unicast, non-private) addresses, on any port;
-//   - DNS (port 53): the VPN DNS address goes to the normal network's
-//     first DNS server, and DNS sent straight to one of those servers is
+//   - DNS (port 53): the VPN DNS address goes to the normal network's DNS
+//     servers (directdns.go), and DNS sent straight to one of those servers is
 //     allowed even when it is a home-network address. Android 17's local
 //     network protection exempts port 53 to the device's DNS server
 //     (developer.android.com/privacy-and-security/local-network-permission).
@@ -314,7 +314,7 @@ type directNet struct {
 	ep     *directLink
 	pipe   *pipeTUN
 	opts   directOpts
-	dns    atomic.Pointer[[]netip.Addr]
+	dns    atomic.Pointer[dnsServers]
 	ctx    context.Context // cancelled by close: ends dials, the pumps and waits for the queue
 	cancel context.CancelFunc
 	pumps  sync.WaitGroup // the two packet pumps
@@ -378,7 +378,7 @@ func newDirectNet(p *pipeTUN, dns []netip.Addr, opts directOpts, logf func(strin
 	return d, nil
 }
 
-func (d *directNet) setDNS(dns []netip.Addr) { d.dns.Store(&dns) }
+func (d *directNet) setDNS(dns []netip.Addr) { d.dns.Store(newDNSServers(dns)) }
 
 // toStack hands packets the router sent into the exit to the stack.
 func (d *directNet) toStack() {
@@ -430,7 +430,7 @@ func (d *directNet) dest(addr tcpip.Address, port uint16) (netip.AddrPort, bool)
 		return netip.AddrPort{}, false
 	}
 	a = a.Unmap()
-	servers := *d.dns.Load()
+	servers := d.dns.Load().addrs
 	switch {
 	case a == directDNS4 && port == 53:
 		return netip.AddrPortFrom(servers[0], d.opts.dnsPort), true
@@ -499,9 +499,15 @@ func (d *directNet) onTCP(req *tcp.ForwarderRequest) {
 		defer d.release()
 		// The app's SYN is answered only once the server accepted, so a
 		// refused or unreachable server looks the same to the app.
-		ctx, cancel := context.WithTimeout(d.ctx, directDialWait)
-		out, err := d.opts.dial(ctx, "tcp", dst.String())
-		cancel()
+		var out net.Conn
+		var err error
+		if s := d.dns.Load(); isVPNDNS(id) && len(s.addrs) > 1 {
+			out, err = d.dialDNS(s)
+		} else {
+			ctx, cancel := context.WithTimeout(d.ctx, directDialWait)
+			out, err = d.opts.dial(ctx, "tcp", dst.String())
+			cancel()
+		}
 		if err != nil {
 			d.dialError("tcp", dst, err)
 			d.opts.failed(protoTCP, id, err)
@@ -547,6 +553,9 @@ func (d *directNet) endChecks() {
 const maxDialErrorsLogged = 10
 
 func (d *directNet) dialError(network string, dst netip.AddrPort, err error) {
+	if errors.Is(err, proxyclient.ErrNoAddr) {
+		return // said once, when the tunnel started
+	}
 	if n := d.dialFailed.Add(1); n <= maxDialErrorsLogged && d.logf != nil && d.ctx.Err() == nil {
 		d.logf("[%s] %s %s failed %d/%d: %v", d.opts.name, network, dst, n, maxDialErrorsLogged, err)
 	}
@@ -609,6 +618,13 @@ func (d *directNet) onUDP(req *udp.ForwarderRequest) bool {
 	idle := directUDPIdle
 	if id.LocalPort == 53 {
 		idle = directDNSIdle
+	}
+	if s := d.dns.Load(); isVPNDNS(id) && len(s.addrs) > 1 {
+		go func() {
+			defer d.release()
+			d.relayDNS(in, s, idle)
+		}()
+		return true
 	}
 	go func() {
 		defer d.release()

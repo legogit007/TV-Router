@@ -57,6 +57,25 @@ how things work.
 ### Fixed
 - A fast download through the normal connection, in an app with no country, could
   slow to a crawl when the TV was busy.
+- A country whose server has a name, such as `nz.example.com`, stayed without
+  network if the TV was still offline when routing started. It now connects by
+  itself once the name can be looked up.
+- A connection an app left open but unused for five minutes, such as one waiting
+  for notifications, was cut. It now stays open for at least two hours.
+- An app without a country whose blocking is on had no internet when the first of
+  your network's DNS servers didn't answer. The next one is now asked.
+- Turning routing on or off no longer waits for a speed test, an exit IP check, a
+  location check or a list download to finish. Turning it on ends a running
+  speed test, exit IP check or location check.
+- Stopping a speed test, exit IP check or location check while data was coming in
+  could crash the app.
+- Turning routing off and quickly on again could leave it off, with "Routing
+  couldn't start". Turned on and quickly off, it could come back by itself after a
+  restart.
+- A site you allowed, or ad blocking you turned off, could be blocked again if
+  a list update finished at the same moment.
+- If the TV's clock was wrong when it last checked for updates or lists, the next
+  check could be put off for as long as the clock had been ahead.
 - Ad blocking now also checks a new connection that reuses the port of an earlier
   one to the same server. Before, it could skip the check.
 - Two spare configs sent to a country at the same moment are both kept. Before,
