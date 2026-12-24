@@ -52,6 +52,7 @@ type abConfig struct {
 	on     bool
 	block  *filter.List
 	allow  *filter.List
+	mine   *filter.List // sites blocked on the TV (SetBlockedSites)
 	doh    *filter.List
 	dohIPs map[netip.Addr]struct{} // bundled encrypted-DNS server addresses
 	// ads is the "Trackers and ads" list (ad-decision and ad-stitching servers,
@@ -263,9 +264,29 @@ func (c *abConfig) match(name string) bool {
 	if _, ok := c.doh.Match(name); ok {
 		return true
 	}
-	if _, ok := c.allow.Match(name); ok {
+	return !c.allowed(name) && c.listed(name)
+}
+
+// allowed reports a name you allowed. Between your own two lists the closer
+// name decides: with example.com allowed and ads.example.com blocked, the
+// second and everything under it stay blocked.
+func (c *abConfig) allowed(name string) bool {
+	a, ok := c.allow.Match(name)
+	if !ok {
 		return false
 	}
+	m, blocked := c.mine.Match(name)
+	return !blocked || len(a) >= len(m)
+}
+
+// listed reports a name on a list of what to block, for this app's level.
+func (c *abConfig) listed(name string) bool {
+	_, mine := c.mine.Match(name)
+	return mine || c.adListed(name)
+}
+
+// adListed is listed without the sites you block yourself.
+func (c *abConfig) adListed(name string) bool {
 	if _, ok := c.block.Match(name); ok {
 		return true
 	}
@@ -274,15 +295,10 @@ func (c *abConfig) match(name string) bool {
 }
 
 // dohOnly reports a name that is blocked only because it is an
-// encrypted-DNS server (so its addresses are worth learning).
+// encrypted-DNS server (so its addresses are worth learning), or by you too:
+// blocking a site yourself must not open the server's addresses.
 func (c *abConfig) dohOnly(name string) bool {
-	if !c.on {
-		return false
-	}
-	if _, ok := c.block.Match(name); ok {
-		return false
-	}
-	if _, ok := c.extra.Match(name); ok {
+	if !c.on || c.adListed(name) {
 		return false
 	}
 	_, ok := c.doh.Match(name)
@@ -352,7 +368,8 @@ func (r *Router) LoadBlocklists(blockPath, allowPath, dohPath string) (err error
 	for _, ip := range ips {
 		c.dohIPs[ip] = struct{}{}
 	}
-	c.ads = r.ab.cfg.Load().ads // the "Trackers and ads" list survives a reload
+	old := r.ab.cfg.Load()
+	c.ads, c.mine = old.ads, old.mine // the "Trackers and ads" list and your own sites survive a reload
 	r.ab.cfg.Store(finish(c))
 	r.ab.loadMs.Store(time.Since(t0).Milliseconds())
 	r.ab.n.Store(int64(c.block.Len()))
@@ -493,15 +510,12 @@ func (a *adblock) judgeAnswer(c *abConfig, msg []byte, uid int) (answerVerdict, 
 		a.mu.Unlock()
 		return ansDrop, resp
 	}
-	if _, allowed := c.allow.Match(resp.Q.Name); allowed {
+	if c.allowed(resp.Q.Name) {
 		a.conns.looked(uid, resp.Q.Name, resp.Addrs)
 		return ansDeliver, resp
 	}
-	if _, blocked := c.block.Match(resp.Q.Name); blocked {
+	if c.listed(resp.Q.Name) {
 		return ansDrop, resp // the app was answered locally already
-	}
-	if _, blocked := c.extra.Match(resp.Q.Name); blocked {
-		return ansDrop, resp
 	}
 	if slices.ContainsFunc(resp.CNAMEs, c.match) {
 		a.app(uid).cname.Add(1)

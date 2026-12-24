@@ -39,7 +39,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -66,9 +68,11 @@ internal fun RightPane(
     appsList: LazyListState,
     landOn: UiApp?,
     from: Dest?,
+    fromSite: Boolean,
     onOpen: (Dest) -> Unit,
     onAdded: (String) -> Unit,
     onRemoved: (String) -> Unit,
+    onBack: () -> Unit,
     onGoTo: (Dest) -> Unit,
     onLanding: (Landing) -> Unit
 ) {
@@ -78,6 +82,7 @@ internal fun RightPane(
 
     // The level below this pane that Back came from, as it was on the way in.
     val backFrom = remember { from }
+    val landOnSite = remember { fromSite } && state.blockingOn
     SideEffect { onLanding(first) }
 
     // The focused row's explanation, shown in the pane's info strip. RightPane
@@ -101,13 +106,15 @@ internal fun RightPane(
     // the pane on each new line; each log row reads its own line. Derived
     // state is only computed while something reads it.
     val logCount by rememberLive(log) { it.size.coerceAtMost(60) }
-    // Routing pane's allowed sites: the list as it was when the pane opened,
-    // plus any allowed since, so a site you turn off keeps its row (and the
+    // Routing pane's allowed and blocked sites: each list as it was when the pane
+    // opened, plus any added since, so a site you turn off keeps its row (and the
     // focus on it) until you leave the pane (Navigation on TV: "always have
     // an item in focus"). RightPane is keyed by destination, so each visit
     // starts afresh; state.loaded re-reads it once the first load arrives.
     val allowedAtEntry = remember(state.loaded) { state.allowed }
     val allowedRows = allowedAtEntry + (state.allowed - allowedAtEntry.toSet())
+    val blockedAtEntry = remember(state.loaded) { state.blockedSites }
+    val blockedRows = blockedAtEntry + (state.blockedSites - blockedAtEntry.toSet())
 
     when (dest) {
         Dest.GetStarted -> {
@@ -210,9 +217,8 @@ internal fun RightPane(
                     },
                     trailingContent = { Switch(checked = state.blockingOn, onCheckedChange = null) },
                     // Entering the pane lands on the first control rather than skipping past it.
-                    modifier = Modifier.switchRow(
-                        state.blockingOn
-                    ).landing(first).info(info, stringResource(R.string.blocking_explainer))
+                    modifier = (if (landOnSite) Modifier else Modifier.landing(first))
+                        .switchRow(state.blockingOn).info(info, stringResource(R.string.blocking_explainer))
                 )
             }
             item {
@@ -246,6 +252,23 @@ internal fun RightPane(
                         state.autoListsOn && state.blockingOn
                     ).info(info, stringResource(R.string.auto_lists_info))
                 )
+            }
+            if (state.blockingOn) {
+                item(key = "update lists") {
+                    ListItem(
+                        selected = false,
+                        onClick = actions::updateLists,
+                        headlineContent = { Text(stringResource(R.string.update_lists)) },
+                        supportingContent = when {
+                            state.listsChecking -> ({ Text(stringResource(R.string.lists_checking)) })
+                            state.listsResult.isNotEmpty() -> ({ Text(state.listsResult) })
+                            else -> null
+                        },
+                        // Said aloud when it changes: the answer comes seconds after the press.
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                            .info(info, stringResource(R.string.update_lists_info))
+                    )
+                }
             }
             item {
                 // Same list-item + trailing switch pattern as blocking (Lists guide:
@@ -323,8 +346,34 @@ internal fun RightPane(
                     )
                 }
             }
-            // Sites you allowed (Blocking.setAllowed), each with its switch, so
+            // Sites you block yourself, on top of the lists, then those you allowed
+            // (Blocking.setSite), each with its switch, so
             // one can be blocked again. Shown while blocking is on.
+            if (state.blockingOn) {
+                item { SectionHeader(stringResource(R.string.my_blocked_header)) }
+                item(key = "block a site") {
+                    ListItem(
+                        selected = false,
+                        onClick = { actions.addBlockedSite(true) },
+                        headlineContent = { Text(stringResource(R.string.block_site)) },
+                        leadingContent = { RowIcon(R.drawable.ic_add) },
+                        modifier = (if (landOnSite) Modifier.landing(first) else Modifier)
+                            .info(info, stringResource(R.string.block_site_info))
+                    )
+                }
+                items(blockedRows, key = { "block:$it" }) { name ->
+                    val on = name in state.blockedSites
+                    ListItem(
+                        selected = on,
+                        colors = stateRowColors(),
+                        onClick = { actions.setBlocked(name, !on) },
+                        headlineContent = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        supportingContent = if (on) null else ({ Text(stringResource(R.string.my_blocked_off)) }),
+                        trailingContent = { Switch(checked = on, onCheckedChange = null) },
+                        modifier = Modifier.switchRow(on).info(info, stringResource(R.string.my_blocked_info))
+                    )
+                }
+            }
             if (state.blockingOn && allowedRows.isNotEmpty()) {
                 item { SectionHeader(stringResource(R.string.allowed_sites_header)) }
                 items(allowedRows, key = { "allow:$it" }) { name ->
@@ -406,13 +455,19 @@ internal fun RightPane(
             // Scrolled down to the chosen country, the route and its explanation are
             // out of sight: the info strip says why it isn't connected.
             val scrolled by remember { derivedStateOf { first.list.firstVisibleItemIndex > 0 } }
-            val why = if (scrolled && route.lineStyle() == LineStyle.BROKEN) routeHelp(app, route, dnsDown) else null
+            val why = if (scrolled &&
+                route.lineStyle() == LineStyle.BROKEN
+            ) {
+                routeHelp(app, route, dnsDown, app.country in state.countries)
+            } else {
+                null
+            }
             PaneList(list, first, app.label, info, why ?: stringResource(R.string.app_about)) {
                 item(key = "route") {
                     val filtered = state.routingOn && state.blockingOn && (app.country != null || app.filteredHome)
                     val blocked by rememberLive(stats, app.pkg) { it.blockedByPkg[app.pkg] ?: 0L }
                     val count = if (filtered) blocked.coerceAtMost(Int.MAX_VALUE.toLong()).toInt() else 0
-                    AppRoute(app, route, dnsDown, aim, count) { reveal.progress(0) }
+                    AppRoute(app, route, dnsDown, app.country in state.countries, aim, count) { reveal.progress(0) }
                 }
                 if (privacyBlock) {
                     item(key = "access") {
@@ -540,7 +595,7 @@ internal fun RightPane(
                     if (app.blockLevel != 0 && recent.isNotEmpty()) {
                         item { SectionHeader(stringResource(R.string.blocked_recently_header)) }
                         items(recent, key = { "blk:" + it.name }) { site ->
-                            val parent = allowedParent(site.name, state.allowed)
+                            val parent = allowedParent(site.name, state.allowed, state.blockedSites)
                             val exact = site.name in state.allowed
                             ListItem(
                                 selected = exact || parent != null,
@@ -644,7 +699,8 @@ internal fun RightPane(
             }
             val users = state.apps.groupBy { it.country }
             val (used, unused) = state.countries.partition { it in users }
-            val firstCountry = (used + unused).firstOrNull()
+            // Back from a country lands on its row; the first one otherwise.
+            val firstCountry = (backFrom as? Dest.Country)?.country?.takeIf { it in state.countries } ?: (used + unused).firstOrNull()
             for ((title, group) in listOf(R.string.countries_in_use to used, R.string.countries_not_used to unused)) {
                 if (group.isEmpty()) continue
                 item(key = title) { SectionHeader(stringResource(title)) }
@@ -654,7 +710,9 @@ internal fun RightPane(
                         users[cc].orEmpty(),
                         state,
                         stats,
-                        if (cc == firstCountry) Modifier.landing(first) else Modifier
+                        onClick = { onOpen(Dest.Country(cc)) },
+                        (if (cc == firstCountry) Modifier.landing(first) else Modifier)
+                            .info(info, stringResource(R.string.country_open_info))
                     )
                 }
             }
@@ -746,6 +804,12 @@ internal fun RightPane(
             }
         }
 
+        is Dest.Country -> CountryPane(dest.country, state, stats, first, list, info, backFrom, onOpen)
+
+        is Dest.Config -> ConfigPane(dest, state, actions, first, list, info, backFrom, onOpen, onGoTo)
+
+        is Dest.RemoveConfig -> RemoveConfigPane(dest, state, actions, first, list, onBack, onGoTo)
+
         Dest.Privacy -> PrivacyPane(state, stats, actions, first, list, info)
 
         Dest.Permissions -> PermissionsPane(state, first, list, info)
@@ -832,12 +896,9 @@ internal fun RightPane(
     }
 }
 
-/**
- * One country: its code, name, the apps using it and its status. Status only,
- * nothing to press: a status row (see Readable).
- */
+/** One country: its code, name, the apps using it and its status. Opens its configs. */
 @Composable
-private fun CountryRow(cc: String, apps: List<UiApp>, state: UiState, stats: () -> LiveStats, modifier: Modifier) {
+private fun CountryRow(cc: String, apps: List<UiApp>, state: UiState, stats: () -> LiveStats, onClick: () -> Unit, modifier: Modifier) {
     // Shown: whether a handshake is still awaited (not its age),
     // whether the server stopped answering, and the download speed
     // from 1 kbit/s, as formatted text.
@@ -886,11 +947,12 @@ private fun CountryRow(cc: String, apps: List<UiApp>, state: UiState, stats: () 
         withSpares
     }
     val status = state.speedResults[cc]?.let { stringResource(R.string.country_last_test, withPskNote, it) } ?: withPskNote
-    // Status only, nothing to press: a status row (see Readable),
-    // not a button that does nothing.
-    Readable(modifier) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val focusedRow = LocalContentColor.current == MaterialTheme.colorScheme.inverseOnSurface
+    var focusedRow by remember { mutableStateOf(false) }
+    ListItem(
+        selected = false,
+        onClick = onClick,
+        headlineContent = { Text(countryName(cc)) },
+        leadingContent = {
             val chip = when {
                 focusedRow -> LocalContentColor.current
                 down || failed -> MaterialTheme.colorScheme.error
@@ -898,21 +960,17 @@ private fun CountryRow(cc: String, apps: List<UiApp>, state: UiState, stats: () 
                 else -> MaterialTheme.colorScheme.onSurfaceVariant
             }
             CountryChip(cc, chip, focusedRow)
+        },
+        supportingContent = {
             Column {
-                Text(
-                    countryName(cc),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (focusedRow) Color.Unspecified else MaterialTheme.colorScheme.onSurface
-                )
                 if (apps.isNotEmpty()) {
                     Text(
                         stringResource(R.string.country_used_by, apps.joinToString(", ") { it.label }),
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
-                // Red, with words, when the server doesn't answer (Color on
-                // TV: "Avoid relying solely on color"); Readable gives a
-                // focused row inverseOnSurface, where the plain colour stays.
+                // Red, with words, when the server doesn't answer; a focused row
+                // is light, where the plain colour stays.
                 Text(
                     status,
                     style = MaterialTheme.typography.bodyMedium,
@@ -946,8 +1004,9 @@ private fun CountryRow(cc: String, apps: List<UiApp>, state: UiState, stats: () 
                 }
                 if (state.locationOn) state.locations[cc]?.let { LocationLines(it, focusedRow) }
             }
-        }
-    }
+        },
+        modifier = modifier.onFocusChanged { focusedRow = it.isFocused }
+    )
 }
 
 /** An app in Your apps: what it's doing on the left, its route and where it goes on the right. */
@@ -1008,16 +1067,24 @@ private fun AppRow(app: UiApp, state: UiState, stats: () -> LiveStats, progress:
 
 /** An app's route at the top of its pane. A focus stop only with a screen reader on, as [PaneText] is. */
 @Composable
-private fun AppRoute(app: UiApp, route: RouteState, dnsDown: Boolean, aim: Aim?, trackersBlocked: Int, progress: () -> Float) {
+private fun AppRoute(
+    app: UiApp,
+    route: RouteState,
+    dnsDown: Boolean,
+    hasConfig: Boolean,
+    aim: Aim?,
+    trackersBlocked: Int,
+    progress: () -> Float
+) {
     if (LocalScreenReader.current) {
         Readable {
             val focused = LocalContentColor.current == MaterialTheme.colorScheme.inverseOnSurface
             // Always the real route here: it's read as a fact, not seen next to the choice.
-            RouteLineDetail(app, route, dnsDown, null, trackersBlocked, focused, progress)
+            RouteLineDetail(app, route, dnsDown, hasConfig, null, trackersBlocked, focused, progress)
         }
     } else {
         Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-            RouteLineDetail(app, route, dnsDown, aim, trackersBlocked, focused = false, progress)
+            RouteLineDetail(app, route, dnsDown, hasConfig, aim, trackersBlocked, focused = false, progress)
         }
     }
 }

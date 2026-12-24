@@ -16,7 +16,11 @@ package tvroute
 
 import (
 	"encoding/json"
+	"net/netip"
+	"strings"
 	"sync"
+
+	"golang.org/x/net/publicsuffix"
 
 	"github.com/legogit007/tv-router/golib/filter"
 )
@@ -124,6 +128,18 @@ func (r *Router) RecentBlockedJSON(uid int64) (out string) {
 // aren't a domain are skipped. Blocking stays as it was if anything fails.
 func (r *Router) SetAllowList(names string) (err error) {
 	defer recoverTo(&err)
+	return r.setNames("allow list", names, func(c *abConfig, l *filter.List) { c.allow = l })
+}
+
+// SetBlockedSites replaces the sites you block yourself, in the same form and
+// with the same effect at once as SetAllowList. They count for every app that
+// is filtered at all, and the block lists can be reloaded without them.
+func (r *Router) SetBlockedSites(names string) (err error) {
+	defer recoverTo(&err)
+	return r.setNames("your blocked sites", names, func(c *abConfig, l *filter.List) { c.mine = l })
+}
+
+func (r *Router) setNames(what, names string, set func(*abConfig, *filter.List)) error {
 	l, _, _, err := filter.ParseList(names)
 	if err != nil {
 		return err
@@ -133,10 +149,40 @@ func (r *Router) SetAllowList(names string) (err error) {
 	}
 	r.ab.cfgMu.Lock()
 	defer r.ab.cfgMu.Unlock()
-	old := r.ab.cfg.Load()
-	c := *old
-	c.allow = l
+	c := *r.ab.cfg.Load()
+	set(&c, l)
 	r.ab.cfg.Store(finish(&c))
-	r.logf("allow list: %d names", l.Len())
+	r.logf("%s: %d names", what, l.Len())
 	return nil
+}
+
+// SiteName is the site in what someone typed or pasted, such as
+// "https://www.Example.com/page", as the lists hold it ("www.example.com");
+// "" when there is none. A registry's ending, such as com or co.uk, is none: it
+// would block a whole country's or kind of sites. One company's, such as
+// github.io, is a site, though others have pages under it.
+func SiteName(text string) string {
+	s := strings.TrimSpace(text)
+	if _, rest, ok := strings.Cut(s, "://"); ok {
+		s = rest
+	}
+	if i := strings.IndexAny(s, "/?#"); i >= 0 {
+		s = s[:i]
+	}
+	if i := strings.LastIndexByte(s, '@'); i >= 0 {
+		s = s[i+1:]
+	}
+	s, _, _ = strings.Cut(s, ":")
+	s = strings.TrimPrefix(s, "*.")
+	n, ok := filter.Normalize(s)
+	if !ok || !strings.Contains(n, ".") {
+		return ""
+	}
+	if _, err := netip.ParseAddr(n); err == nil {
+		return "" // the lists hold names; an address is not looked up
+	}
+	if suffix, registry := publicsuffix.PublicSuffix(n); registry && suffix == n {
+		return ""
+	}
+	return n
 }

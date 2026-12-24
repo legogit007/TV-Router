@@ -68,6 +68,10 @@ cd "$BUILD_DIR/golib"
 GOBIN="$BUILD_DIR/bin" go install tool
 export PATH="$BUILD_DIR/bin:$PATH"
 
+# Encryption for 32-bit ARM, much faster than Go's own there.
+"$ROOT/scripts/speed-up-crypto.sh" . "$BUILD_DIR/crypto"
+go mod edit -replace "golang.org/x/crypto=$BUILD_DIR/crypto"
+
 # Only the ABIs the app ships (abiFilters in android/app/build.gradle.kts),
 # plus x86_64 with --emulator.
 # --build-id=none: Go asks the linker for a build ID only if a test link
@@ -76,7 +80,7 @@ export PATH="$BUILD_DIR/bin:$PATH"
 # section removed below, so the library has none on any host. -buildid=
 # leaves out Go's own build ID, which hashes in the C compiler's version
 # text, and that differs between the macOS and Linux NDKs.
-gomobile bind -target="$targets" -androidapi 29 -trimpath \
+gomobile bind -target="$targets" -androidapi 29 -trimpath -tags boringssl \
   -ldflags="-s -w -buildid= -extldflags=-Wl,--build-id=none" \
   -o "$BUILD_DIR/gomobile.aar" ./wgprobe ./tvroute ./phonesend
 
@@ -109,13 +113,20 @@ with zipfile.ZipFile(src) as zin, zipfile.ZipFile(dst, "w", zipfile.ZIP_STORED) 
         zout.writestr(zipfile.ZipInfo(entry.filename, date_time=(1980, 1, 1, 0, 0, 0)), data)
 PY
 
-# The folder gomobile recorded must be the fixed one. On macOS /tmp is a
+# The folders gomobile recorded must be the fixed ones. On macOS /tmp is a
 # link to /private/tmp, and the recorded name depends on how the shell
 # reached it.
 unzip -p "$BUILD_DIR/golib.aar" jni/arm64-v8a/libgojni.so > "$BUILD_DIR/libgojni.so"
-recorded=$(go version -m "$BUILD_DIR/libgojni.so" | sed -n 's/^[[:space:]]*=>[[:space:]]*\([^[:space:]]*\).*/\1/p')
-[ "$recorded" = "$BUILD_DIR/golib" ] ||
-  die "golib.aar records the build folder as '$recorded', not $BUILD_DIR/golib"
+recorded=$(go version -m "$BUILD_DIR/libgojni.so" | sed -n 's/^[[:space:]]*=>[[:space:]]*\([^[:space:]]*\).*/\1/p' | sort | tr '\n' ' ')
+[ "$recorded" = "$BUILD_DIR/crypto $BUILD_DIR/golib " ] ||
+  die "golib.aar records the build folders as '$recorded', not $BUILD_DIR/crypto and $BUILD_DIR/golib"
+
+# Nothing would fail if the fast encryption were left out, so look for it.
+"$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/$ndk_host/bin/llvm-readelf" --dynamic "$BUILD_DIR/aar/jni/armeabi-v7a/libgojni.so" > "$BUILD_DIR/needs.txt"
+grep -q 'e_chacha20poly1305.cc' "$BUILD_DIR/aar/jni/armeabi-v7a/libgojni.so" || die "The 32-bit library lacks BoringSSL's encryption"
+if grep -q 'libc++' "$BUILD_DIR/needs.txt"; then
+  die "The 32-bit library needs a C++ library the app doesn't have"
+fi
 
 mkdir -p "$ROOT/android/app/libs"
 cp "$BUILD_DIR/golib.aar" "$ROOT/android/app/libs/golib.aar"

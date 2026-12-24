@@ -223,11 +223,7 @@ func TestStopInMidDownload(t *testing.T) {
 		}
 		dial := p.tunnels["a"].dial
 		var downloads sync.WaitGroup
-		for range 4 {
-			downloads.Go(func() {
-				_, _, _, _ = download(p.ctx, dial, "http://10.0.0.1/down?bytes=16000000", 16000000, 5*time.Second)
-			})
-		}
+		downloads.Go(func() { measure(p.ctx, dial, "http://10.0.0.1/down?bytes=%d", 64_000_000, 5*time.Second) })
 		time.Sleep(time.Duration(40+i) * time.Millisecond)
 		p.StopAll()
 		downloads.Wait()

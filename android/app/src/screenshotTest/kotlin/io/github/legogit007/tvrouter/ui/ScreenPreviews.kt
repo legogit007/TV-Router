@@ -237,6 +237,28 @@ fun ImportHysteria2() {
 @Composable
 fun ProxycheckKey() = Screen(running().copy(editingKey = true))
 
+@PreviewTest
+@TvPreview
+@Composable
+fun Country() = Screen(running(), start = Dest.Country("NZ"))
+
+@PreviewTest
+@TvPreview
+@Composable
+fun CountrySpare() = Screen(running(), start = Dest.Config("NZ", 1))
+
+@PreviewTest
+@TvPreview
+@Composable
+fun CountryRemove() = Screen(running(), start = Dest.RemoveConfig("NZ", null))
+
+@PreviewTest
+@TvPreview
+@Composable
+fun BlockASite() = Screen(
+    running().copy(addingSite = true, siteError = "That isn’t a site’s name. It needs a dot, as in ads.example.com.")
+)
+
 @Composable
 private fun Screen(state: UiState, start: Dest? = null) = TvRouterTheme {
     RouterScreenContent(state, { sampleStats }, { sampleLog }, NoActions, start)
@@ -252,6 +274,15 @@ private fun running(): UiState {
         vpnAllowed = true,
         countries = listOf("NZ", "GB", "JP"),
         spares = mapOf("NZ" to 1),
+        configs = mapOf(
+            "NZ" to
+                CountryConfigs(
+                    1,
+                    listOf(UiConfig("wireguard", true, "192.0.2.10:51820"), UiConfig("hysteria2", false, "nz.example.net:443"))
+                ),
+            "GB" to CountryConfigs(1, listOf(UiConfig("amneziawg", false, "198.51.100.20:51820"))),
+            "JP" to CountryConfigs(1, listOf(UiConfig("wireguard", false, "203.0.113.30:51820")))
+        ),
         apps = listOf(
             UiApp("com.example.news", "News Player", icon, country = "GB", blocked = false),
             UiApp("com.example.sport", "Sport Live", icon, country = "NZ", blocked = false, blockLevel = 2),
@@ -330,6 +361,12 @@ private object NoActions : UiActions {
     override fun setBlockLevel(pkg: String, level: Int) = Unit
     override fun togglePause(pkg: String) = Unit
     override fun setAllowed(name: String, allow: Boolean) = Unit
+    override fun addBlockedSite(open: Boolean) = Unit
+    override fun blockSite(text: String) = Unit
+    override fun setBlocked(name: String, block: Boolean) = Unit
+    override fun updateLists() = Unit
+    override fun makeMain(country: String, index: Int, seen: Long) = Unit
+    override fun removeConfig(country: String, index: Int?, seen: Long) = Unit
     override fun toggleAdJump() = Unit
     override fun openNotificationAccess() = Unit
     override fun toggleFinder() = Unit

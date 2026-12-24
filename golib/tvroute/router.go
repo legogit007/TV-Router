@@ -101,6 +101,7 @@ type tunnel struct {
 	busy    atomic.Bool // a re-lookup or switch is running (spares.go)
 	// noAddr: a server's name couldn't be looked up yet (spares.go).
 	noAddr atomic.Bool
+	stalls stallCounts // stallwatch.go
 }
 
 // close shuts the exit down. Closing a WireGuard device closes its pipe.
@@ -588,10 +589,11 @@ func (r *Router) startWithDevice(dev tun.Device) error {
 	r.life, r.endLife = context.WithCancel(context.Background())
 	stop := r.stop
 	r.mu.Unlock()
-	r.wg.Add(3)
+	r.wg.Add(4)
 	go r.readHost(dev)
 	go r.gcFlows(stop)
 	go r.watchTunnels(stop)
+	go r.watchStalls(stop)
 	r.logf("routing started")
 	return nil
 }
@@ -914,6 +916,9 @@ func (r *Router) fromApps(b []byte) {
 		return
 	}
 	t.pushed.Add(1)
+	if wantsAnswer(p) {
+		t.stalls.asked.Add(1)
+	}
 	f.st.tx.Add(int64(len(b)))
 }
 
@@ -945,6 +950,7 @@ func ownerMayHaveChanged(f *flow, p pkt, now int64) bool {
 // fromTunnel handles one decrypted packet from tunnel t.
 func (r *Router) fromTunnel(t *tunnel, b []byte) {
 	defer func() { _ = recover() }()
+	t.stalls.heard.Add(1)
 	p, ok := parse(b)
 	if !ok {
 		r.noteUnreachable(t, b)
@@ -1120,6 +1126,12 @@ type TunnelStatus struct {
 	Kind            string `json:"kind"`          // ConfigKind of the config in use; "" for the direct exit
 	// DNSNotResponding: the proxy itself answers, but not the DNS server in its link.
 	DNSNotResponding bool `json:"dnsNotResponding"`
+	// Times apps waited for an answer while nothing came through the tunnel
+	// (stallwatch.go): how often, how often its server was silent too, and the
+	// longest of those.
+	Stalls         int64 `json:"stalls"`
+	StallsSilent   int64 `json:"stallsServerSilent"`
+	LongestStallMs int64 `json:"longestStallMs"`
 }
 
 // AppStatus is one routed app's byte counters in StatusJSON. The counters
@@ -1178,7 +1190,8 @@ func (r *Router) StatusJSON() (out string) {
 		hs, rx, tx := t.stats()
 		ts := TunnelStatus{t.country, hs, rx, tx, t.flows.Load(), t.dnsFlows.Load(), t.dropped.Load(), t.addr6.IsValid(),
 			t.pushed.Load(), t.inOK.Load(), t.inNoFlow.Load(), t.inFilter.Load(), t.notResponding.Load(),
-			t.confIdx + 1, max(len(t.confs), 1), t.kind(), t.proxy != nil && t.proxy.DNSDown()}
+			t.confIdx + 1, max(len(t.confs), 1), t.kind(), t.proxy != nil && t.proxy.DNSDown(),
+			t.stalls.all.Load(), t.stalls.silent.Load(), t.stalls.longestMs.Load()}
 		if !t.isCountry() && t.direct != nil {
 			s.Direct = &ts
 			s.DirectRefused = t.direct.refused.Load()
@@ -1286,6 +1299,21 @@ func ValidateStoredConfig(text string) (err error) {
 	defer recoverTo(&err)
 	_, err = parseConfig(text, true)
 	return err
+}
+
+// ConfigServer is the server a config connects to, as written in it
+// ("host:port"; the first one of a config with several). It holds no key
+// material or passwords, and errors don't either.
+func ConfigServer(text string) (server string, err error) {
+	defer recoverTo(&err)
+	c, err := parseConfig(text, true)
+	if err != nil {
+		return "", err
+	}
+	if c.link != nil {
+		return c.link.Server(), nil
+	}
+	return c.wg.Peers[0].Endpoint, nil
 }
 
 // ConfigHasPSK reports whether every peer in the config carries a non-zero

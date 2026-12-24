@@ -107,7 +107,9 @@ func TestTraffic(t *testing.T) {
 			conf, port := wgtest.Conf(t, "203.0.113.10", c.server, c.iface, c.peer)
 			relay := wgtest.NewRelay(t, port)
 			dev, cfg, web := connect(t, strings.Replace(conf, "127.0.0.1:"+port, "127.0.0.1:"+relay.Port, 1))
-			if _, plain := dev.(*device.Device); plain == c.amnezia {
+			if _, plain := dev.(interface {
+				LookupPeer(device.NoisePublicKey) *device.Peer
+			}); plain == c.amnezia {
 				t.Errorf("runs on %T", dev)
 			}
 			if got := string(fetch(t, web, "/")); got != "203.0.113.10" {

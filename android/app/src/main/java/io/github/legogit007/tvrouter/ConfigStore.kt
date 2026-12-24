@@ -5,8 +5,8 @@ import android.content.pm.PackageManager
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
-import io.github.legogit007.tvrouter.ui.ConfigCount
-import io.github.legogit007.tvrouter.ui.countConfigs
+import io.github.legogit007.tvrouter.ui.CountryConfigs
+import io.github.legogit007.tvrouter.ui.UiConfig
 import java.io.File
 import java.io.RandomAccessFile
 import java.security.KeyStore
@@ -31,7 +31,8 @@ import javax.crypto.spec.GCMParameterSpec
  * Spare configs (golib/tvroute/spares.go): up to [MAX_SPARES] more
  * per country, in files/store/<CC>.<n>.enc for n = 2… in the order added,
  * bound to "<CC>.<n>" the same way. The router moves a country's apps to the
- * next one when its server stops answering.
+ * next one when its server stops answering. A config that moves to another
+ * slot is encrypted again for that slot ([ConfigSlots] makes the move safe).
  */
 class ConfigStore(private val context: Context) {
 
@@ -43,8 +44,8 @@ class ConfigStore(private val context: Context) {
         private const val TAG_BITS = 128
         private val COUNTRY = Regex("^[A-Z]{2}$")
 
-        /** Country → (stamp when checked, [configs]); shared because stores are made per call. */
-        private val countCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, ConfigCount>>()
+        /** Country → its [configs] when last read; shared because stores are made per call. */
+        private val configCache = java.util.concurrent.ConcurrentHashMap<String, CountryConfigs>()
 
         /**
          * One lock for every store, as they are made per call: imports from adb,
@@ -99,64 +100,122 @@ class ConfigStore(private val context: Context) {
         }
     }
 
-    /** Countries with a main config. Spare files (<CC>.<n>.enc) aren't countries. */
-    fun countries(): List<String> = storeDir.listFiles { f -> f.name.endsWith(".enc") }
-        ?.map { it.name.removeSuffix(".enc") }
-        ?.filter(::isCountry)
-        ?.sorted()
-        .orEmpty()
+    private val slots = ConfigSlots(storeDir)
 
-    private fun file(name: String) = File(storeDir, "$name.enc")
+    /** Runs [block] with the files to itself, after finishing a change a power cut interrupted. */
+    private fun <T> locked(block: () -> T): T = synchronized(lock) {
+        slots.settle()
+        block()
+    }
 
-    /** Slot names of [cc]'s spares ("UK.2", "UK.3", …) in the order they were added. */
-    private fun spareNames(cc: String): List<String> = (2..MAX_SPARES + 1).map { "$cc.$it" }.filter { file(it).isFile }
+    /** Countries with a main config. */
+    fun countries(): List<String> = locked { slots.countries() }
 
-    fun put(country: String, confText: String) = synchronized(lock) { write(checkCountry(country), confText) }
+    fun put(country: String, confText: String) = locked { write(checkCountry(country), 1, confText) }
 
     /**
      * Adds [confText] as a spare for [country], after the ones it has.
      * Throws when the country has no main config or already has [MAX_SPARES].
      */
-    fun addSpare(country: String, confText: String) = synchronized(lock) {
+    fun addSpare(country: String, confText: String) = locked {
         val cc = checkCountry(country)
-        require(file(cc).isFile) { "$cc has no config yet; import it first" }
-        val used = spareNames(cc)
-        require(used.size < MAX_SPARES) { "$cc already has $MAX_SPARES spare configs" }
-        // Spares are only ever removed all together, so slots 2… have no gaps
-        // and the next one keeps the order added.
-        write("$cc.${used.size + 2}", confText)
+        val used = slots.of(cc).size
+        require(used > 0) { "$cc has no config yet; import it first" }
+        require(used <= MAX_SPARES) { "$cc already has $MAX_SPARES spare configs" }
+        write(cc, used + 1, confText)
     }
 
-    private fun write(name: String, confText: String) {
+    /** Leaves [country] with exactly [confTexts], main config first (a restored backup). */
+    fun replaceAll(country: String, confTexts: List<String>) = locked {
+        val cc = checkCountry(country)
+        slots.change(cc, confTexts.size, confTexts.withIndex().associate { (i, text) -> i + 1 to encrypt(cc, i + 1, text) })
+    }
+
+    /** Makes config [index] of [seen] (0 is the main one) the main config; the others keep their order after it. */
+    fun makeMain(country: String, index: Int, seen: Long) = rearrange(country, seen) { listOf(it[index]) + (it - it[index]) }
+
+    /**
+     * Removes config [index] of [seen]; without the main config the first
+     * spare takes its place, and without any the country is gone.
+     */
+    fun remove(country: String, index: Int, seen: Long) = rearrange(country, seen) { it - it[index] }
+
+    /** Removes [country] with all its configs, as they were in [seen]. */
+    fun removeAll(country: String, seen: Long) = rearrange(country, seen) { emptyList() }
+
+    /**
+     * Puts [country]'s slots in the order [order] gives, and removes those it
+     * leaves out. [seen] is the stamp of the configs the choice was made from:
+     * if they have changed since (over adb, say), a place in the list may mean
+     * another config by now, so nothing is done. A config that stays where it is
+     * isn't read, so one that can't be read can still be removed.
+     */
+    private fun rearrange(country: String, seen: Long, order: (List<Int>) -> List<Int>) = locked {
+        val cc = checkCountry(country)
+        check(stamp(cc) == seen) { "the configs have changed; try again" }
+        val next = order(slots.of(cc))
+        val moved = next.withIndex().filter { (i, from) -> from != i + 1 }
+        slots.change(
+            cc,
+            next.size,
+            moved.associate { (i, from) ->
+                // Each is encrypted for its place, so one that can't be read can't move.
+                val conf = runCatching {
+                    read(cc, from)
+                }.getOrElse {
+                    val name = if (from == 1) "the main config" else "spare ${from - 1}"
+                    throw IllegalStateException("$name can't be read; remove it first", it)
+                }
+                i + 1 to encrypt(cc, i + 1, conf)
+            }
+        )
+    }
+
+    private fun encrypt(cc: String, slot: Int, confText: String): ByteArray {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
-        cipher.updateAAD(name.toByteArray(Charsets.UTF_8))
+        cipher.updateAAD(ConfigSlots.name(cc, slot).toByteArray(Charsets.UTF_8))
         val iv = cipher.iv
         check(iv.size == IV_LEN) { "unexpected IV length" }
-        val ct = cipher.doFinal(confText.toByteArray(Charsets.UTF_8))
-        val tmp = File(storeDir, "$name.enc.tmp")
+        return byteArrayOf(VERSION) + iv + cipher.doFinal(confText.toByteArray(Charsets.UTF_8))
+    }
+
+    private fun write(cc: String, slot: Int, confText: String) {
+        val to = slots.file(cc, slot)
+        val tmp = File(storeDir, "${to.name}.tmp")
         try {
             tmp.outputStream().use {
-                it.write(byteArrayOf(VERSION))
-                it.write(iv)
-                it.write(ct)
+                it.write(encrypt(cc, slot, confText))
                 it.fd.sync()
             }
-            check(tmp.renameTo(file(name))) { "could not save $name" }
+            check(tmp.renameTo(to)) { "could not save ${to.name}" }
         } finally {
             tmp.delete() // no-op after a successful rename
         }
     }
 
-    fun get(country: String): String = read(checkCountry(country))
+    fun get(country: String): String = locked { read(checkCountry(country), 1) }
 
     /** [country]'s spare configs, in the order to try them. */
-    fun spares(country: String): List<String> = spareNames(checkCountry(country)).map(::read)
+    fun spares(country: String): List<String> = locked {
+        val cc = checkCountry(country)
+        slots.of(cc).drop(1).map { read(cc, it) }
+    }
 
-    fun spareCount(country: String): Int = spareNames(checkCountry(country)).size
+    /** A country's configs as they are at one moment, main one first, with the [stamp] they had; a failure is one that can't be read. */
+    class Loaded(val stamp: Long, val configs: List<Result<String>>)
 
-    private fun read(name: String): String {
-        val b = file(name).readBytes()
+    /** All of [country]'s configs, read together, so one never shows up in two places. */
+    fun load(country: String): Loaded = locked {
+        val cc = checkCountry(country)
+        Loaded(stamp(cc), slots.of(cc).map { runCatching { read(cc, it) } })
+    }
+
+    fun spareCount(country: String): Int = locked { (slots.of(checkCountry(country)).size - 1).coerceAtLeast(0) }
+
+    private fun read(cc: String, slot: Int): String {
+        val b = slots.file(cc, slot).readBytes()
+        val name = ConfigSlots.name(cc, slot)
         require(b.size > 1 + IV_LEN && b[0] == VERSION) { "$name: unknown file format" }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(TAG_BITS, b, 1, IV_LEN))
@@ -165,54 +224,50 @@ class ConfigStore(private val context: Context) {
     }
 
     /** Removes [country]'s main config and its spares; true if the main config was there. */
-    fun delete(country: String): Boolean = synchronized(lock) {
+    fun delete(country: String): Boolean = locked {
         val cc = checkCountry(country)
-        deleteSpares(cc)
-        file(cc).delete()
+        slots.of(cc).isNotEmpty().also { slots.change(cc, 0, emptyMap()) }
     }
 
     /** Removes [country]'s spares; returns how many there were. */
-    fun deleteSpares(country: String): Int = synchronized(lock) { spareNames(checkCountry(country)).count { file(it).delete() } }
-
-    /**
-     * Changes whenever the country's main config is (re)imported or a spare
-     * is added or removed; 0 if there is no main config.
-     */
-    fun stamp(country: String): Long {
+    fun deleteSpares(country: String): Int = locked {
         val cc = checkCountry(country)
-        val main = file(cc).lastModified()
-        if (main == 0L) return 0L
-        val spares = spareNames(cc)
-        return spares.fold(main * 31 + spares.size) { acc, n -> acc * 31 + n.hashCode() * 7 + file(n).lastModified() }
+        val spares = spareCount(cc)
+        if (spares > 0) slots.change(cc, 1, emptyMap())
+        spares
     }
 
     /**
-     * [country]'s configs (main and spares) by kind, and how many carry a
-     * preshared key. A config that can't be read or parsed counts as a
-     * WireGuard one without. Cached per [stamp] so the list doesn't decrypt
+     * Changes whenever the country's main config is (re)imported or a spare
+     * is added, moved or removed; 0 if there is no main config.
+     */
+    fun stamp(country: String): Long = locked {
+        val cc = checkCountry(country)
+        slots.of(cc).fold(0L) { acc, slot -> acc * 31 + slot * 7 + slots.file(cc, slot).lastModified() }
+    }
+
+    /**
+     * What the screen says about [country]'s configs, main one first: kind,
+     * server and preshared key, no key material. One that can't be read or
+     * parsed has no kind. Remembered per [stamp], so the list doesn't decrypt
      * every config each time it loads.
      */
-    fun configs(country: String): ConfigCount {
+    fun configs(country: String): CountryConfigs = locked {
         val cc = checkCountry(country)
         val stamp = stamp(cc)
-        if (stamp == 0L) return ConfigCount()
-        countCache[cc]?.let { if (it.first == stamp) return it.second }
-        val names = listOf(cc) + spareNames(cc)
+        configCache[cc]?.takeIf { it.stamp == stamp }?.let { return@locked it }
         var failed = false
-        val count = countConfigs(
-            names.map { n ->
-                try {
-                    val text = read(n)
-                    tvroute.Tvroute.configKind(text) to tvroute.Tvroute.configHasPSK(text)
-                } catch (_: Exception) {
-                    failed = true
-                    "" to false
-                }
+        val list = slots.of(cc).map { slot ->
+            try {
+                val text = read(cc, slot)
+                UiConfig(tvroute.Tvroute.configKind(text), tvroute.Tvroute.configHasPSK(text), tvroute.Tvroute.configServer(text))
+            } catch (_: Exception) {
+                failed = true
+                UiConfig()
             }
-        )
-        // A Keystore hiccup shows as no key for now, but isn't remembered.
-        if (!failed) countCache[cc] = stamp to count
-        return count
+        }
+        // A Keystore hiccup shows as unreadable for now, but isn't remembered.
+        CountryConfigs(stamp, list).also { if (!failed) configCache[cc] = it }
     }
 
     /**

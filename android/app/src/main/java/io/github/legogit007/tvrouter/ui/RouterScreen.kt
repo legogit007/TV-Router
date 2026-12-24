@@ -95,6 +95,13 @@ internal sealed interface Dest {
     data class App(val pkg: String) : Dest
     data object Add : Dest
     data object Countries : Dest
+    data class Country(val country: String) : Dest
+
+    /** One of a country's configs; 0 is the main one. */
+    data class Config(val country: String, val index: Int) : Dest
+
+    /** The question before config [index], or ([index] null) the whole country, is removed. */
+    data class RemoveConfig(val country: String, val index: Int?) : Dest
     data object Privacy : Dest
     data object Permissions : Dest
     data object Diagnostics : Dest
@@ -106,8 +113,19 @@ internal sealed interface Dest {
 /** Where Back goes from a destination in the panel; null from a rail row's own pane. */
 private fun Dest.parent(): Dest? = when (this) {
     is Dest.App, Dest.Add -> Dest.Apps
+    is Dest.Country -> Dest.Countries
+    is Dest.Config -> Dest.Country(country)
+    is Dest.RemoveConfig -> if (index == null) Dest.Country(country) else Dest.Config(country, index)
     is Dest.Licences, Dest.HowItWorks -> Dest.Diagnostics
     is Dest.LicenceText -> list
+    else -> null
+}
+
+/** The country a destination is about, if it is about one. */
+private fun Dest.country(): String? = when (this) {
+    is Dest.Country -> country
+    is Dest.Config -> country
+    is Dest.RemoveConfig -> country
     else -> null
 }
 
@@ -117,9 +135,9 @@ internal fun Dest.railParent(): Dest = parent()?.railParent() ?: this
 /**
  * Two-pane screen: a rail of destinations on the left, and on the right a
  * panel with the focused one's content. Up/down moves within a pane, right
- * enters the right pane, Back returns to the rail, Back again exits. Your apps
- * and Diagnostics have more levels: an app's own pane, Add an app, How it works
- * and the licences open in the same panel, and Back from there returns to the
+ * enters the right pane, Back returns to the rail, Back again exits. Your apps,
+ * Countries and Diagnostics have more levels: an app's own pane, Add an app, a
+ * country and its configs, How it works and the licences open in the same panel, and Back from there returns to the
  * row that opened them first.
  */
 @Composable
@@ -229,6 +247,9 @@ internal fun RouterScreenContent(state: UiState, stats: () -> LiveStats, log: ()
 
     /** The level below that Back just left, so its parent lands on the row that opened it. */
     var cameFrom by remember { mutableStateOf<Dest?>(null) }
+
+    /** The Block a site screen just closed, so Routing lands on the row that opened it. */
+    var fromSite by remember { mutableStateOf(false) }
     val reveal = rememberRouteReveal(state.loaded, state.phase)
 
     val countriesDone = state.countries.isNotEmpty()
@@ -363,11 +384,14 @@ internal fun RouterScreenContent(state: UiState, stats: () -> LiveStats, log: ()
     // runs; the rail's onEnter sends that to the row the panel belongs to. In
     // the panel, focus comes back to its first or chosen row, not the exact
     // one it left. Checked on the TV.
-    val phoneOpen = state.phone != null || state.editingKey
+    val phoneOpen = state.phone != null || state.editingKey || state.addingSite
     LaunchedEffect(windowFocused, phoneOpen) {
+        if (state.addingSite) fromSite = true
         if (!windowFocused || phoneOpen || !focusedOnce) return@LaunchedEffect
         withFrameNanos {}
         withFrameNanos {}
+        if (fromSite) landing?.reach()
+        fromSite = false
         restoreFocus()
     }
 
@@ -382,13 +406,16 @@ internal fun RouterScreenContent(state: UiState, stats: () -> LiveStats, log: ()
         }
     }
 
-    // The open app went away by itself (uninstalled, or its last config
-    // removed): back to Your apps, on the row that took its place.
-    val open = selected as? Dest.App
-    val orphaned = open != null && state.loaded && state.apps.none { it.pkg == open.pkg }
-    LaunchedEffect(orphaned) {
-        if (!orphaned) return@LaunchedEffect
-        if (lastRight) open(Dest.Apps, back = true) else selected = Dest.Apps
+    // The open app went away by itself (uninstalled), or the open country was
+    // removed: back to the list it was in, on the row that took its place.
+    val gone = when (val d = selected) {
+        is Dest.App -> Dest.Apps.takeIf { state.apps.none { it.pkg == d.pkg } }
+        else -> d.country()?.let { cc -> Dest.Countries.takeIf { cc !in state.countries } }
+    }.takeIf { state.loaded }
+    val orphaned = gone != null
+    LaunchedEffect(gone) {
+        if (gone == null) return@LaunchedEffect
+        if (lastRight) open(gone, back = true) else selected = gone
     }
     // When setup completes, Get started goes away; keep focus on screen.
     LaunchedEffect(showGetStarted) {
@@ -399,11 +426,11 @@ internal fun RouterScreenContent(state: UiState, stats: () -> LiveStats, log: ()
         }
     }
 
-    if (state.editingKey) {
-        BackHandler { actions.editProxycheckKey(false) }
+    if (state.editingKey || state.addingSite) {
+        BackHandler { if (state.addingSite) actions.addBlockedSite(false) else actions.editProxycheckKey(false) }
         // paneTitle: a screen reader announces the new screen by name as it
         // replaces the two panes; its title text never takes focus.
-        val title = stringResource(R.string.proxycheck_key)
+        val title = stringResource(if (state.addingSite) R.string.block_site else R.string.proxycheck_key)
         Surface(
             Modifier.fillMaxSize().semantics { paneTitle = title },
             colors = SurfaceDefaults.colors(
@@ -412,7 +439,7 @@ internal fun RouterScreenContent(state: UiState, stats: () -> LiveStats, log: ()
             )
         ) {
             Box(Modifier.fillMaxSize().padding(horizontal = 58.dp, vertical = 28.dp)) {
-                KeyScreen(state.proxycheckKeySet, actions)
+                if (state.addingSite) SiteScreen(state.siteError, actions) else KeyScreen(state.proxycheckKeySet, actions)
             }
         }
         return
@@ -616,6 +643,7 @@ internal fun RouterScreenContent(state: UiState, stats: () -> LiveStats, log: ()
                                                     ?: state.apps.lastOrNull()
                                             },
                                             from = cameFrom,
+                                            fromSite = fromSite,
                                             // Licences opens once its files are read; not if you've left the pane by then.
                                             onOpen = { if (it !is Dest.Licences || rightHasFocus) open(it) },
                                             onAdded = { pkg ->
@@ -634,6 +662,7 @@ internal fun RouterScreenContent(state: UiState, stats: () -> LiveStats, log: ()
                                                 if (next == null) lastAppIndex = -1
                                                 actions.removeApp(pkg)
                                             },
+                                            onBack = { dest.parent()?.let { open(it, back = true) } },
                                             onGoTo = { pendingEnter = it },
                                             onLanding = { landing = it }
                                         )

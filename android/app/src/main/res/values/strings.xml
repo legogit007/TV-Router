@@ -31,6 +31,7 @@
     <string name="route_not_responding">Not responding</string>
     <string name="route_privacy">Blocked for privacy</string>
     <string name="route_help_no_network">Blocked: %1$s couldn’t connect. Turn routing off and on to try again, or choose another country. Normal connection uses your real location.</string>
+    <string name="route_help_no_config">Blocked: %1$s has no config on this TV. Add one under Countries, or choose another connection. Normal connection uses your real location.</string>
     <string name="route_help_not_responding">No network: %1$s’s server doesn’t answer. Wait for it, or choose another country.</string>
     <string name="route_help_dns_not_responding">No network: the DNS server in %1$s’s proxy link doesn’t answer, but the proxy does. Check the link’s dns address, or choose another country.</string>
     <string name="route_help_privacy">Blocked by strict mode, so it has no network: this app may use location or nearby devices. Remove that access, or turn strict mode off in Privacy check.</string>
@@ -62,6 +63,7 @@
     <string name="notice_routes_without_config">None of the countries your apps use has a config on this TV. Add one under Countries.</string>
     <string name="notice_apps_not_installed">None of the apps with a country or blocking are installed any more, so routing didn’t start.</string>
     <string name="notice_countries_failed">Couldn’t connect: %1$s. Apps set to use this have no internet. Turn routing off and on to try again, or choose another country for them. Details are in Diagnostics.</string>
+    <string name="notice_countries_missing">No config on this TV: %1$s. Apps set to use this have no internet. Add a config under Countries, or choose another connection for them.</string>
     <string name="notice_start_failed">Routing couldn’t start. Details are in Diagnostics.</string>
     <string name="notice_vpn_not_allowed">Android didn’t allow the VPN. Select Routing again and choose OK when asked.</string>
     <string name="notice_update_failed">The change couldn’t be applied, so the previous routing stays in place. Details are in Diagnostics.</string>
@@ -103,6 +105,8 @@
     <string name="speed_test_hint">Routing must be off</string>
     <string name="speed_testing">Testing… one country at a time</string>
     <string name="speed_result">%1$.1f Mbit/s (%2$d ms)</string>
+    <!-- Follows the main config's result: "48.0 Mbit/s (30 ms), spare 1: 52.3 Mbit/s (28 ms)" -->
+    <string name="speed_spare">, spare %1$d: %2$s</string>
     <string name="speed_failed">failed (details in Diagnostics)</string>
 
     <!-- Privacy check -->
@@ -205,11 +209,21 @@
     <string name="adjump_access_cmd" translatable="false">adb shell cmd notification allow_listener io.github.legogit007.tvrouter/io.github.legogit007.tvrouter.AdJumpService</string>
     <!-- Signed list updates over adb (Blocking.installUpdate) -->
     <string name="notice_lists_updated">Ad and tracker lists updated: %1$s. Blocking uses them now.</string>
-    <string name="notice_lists_downloaded">Ad and tracker lists downloaded: %1$s. Blocking uses them from now on.</string>
     <string name="auto_lists">Update lists automatically</string>
     <string name="auto_lists_checked">Last checked %1$s</string>
     <string name="auto_lists_waiting">Checks once a day while routing is on</string>
-    <string name="auto_lists_info">Downloads HaGeZi’s ad and tracker lists from jsDelivr (cdn.jsdelivr.net) once a day while routing is on, over your normal connection, and uses them when they’re newer. jsDelivr sees your TV’s address. Each list must pass the same checks as an update sent from a computer. TV Router’s own lists still come only from a computer.</string>
+    <string name="auto_lists_info">Checks for newer ad and tracker lists once a day while routing is on, over your normal connection: HaGeZi’s from jsDelivr (cdn.jsdelivr.net) and TV Router’s own from GitHub. Both see your TV’s address. A list is used only if it passes its checks.</string>
+    <string name="update_lists">Update lists now</string>
+    <string name="update_lists_info">Checks once for newer lists, in the same places, over your normal connection.</string>
+    <string name="lists_checking">Checking…</string>
+    <string name="lists_newest">All lists are the newest</string>
+    <string name="lists_name_hagezi">HaGeZi’s lists</string>
+    <string name="lists_name_own">TV Router’s own lists</string>
+    <string name="lists_part_updated">%1$s: updated</string>
+    <string name="lists_part_newest">%1$s: already the newest</string>
+    <string name="lists_part_failed">%1$s: couldn’t check (%2$s)</string>
+    <string name="lists_check_failed">Couldn’t check the lists: %1$s</string>
+    <string name="lists_no_answer">no answer from the server</string>
     <string name="notice_lists_rejected">List update not used: %1$s. The lists in use are unchanged.</string>
     <string name="blocking_lists">Lists: HaGeZi %1$s (%2$s) · TV Router’s own %3$s (%4$s)</string>
     <string name="lists_builtin">built in</string>
@@ -249,6 +263,33 @@
     <string name="countries_not_used">Not used</string>
     <string name="country_used_by">Used by %1$s</string>
     <string name="tools">Tools</string>
+    <!-- One country's configs: Countries › a country -->
+    <string name="country_open_info">Select to see its configs, choose the main one, or remove it.</string>
+    <string name="country_about">Apps connect through the main config. If its server stops answering, TV Router moves them to the spares, in this order.</string>
+    <string name="country_configs">Configs</string>
+    <string name="config_main">Main config</string>
+    <string name="config_spare">Spare %1$d</string>
+    <string name="config_title">%1$s: %2$s</string>
+    <string name="config_in_use">%1$s · in use now</string>
+    <string name="config_unreadable">This config can’t be read. If that doesn’t change, remove it and send it again.</string>
+    <string name="config_main_info">Select to remove it.</string>
+    <string name="config_spare_info">Select to make it the main config, or remove it.</string>
+    <string name="config_make_main">Make this the main config</string>
+    <string name="config_make_main_info">The main config it replaces becomes the first spare. If the country is in use, its apps reconnect.</string>
+    <string name="config_remove">Remove this config</string>
+    <string name="country_remove">Remove country</string>
+    <string name="country_remove_info">Deletes all of this country’s configs from the TV.</string>
+    <string name="remove_title">Remove %1$s?</string>
+    <string name="remove_main_text">The first spare becomes the main config. The removed config is deleted from this TV; to use it again, you send it again.</string>
+    <string name="remove_spare_text">The config is deleted from this TV. To use it again, you send it again.</string>
+    <plurals name="remove_country_text">
+        <item quantity="one">Its config is deleted from this TV. To use it again, you send it again.</item>
+        <item quantity="other">Its %1$d configs are deleted from this TV. To use them again, you send them again.</item>
+    </plurals>
+    <string name="remove_country_apps">These apps use it: %1$s. While routing is on they stay blocked, until you choose another connection for them.</string>
+    <string name="remove_cancel">Cancel</string>
+    <string name="remove_confirm">Remove</string>
+    <string name="configs_failed">%1$s wasn’t changed: %2$s</string>
     <string name="countries_howto_title">Add a country from a computer</string>
     <string name="countries_howto">Save a WireGuard config or a proxy link as a file named with the two-letter country code (for example IN.conf), and run this on your computer:</string>
     <!-- A shell command: the "-" characters must stay plain hyphens. -->
@@ -428,10 +469,19 @@
     <string name="blocked_site_allowed">Allowed for every app</string>
     <string name="blocked_site_allowed_with">Allowed with %1$s</string>
     <string name="blocked_site_info">Turn on to stop blocking this site, and the sites under it, for every app. If an app won’t play or sign in, allowing what was blocked just before can fix it. Turn it off again here or on the Routing pane.</string>
+    <string name="my_blocked_header">My blocked sites</string>
+    <string name="block_site">Block a site</string>
+    <string name="block_site_info">Blocks a site the lists don’t, for every app with blocking on.</string>
+    <string name="block_site_screen">Type the site’s name, for example ads.example.com. That site and every site under it are blocked for all apps with blocking on, so a short name blocks more.</string>
+    <string name="block_site_invalid">That isn’t a site’s name. It needs a dot, as in ads.example.com, and only letters, digits, hyphens and dots. A whole ending, such as com or co.uk, can’t be blocked.</string>
+    <string name="block_site_confirm">Block it</string>
+    <string name="block_site_cancel">Cancel</string>
+    <string name="my_blocked_off">No longer blocked by you</string>
+    <string name="my_blocked_info">Blocked for every app with blocking on, with the sites under it. Turn off to leave it to the lists again.</string>
     <string name="allowed_sites_header">Allowed sites</string>
-    <string name="allowed_site_off">Blocked again</string>
-    <string name="allowed_site_info">Never blocked, for any app, with the sites under it. Turn off to block it again. Servers that apps use to get around the filter stay blocked.</string>
-    <string name="allow_failed">Couldn’t change the allowed sites: %1$s</string>
+    <string name="allowed_site_off">No longer allowed</string>
+    <string name="allowed_site_info">Never blocked, for any app, with the sites under it. Turn off to leave it to the lists again. Servers that apps use to get around the filter stay blocked.</string>
+    <string name="sites_failed">Couldn’t change your sites: %1$s</string>
     <string name="remove_info">Takes the app off TV Router’s list. The app itself stays installed.</string>
     <string name="show_all_apps_info">Also lists system apps and apps made for phones. VPN apps and TV Router itself are never listed.</string>
     <string name="backup_phone">Back up with phone</string>
@@ -466,7 +516,7 @@
     <string name="restore_failed_partly">Couldn’t restore everything: %1$s. Check your countries and apps.</string>
     <string name="restore_not_done">Not restored. Nothing changed.</string>
     <string name="phone_send_info">Shows a QR code. Open it on a phone on the same Wi-Fi and send a WireGuard or AmneziaWG config, or a Shadowsocks, SOCKS5 or Hysteria 2 link. Nothing is saved until you choose Import on the TV.</string>
-    <string name="speed_test_info">Downloads 10 MB through each country, one at a time. The result shows under the country.</string>
+    <string name="speed_test_info">Downloads for up to 8 seconds, 100 MB at most, through each connection and its spares, one at a time. Shows the speed and, in brackets, the delay.</string>
     <string name="routing_status_info">Writes each country’s last handshake (a proxy’s last answer), traffic and dropped packets to the log below.</string>
     <string name="check_exit_ips_info">Connects to each country on its own and writes the address websites see, and how long it took, to the log below.</string>
     <string name="privacy_location_info">With Location on, apps can find where the TV really is, whatever country they connect through. Select to change it.</string>

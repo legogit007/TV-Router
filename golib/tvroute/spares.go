@@ -55,15 +55,19 @@ var (
 )
 
 // AddSpare keeps confText as a spare config for country. Call it before
-// AddTunnel for that country, once per spare, in the order to try them.
+// AddTunnel for that country, once per spare, in the order to try them. "" is
+// one that can't be used: it is never tried, but those after it keep the number
+// the TV's screen shows for them.
 func (r *Router) AddSpare(country, confText string) (err error) {
 	defer recoverTo(&err)
 	country = strings.ToUpper(strings.TrimSpace(country))
 	if country == "" || country == DirectExit {
 		return fmt.Errorf("no spares for %q", country)
 	}
-	if _, err := parseConfig(confText, true); err != nil {
-		return fmt.Errorf("%s spare: %w", country, err)
+	if confText != "" {
+		if _, err := parseConfig(confText, true); err != nil {
+			return fmt.Errorf("%s spare: %w", country, err)
+		}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -294,6 +298,9 @@ func (r *Router) switchConfig(t *tunnel, again bool) {
 	quiet := again
 	for k := 1; k < n; k++ {
 		i := (t.confIdx + k) % n
+		if t.confs[i] == "" {
+			continue // AddSpare
+		}
 		if !r.stillIn(t) {
 			return
 		}

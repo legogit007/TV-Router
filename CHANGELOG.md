@@ -7,6 +7,32 @@ how things work.
 
 ## [Unreleased]
 
+### Added
+- Select a country under *Countries* to see its configs, make a spare the main
+  one, remove a config, or remove the country. Removing asks first, and names the
+  apps that use the country.
+- *Update lists now* on the Routing pane fetches newer ad and tracker lists when
+  you ask, and says what it found.
+- *Block a site* on the Routing pane blocks a site the lists don't, for every app
+  with blocking on. Backups include these sites.
+- TV Router's own lists can now be updated without a new version of the app. They
+  are signed, and used only if the signature is right.
+
+### Changed
+- Encryption on TVs that run 32-bit apps, such as the Google TV Streamer, is much
+  faster: 5.8 times on that TV for full-size packets, with WireGuard, AmneziaWG
+  and Shadowsocks. It uses BoringSSL's ChaCha20-Poly1305. How much faster your
+  connection gets depends on the VPN server and the distance to it.
+- The speed test now uses several connections for longer, tests spares too, and
+  shows the delay. It uses more data: up to 100 MB per config.
+- The phone page now says that a second config for a country can replace the main
+  one or be added as a spare, and when all four spares are taken.
+- Diagnostics over adb count the moments a tunnel stopped receiving.
+
+### Fixed
+- A backup's file name and the date shown before a restore use the TV's own date.
+  They could be a day off.
+
 ## [0.24.0] - 2026-12-24
 
 ### Added

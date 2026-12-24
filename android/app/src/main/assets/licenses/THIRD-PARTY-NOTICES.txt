@@ -10,6 +10,10 @@ golang.org/x/crypto, x/exp, x/net, x/sys,   BSD-3-Clause (The Go Authors)
   x/text, x/time, x/mobile
 filippo.io/age 1.4.0 (backup encryption)    BSD-3-Clause (The age Authors)
 filippo.io/hpke 0.4.0 (used by age)         BSD-3-Clause (The Go Authors)
+BoringSSL 0.20261208.0: ChaCha20-Poly1305   Apache-2.0 (The BoringSSL
+  for 32-bit ARM                              Authors, The OpenSSL Project
+                                              Authors); parts are in the
+                                              public domain
 WireGuard-go (golang.zx2c4.com/wireguard)   MIT (WireGuard LLC)
 amneziawg-go 3.1.20261221                   MIT (WireGuard LLC)
   (github.com/amnezia-vpn/amneziawg-go)

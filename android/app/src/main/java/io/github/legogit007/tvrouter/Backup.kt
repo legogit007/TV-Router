@@ -1,7 +1,11 @@
 package io.github.legogit007.tvrouter
 
 import android.content.Context
-import java.time.Instant
+import java.time.DateTimeException
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -39,6 +43,16 @@ object Backup {
         val allowed: Int
     )
 
+    /** When a backup was made, with the TV's offset: the Go side names the file after its day. */
+    fun stamp(at: OffsetDateTime): String = DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(at.truncatedTo(ChronoUnit.SECONDS))
+
+    /** The day [created] was in [zone]; older backups are stamped in UTC. */
+    fun madeOn(created: String, zone: ZoneId = ZoneId.systemDefault()): String = try {
+        OffsetDateTime.parse(created).atZoneSameInstant(zone).toLocalDate().toString()
+    } catch (_: DateTimeException) {
+        created.take(10)
+    }
+
     fun parseSummary(json: String): Summary {
         val o = JSONObject(json)
         val c = o.getJSONObject("countries")
@@ -72,13 +86,14 @@ object Backup {
         }
         require(countries.length() > 0) { "There's nothing to back up yet: add a country first." }
         val routes = RouteStore(ctx)
+        val sites = Blocking.sites(ctx)
         val (levels, home) = Blocking.levelsForBackup(ctx).let { (l, h) ->
             l.entries.take(MAX_LEVELS).associate { it.toPair() } to h.entries.take(MAX_LEVELS).associate { it.toPair() }
         }
         return JSONObject()
             .put("format", phonesend.Phonesend.BackupFormat)
             .put("version", phonesend.Phonesend.BackupVersion)
-            .put("created", Instant.now().toString())
+            .put("created", stamp(OffsetDateTime.now()))
             .put("appVersion", BuildConfig.VERSION_NAME)
             .put("countries", countries)
             .put("apps", JSONArray(routes.added()))
@@ -99,7 +114,9 @@ object Backup {
             )
             .put("blockLevels", JSONObject(levels as Map<*, *>))
             .put("homeLevels", JSONObject(home as Map<*, *>))
-            .put("allowed", JSONArray(Blocking.allowed(ctx).takeLast(MAX_ALLOWED)))
+            .put("allowed", JSONArray(sites.allowed.takeLast(MAX_ALLOWED)))
+            // Left out when empty: a TV Router that doesn't know it can still restore the backup.
+            .apply { if (sites.blocked.isNotEmpty()) put("blocked", JSONArray(sites.blocked.takeLast(MAX_ALLOWED))) }
             .toString()
     }
 
@@ -144,7 +161,7 @@ object Backup {
     /** Checks every config, app and site name before anything changes. */
     private fun check(json: String) {
         val o = JSONObject(json)
-        val names = listOf("apps", "allowed").flatMap { k ->
+        val names = listOf("apps", "allowed", "blocked").flatMap { k ->
             o.optJSONArray(k)?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty()
         }
         require(names.all { NAME.matches(it) }) { "the backup has a name TV Router doesn't accept" }
@@ -163,9 +180,7 @@ object Backup {
         // New configs first, then the countries the backup doesn't have.
         val store = ConfigStore(ctx)
         for ((cc, list) in configs) {
-            store.put(cc, list.first())
-            store.deleteSpares(cc)
-            list.drop(1).forEach { store.addSpare(cc, it) }
+            store.replaceAll(cc, list)
         }
         for (cc in store.countries() - configs.keys) store.delete(cc)
 
@@ -177,7 +192,7 @@ object Backup {
             r?.keys()?.asSequence()?.associateWith { r.getString(it) }.orEmpty()
         )
         Blocking.restoreLevels(ctx, ints("blockLevels"), ints("homeLevels"))
-        Blocking.replaceAllowed(ctx, strings("allowed"))
+        Blocking.replaceSites(ctx, strings("allowed"), strings("blocked"))
 
         val s = o.optJSONObject("settings") ?: JSONObject()
         fun has(k: String) = s.has(k)

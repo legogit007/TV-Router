@@ -80,7 +80,8 @@ type Events interface {
 	// address), so the TV can say the phone is connected.
 	Opened(fromIP string)
 	// Countries returns the country codes already on the TV, comma-separated,
-	// so the phone page can say which ones a file would replace.
+	// with a "+" after one that has all the spares it can hold ("UK,NZ+"), so
+	// the phone page can say what the TV will offer for a file.
 	Countries() string
 	// Log reports a line for the in-app log. Never contains config text.
 	Log(line string)
@@ -131,15 +132,15 @@ type Receiver struct {
 
 	// Backup sessions (backup.go).
 	backup     bool
-	pass       string         // the passphrase of the backup request the TV is asking about
-	files      map[int][]byte // encrypted backups, by offer number
+	pass       string             // the passphrase of the backup request the TV is asking about
+	files      map[int]backupFile // encrypted backups, by offer number
 	downloads  int
 	wrong      int  // wrong restore passphrases
 	decrypting bool // a restore is being decrypted
 }
 
 func NewReceiver(ev Events) *Receiver {
-	return &Receiver{ev: ev, answers: map[int]answer{}, opened: map[string]bool{}, files: map[int][]byte{}}
+	return &Receiver{ev: ev, answers: map[int]answer{}, opened: map[string]bool{}, files: map[int]backupFile{}}
 }
 
 func recoverTo(err *error) {
@@ -426,7 +427,7 @@ func (r *Receiver) knownCountries() string {
 	}()
 	var out []string
 	for c := range strings.SplitSeq(raw, ",") {
-		if c = strings.TrimSpace(c); country.MatchString(c) && len(out) < 300 {
+		if c = strings.TrimSpace(c); country.MatchString(strings.TrimSuffix(c, "+")) && len(out) < 300 {
 			out = append(out, c)
 		}
 	}

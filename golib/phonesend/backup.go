@@ -90,6 +90,7 @@ type Backup struct {
 	Levels    map[string]int      `json:"blockLevels"`
 	Home      map[string]int      `json:"homeLevels"`
 	Allowed   []string            `json:"allowed"`
+	Blocked   []string            `json:"blocked,omitempty"` // left out while empty, so that an older TV Router can restore it
 }
 
 // BackupSummary is shown on the TV before a restore. No key material.
@@ -107,6 +108,7 @@ type BackupSummary struct {
 var backupFields = map[string]bool{
 	"format": true, "version": true, "created": true, "appVersion": true, "countries": true, "apps": true,
 	"routes": true, "settings": true, "blockLevels": true, "homeLevels": true, "allowed": true,
+	"blocked": true,
 }
 
 // Settings a backup may carry (Backup.kt writes the same names).
@@ -158,7 +160,7 @@ func checkBackup(payload []byte) (*Backup, *BackupSummary, error) {
 		return nil, nil, formError("This backup was made by a newer TV Router. Update TV Router on the TV first.")
 	}
 	if len(b.Countries) == 0 || len(b.Countries) > 300 || len(b.Apps) > 500 || len(b.Routes) > 500 ||
-		len(b.Allowed) > 5000 || len(b.Levels) > 1000 || len(b.Home) > 1000 || len(b.Created) > 40 || len(b.AppVer) > 40 {
+		len(b.Allowed) > 5000 || len(b.Blocked) > 5000 || len(b.Levels) > 1000 || len(b.Home) > 1000 || len(b.Created) > 40 || len(b.AppVer) > 40 {
 		return nil, nil, formError("This backup has nothing to restore, or more than TV Router keeps.")
 	}
 	sum := &BackupSummary{Created: b.Created, AppVer: b.AppVer, Countries: map[string]int{}, SOCKS5: []string{}}
@@ -212,9 +214,9 @@ func checkBackup(payload []byte) (*Backup, *BackupSummary, error) {
 			}
 		}
 	}
-	for _, s := range b.Allowed {
+	for _, s := range slices.Concat(b.Allowed, b.Blocked) {
 		if len(s) > 253 || !siteName.MatchString(s) {
-			return nil, nil, formError("The backup has an allowed site name TV Router doesn't accept.")
+			return nil, nil, formError("The backup has a site name TV Router doesn't accept.")
 		}
 	}
 	sum.Apps, sum.Routes, sum.Allowed = len(b.Apps), len(b.Routes), len(b.Allowed)
@@ -340,6 +342,12 @@ func (r *Receiver) SealBackup(payloadJSON string) (err error) {
 		return errors.New("no backup was asked for")
 	}
 	file, err := sealBackup([]byte(payloadJSON), pass)
+	var made struct {
+		Created string `json:"created"`
+	}
+	if err == nil {
+		err = json.Unmarshal([]byte(payloadJSON), &made)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.open != n {
@@ -350,9 +358,25 @@ func (r *Receiver) SealBackup(payloadJSON string) (err error) {
 		r.answers[n] = answer{StateFailed, "The TV couldn't make the backup."}
 		return err
 	}
-	r.files[n] = file
+	r.files[n] = backupFile{backupName(made.Created), file}
 	r.answers[n] = answer{StateReady, ""}
 	return nil
+}
+
+// backupFile is an encrypted backup and the name the phone saves it under.
+type backupFile struct {
+	name string
+	data []byte
+}
+
+// backupName names a backup after the day in its own time stamp, which the
+// app writes in the TV's time zone: Go has no local time zone on Android.
+func backupName(created string) string {
+	t, err := time.Parse(time.RFC3339, created)
+	if err != nil {
+		return "tv-router-backup.age"
+	}
+	return "tv-router-backup-" + t.Format(time.DateOnly) + ".age"
 }
 
 func sealBackup(payload []byte, pass string) ([]byte, error) {
@@ -503,10 +527,10 @@ func (r *Receiver) download(w http.ResponseWriter, req *http.Request) {
 	h := w.Header()
 	setPageHeaders(h)
 	h.Set("Content-Type", "application/octet-stream")
-	h.Set("Content-Disposition", `attachment; filename="tv-router-backup-`+time.Now().Format("2006-01-02")+`.age"`)
-	h.Set("Content-Length", strconv.Itoa(len(file)))
+	h.Set("Content-Disposition", `attachment; filename="`+file.name+`"`)
+	h.Set("Content-Length", strconv.Itoa(len(file.data)))
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(file)
+	_, _ = w.Write(file.data)
 	r.logf("The phone downloaded the encrypted backup.")
 }
 

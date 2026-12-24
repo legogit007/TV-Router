@@ -243,6 +243,12 @@ class MainActivity : ComponentActivity() {
         override fun setBlockLevel(pkg: String, level: Int) = vm.setBlockLevel(pkg, level)
         override fun togglePause(pkg: String) = vm.togglePause(pkg)
         override fun setAllowed(name: String, allow: Boolean) = vm.setAllowed(name, allow)
+        override fun addBlockedSite(open: Boolean) = vm.addBlockedSite(open)
+        override fun blockSite(text: String) = vm.blockSite(text)
+        override fun setBlocked(name: String, block: Boolean) = vm.setBlocked(name, block)
+        override fun updateLists() = vm.updateLists()
+        override fun makeMain(country: String, index: Int, seen: Long) = vm.makeMain(country, index, seen)
+        override fun removeConfig(country: String, index: Int?, seen: Long) = vm.removeConfig(country, index, seen)
         override fun toggleAdJump() = vm.toggleAdJump()
 
         /**
