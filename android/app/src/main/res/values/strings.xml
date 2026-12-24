@@ -365,6 +365,7 @@
     <string name="licence_apache">Apache License, version 2.0</string>
     <string name="licence_lists">HaGeZi’s DNS blocklists</string>
     <string name="how_it_works">How it works</string>
+    <string name="how_it_works_hint">What routing covers, and what services can still see</string>
     <string name="log_header">Log</string>
     <string name="app_stats">↓ %1$s ↑ %2$s now · %3$s used</string>
     <string name="app_stats_none">No traffic yet</string>
@@ -474,7 +475,7 @@
     <string name="privacy_app_language_info">TV Router can’t see which language the app uses. A language from the app’s country looks less out of place. Select to change it, if your TV allows that.</string>
     <string name="privacy_strict_info">Routed apps that may use location or nearby devices get no network, so they can’t reveal where you are. Remove that access to let them connect again.</string>
     <string name="perm_notification_access_ask">Needed only for Jump past YouTube ads</string>
-    <!-- Diagnostics › How it works: each topic has a title. -->
+    <!-- How it works (opened from Diagnostics): each topic has a title. -->
     <string name="topic_restart">If TV Router stops</string>
     <string name="topic_lists">Ad and tracker lists</string>
     <string name="topic_vpn_address">What services see</string>

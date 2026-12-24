@@ -152,6 +152,24 @@ class AccessibilityTest {
         assertFocusOn(isHeading() and hasText("TV Router’s licence"))
     }
 
+    /** TalkBack on: How it works is read title by title and text by text. */
+    @Test
+    fun screenReaderReadsHowItWorks() {
+        show(running(), screenReader = true, pinned = false)
+        for (stop in listOf("Diagnostics", "How it works")) {
+            var presses = 0
+            while (rule.onAllNodes(isFocused() and hasText(stop)).fetchSemanticsNodes().isEmpty() && presses++ < 40) {
+                press(Key.DirectionDown)
+            }
+            press(if (stop == "Diagnostics") Key.DirectionRight else Key.DirectionCenter)
+        }
+        assertFocusOn(isHeading() and hasText("Routing"))
+        press(Key.DirectionDown)
+        assertFocusOn(hasText(rule.activity.getString(R.string.routing_explainer)))
+        repeat(2) { press(Key.DirectionUp) }
+        assertFocusOn(isHeading() and hasText("How it works"))
+    }
+
     @Test
     fun keyFieldIsLabelled() {
         show(running().copy(editingKey = true))
@@ -246,6 +264,7 @@ class AccessibilityTest {
             Dest.Privacy,
             Dest.Permissions,
             Dest.Diagnostics,
+            Dest.HowItWorks,
             licences,
             Dest.LicenceText(licences.all.own, licences)
         )

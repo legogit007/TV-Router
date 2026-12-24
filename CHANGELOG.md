@@ -51,6 +51,8 @@ how things work.
   than the same version would have before.
 - Apps with a proxy country, and apps filtered on the normal connection, use less
   memory and processor time while downloading and looking up addresses.
+- *How it works* has a page of its own, opened from *Diagnostics* like *Licences*,
+  so the log is now right under the tools. *Clear log* moved next to the log.
 
 ### Fixed
 - A fast download through the normal connection, in an app with no country, could
@@ -63,6 +65,8 @@ how things work.
   cancelled* while the new one was still downloading.
 - A WireGuard config that starts with a byte-order mark, as some Windows programs
   save it, can be imported over adb too. From a phone it already worked.
+- The explanation under a pane's list stayed large after a long one had been
+  shown. It now fits the text of the row you're on.
 
 ## [0.23.1] - 2026-12-22
 
