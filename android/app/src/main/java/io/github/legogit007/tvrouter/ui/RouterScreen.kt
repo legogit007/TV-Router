@@ -98,6 +98,7 @@ internal sealed interface Dest {
     data object Privacy : Dest
     data object Permissions : Dest
     data object Diagnostics : Dest
+    data object HowItWorks : Dest
     data class Licences(val all: AllLicences) : Dest
     data class LicenceText(val licence: Licence, val list: Licences) : Dest
 }
@@ -105,7 +106,7 @@ internal sealed interface Dest {
 /** Where Back goes from a destination in the panel; null from a rail row's own pane. */
 private fun Dest.parent(): Dest? = when (this) {
     is Dest.App, Dest.Add -> Dest.Apps
-    is Dest.Licences -> Dest.Diagnostics
+    is Dest.Licences, Dest.HowItWorks -> Dest.Diagnostics
     is Dest.LicenceText -> list
     else -> null
 }
@@ -117,9 +118,9 @@ internal fun Dest.railParent(): Dest = parent()?.railParent() ?: this
  * Two-pane screen: a rail of destinations on the left, and on the right a
  * panel with the focused one's content. Up/down moves within a pane, right
  * enters the right pane, Back returns to the rail, Back again exits. Your apps
- * and Diagnostics have more levels: an app's own pane, Add an app and the
- * licences open in the same panel, and Back from there returns to the row
- * that opened them first.
+ * and Diagnostics have more levels: an app's own pane, Add an app, How it works
+ * and the licences open in the same panel, and Back from there returns to the
+ * row that opened them first.
  */
 @Composable
 fun RouterScreen(state: UiState, stats: () -> LiveStats, log: () -> List<String>, actions: UiActions) {

@@ -66,7 +66,7 @@ internal fun rememberRouteReveal(loaded: Boolean, phase: RoutingPhase): RouteRev
 }
 
 /** Quick to start, gentle to settle. */
-private val Standard = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+internal val Standard = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 
 /** 0 for a whole line, 1 for a broken one: the line parts once when a country is lost, and closes when it's back. */
 @Composable

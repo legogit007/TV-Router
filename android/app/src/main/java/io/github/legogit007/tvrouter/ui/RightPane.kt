@@ -729,7 +729,7 @@ internal fun RightPane(
                 }
             }
             // The adb route is the empty state's how-to; once a country exists
-            // it moves to Diagnostics › How it works.
+            // it's in Diagnostics › How it works.
             if (state.countries.isEmpty()) addCountryHowTo()
             // These lines are said once, not on every row; the caveat comes first
             // so the label is never read without it. Focus stops, as no control
@@ -750,14 +750,16 @@ internal fun RightPane(
 
         Dest.Permissions -> PermissionsPane(state, first, list, info)
 
-        // Updates first, then the tools, then How it works as titled topics (each says what it's
-        // about; 0.17.8), then the log. What each setting does is no longer
-        // repeated here: it's in the info strip on the setting itself.
+        // Updates first, then the tools, then the log. How it works and the
+        // licences are long texts, so each has a page of its own. What each
+        // setting does is in the info strip on the setting itself.
         Dest.Diagnostics -> {
             val fromLicences = backFrom is Dest.Licences
-            // Back from Licences lands on its row. The updates then keep a landing
+            val fromHowItWorks = backFrom == Dest.HowItWorks
+            // Back from a page lands on its row. The updates then keep a landing
             // of their own, which a check that finds an update moves focus to.
-            val updates = updatesGroup(state.update, actions, if (fromLicences) remember { Landing(first.list) } else first, info)
+            val updatesLanding = if (fromLicences || fromHowItWorks) remember { Landing(first.list) } else first
+            val updates = updatesGroup(state.update, actions, updatesLanding, info)
             val openLicences = rememberOpenLicences(onOpen)
             PaneList(list, first, stringResource(R.string.diagnostics), info, stringResource(R.string.diagnostics_about)) {
                 updates()
@@ -781,11 +783,13 @@ internal fun RightPane(
                     )
                 }
                 item { FinderRow(state, stats, actions, info) }
-                item {
+                item(key = "how it works") {
                     ListItem(
                         selected = false,
-                        onClick = actions::clearLog,
-                        headlineContent = { Text(stringResource(R.string.clear_log)) }
+                        onClick = { onOpen(Dest.HowItWorks) },
+                        headlineContent = { Text(stringResource(R.string.how_it_works)) },
+                        supportingContent = { Text(stringResource(R.string.how_it_works_hint)) },
+                        modifier = if (fromHowItWorks) Modifier.landing(first) else Modifier
                     )
                 }
                 item(key = "licences") {
@@ -798,35 +802,15 @@ internal fun RightPane(
                             .info(info, stringResource(R.string.licences_about))
                     )
                 }
-                item { SectionHeader(stringResource(R.string.how_it_works)) }
+                item { SectionHeader(stringResource(R.string.log_header)) }
+                // Always here, so focus has somewhere to stay once the lines are gone.
                 item {
-                    Topic(
-                        stringResource(R.string.routing),
-                        stringResource(R.string.routing_explainer),
-                        stringResource(R.string.routing_leak_rule)
+                    ListItem(
+                        selected = false,
+                        onClick = actions::clearLog,
+                        headlineContent = { Text(stringResource(R.string.clear_log)) }
                     )
                 }
-                item { Topic(stringResource(R.string.topic_restart), stringResource(R.string.auto_restart_note)) }
-                if (state.lists.hagezi.isNotEmpty()) {
-                    item {
-                        val l = state.lists
-                        Topic(
-                            stringResource(R.string.topic_lists),
-                            stringResource(
-                                R.string.blocking_lists,
-                                l.hagezi,
-                                stringResource(if (l.hageziUpdated) R.string.lists_updated else R.string.lists_builtin),
-                                l.own,
-                                stringResource(if (l.ownUpdated) R.string.lists_updated else R.string.lists_builtin)
-                            )
-                        )
-                    }
-                }
-                item { Topic(stringResource(R.string.topic_vpn_address), stringResource(R.string.privacy_exit)) }
-                item { Topic(stringResource(R.string.topic_not_covered), stringResource(R.string.privacy_escapes)) }
-                item { Topic(stringResource(R.string.topic_accounts), stringResource(R.string.privacy_accounts)) }
-                addCountryHowTo()
-                item { SectionHeader(stringResource(R.string.log_header)) }
                 if (logCount == 0) item { ReadableText(stringResource(R.string.log_empty), reference = true) }
                 // Newest first. Each line can take focus while the pane is longer
                 // than the screen, so the D-pad scrolls through the whole log.
@@ -837,6 +821,8 @@ internal fun RightPane(
                 }
             }
         }
+
+        Dest.HowItWorks -> HowItWorksPane(state.lists, first, requester)
 
         is Dest.Licences -> LicencesPane(dest.all, (backFrom as? Dest.LicenceText)?.licence, first, list) {
             onOpen(Dest.LicenceText(it, dest))
@@ -1102,7 +1088,7 @@ private fun LocationLines(row: io.github.legogit007.tvrouter.LocationCheck.Row, 
     }
 }
 
-/** Adding a country over adb: the Countries empty state, and Diagnostics › How it works. */
+/** Adding a country over adb: the Countries empty state. Later it's in Diagnostics › How it works. */
 private fun LazyListScope.addCountryHowTo() {
     item {
         Readable(reference = true) {
@@ -1152,4 +1138,4 @@ private fun FinderRow(state: UiState, stats: () -> LiveStats, actions: UiActions
  * commands shown on screen address this copy of the app, including the separate test copy.
  */
 @Composable
-private fun importAuthority(): String = LocalContext.current.packageName + ".import"
+internal fun importAuthority(): String = LocalContext.current.packageName + ".import"

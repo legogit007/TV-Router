@@ -145,6 +145,11 @@ fun Diagnostics() = Screen(running().let { it.copy(update = it.update.copy(avail
 @PreviewTest
 @TvPreview
 @Composable
+fun HowItWorks() = Screen(running(), start = Dest.HowItWorks)
+
+@PreviewTest
+@TvPreview
+@Composable
 fun Licences() = Screen(running(), start = licences())
 
 @PreviewTest

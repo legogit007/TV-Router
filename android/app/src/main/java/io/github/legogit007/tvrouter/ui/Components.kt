@@ -1,7 +1,9 @@
 package io.github.legogit007.tvrouter.ui
 
 import android.graphics.Bitmap
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -237,11 +239,11 @@ internal fun Modifier.info(holder: PaneInfo, text: String?): Modifier = if (text
  * Info strip under a pane's list: ⓘ and the explanation, sized to its text.
  * It starts at two lines at the default text size, so the list keeps the room.
  * A longer explanation grows it, up to [max], beyond which the text ends in an
- * ellipsis, and it stays that tall until you leave the pane, so the list
- * doesn't move back and forth with focus. When the list gets shorter, it
- * scrolls to keep the focused row in view. Only this composable
- * reads [PaneInfo.text], so a focus move redraws the strip and nothing else
- * (Compose performance: "Defer reads as long as possible"). TalkBack
+ * ellipsis, and a shorter one gives the room back to the list. It eases from
+ * one size to the next, so the list's lower edge doesn't jump as focus moves.
+ * When the list gets shorter, it scrolls to keep the focused row in view. Only
+ * this composable reads [PaneInfo.text], so a focus move redraws the strip and
+ * nothing else (Compose performance: "Defer reads as long as possible"). TalkBack
  * announces a new explanation as a polite live region, after the row itself
  * (WCAG 2.2 SC 4.1.3).
  */
@@ -251,7 +253,6 @@ private fun InfoStrip(info: PaneInfo, about: String?, max: Dp) {
     // Nothing to say: no empty band. Panes whose rows only sometimes have an
     // explanation pass [about], so the strip doesn't come and go, and the list
     // doesn't change height, as focus moves.
-    var tallest by remember { mutableIntStateOf(0) }
     val text = info.text ?: about ?: return
     val style = MaterialTheme.typography.bodyMedium
     // Two lines at the default text size, measured as Text measures minLines
@@ -275,6 +276,8 @@ private fun InfoStrip(info: PaneInfo, about: String?, max: Dp) {
         Row(
             Modifier
                 .fillMaxWidth()
+                // Before the size limits, so the list is given the eased size.
+                .animateContentSize(tween(200, easing = Standard))
                 .heightIn(max = max)
                 .padding(start = RowText, end = RowText, top = 12.dp)
                 .semantics { liveRegion = LiveRegionMode.Polite },
@@ -291,21 +294,8 @@ private fun InfoStrip(info: PaneInfo, about: String?, max: Dp) {
                 style = style,
                 color = cs.onSurfaceVariant,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .onSizeChanged { tallest = maxOf(tallest, it.height) }
-                    .heightIn(min = maxOf(minText, with(density) { tallest.toDp() }))
+                modifier = Modifier.heightIn(min = minText)
             )
-        }
-    }
-}
-
-/** A titled paragraph (or several) for Diagnostics › How it works: the title says what it's about. */
-@Composable
-internal fun Topic(title: String, vararg paragraphs: String) {
-    Readable(reference = true) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            paragraphs.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
         }
     }
 }
@@ -430,8 +420,7 @@ internal suspend fun LazyListState.scrollText(direction: Int, held: Boolean, hid
  * things: a status row in a list (a country, a permission, a passed check),
  * the way Google TV's Settings › About lists Model and version as rows; and
  * long reference text at the end of a pane with no control after it
- * (Diagnostics › How it works, the log, how to add a country over adb, the
- * notes on preshared keys),
+ * (the log, how to add a country over adb, the notes on preshared keys),
  * which the D-pad couldn't scroll to otherwise (Navigation on TV: up and
  * down must "scroll the whole list"). [reference] text is a focus stop only
  * while its list is longer than the screen. Text taller than the list (long

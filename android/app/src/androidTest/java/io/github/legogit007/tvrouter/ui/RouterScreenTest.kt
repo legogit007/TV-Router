@@ -1,10 +1,13 @@
 package io.github.legogit007.tvrouter.ui
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -29,6 +32,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.legogit007.tvrouter.R
@@ -51,12 +55,16 @@ class RouterScreenTest {
     private val actions = RecordingActions()
     private var state by mutableStateOf(UiState())
     private var stats = LiveStats()
+    private var log by mutableStateOf(emptyList<String>())
 
-    private fun show(initial: UiState, fontScale: Float = 1f) {
+    /** [height]: a shorter screen than the device's, so what fits doesn't depend on the device. */
+    private fun show(initial: UiState, fontScale: Float = 1f, height: Dp = Dp.Unspecified) {
         state = initial
         rule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
-                TvRouterTheme { RouterScreen(state, { stats }, { emptyList() }, actions) }
+                TvRouterTheme {
+                    Box(Modifier.heightIn(max = height)) { RouterScreen(state, { stats }, { log }, actions) }
+                }
             }
         }
     }
@@ -512,7 +520,7 @@ class RouterScreenTest {
 
     @Test
     fun noteTallerThanItsSpaceScrolls() {
-        show(running().copy(psk = mapOf("NZ" to (1 to 2))), fontScale = 2f)
+        show(running().copy(psk = mapOf("NZ" to (1 to 2))), fontScale = 2f, height = 440.dp)
         downTo("Countries")
         press(Key.DirectionRight)
         downTo("Location check")
@@ -583,6 +591,66 @@ class RouterScreenTest {
         assertEquals(1f, reveal.progress(8), 0f)
     }
 
+    /** From the rail: Diagnostics, then its How it works row. */
+    private fun openHowItWorks() {
+        show(running())
+        downTo("Diagnostics")
+        press(Key.DirectionRight)
+        downTo("How it works")
+        press(Key.DirectionCenter)
+    }
+
+    /** How it works has a page of its own: Down reaches its last line, Up its first, and Back returns to its row. */
+    @Test
+    fun howItWorksOpensScrollsAndGoesBack() {
+        openHowItWorks()
+        assertPane("How it works")
+        val firstLine = hasText(rule.activity.getString(R.string.routing_explainer))
+        val lastLine = hasText(rule.activity.getString(R.string.countries_howto_after))
+        rule.onNode(firstLine).assertIsDisplayed()
+        var presses = 0
+        while (rule.onAllNodes(lastLine).fetchSemanticsNodes().isEmpty() && presses++ < 40) press(Key.DirectionDown)
+        repeat(3) { press(Key.DirectionDown) }
+        rule.onNode(lastLine).assertIsDisplayed()
+        repeat(presses + 6) { press(Key.DirectionUp) }
+        rule.onNode(firstLine).assertIsDisplayed()
+        back()
+        assertFocusOn("How it works")
+        assertPane("Diagnostics")
+        back()
+        assertFocusOn("Diagnostics")
+    }
+
+    /** Its texts are on that page only: in Diagnostics the log comes straight after the tools. */
+    @Test
+    fun diagnosticsGoesFromTheToolsToTheLog() {
+        show(running())
+        downTo("Diagnostics")
+        press(Key.DirectionRight)
+        downTo("Licences")
+        press(Key.DirectionDown)
+        rule.onNode(isHeading() and hasText("Log")).assertIsDisplayed()
+        rule.onAllNodesWithText(rule.activity.getString(R.string.routing_explainer)).assertCountEquals(0)
+    }
+
+    /** Clear log is under the Log heading, next to the lines it clears, and keeps focus once they're gone. */
+    @Test
+    fun clearLogIsWithTheLog() {
+        log = listOf("Routing on.")
+        show(running())
+        downTo("Diagnostics")
+        press(Key.DirectionRight)
+        downTo("Licences")
+        press(Key.DirectionDown)
+        assertFocusOn("Clear log")
+        press(Key.DirectionDown)
+        assertFocusOn("Routing on.")
+        press(Key.DirectionUp)
+        rule.runOnUiThread { log = emptyList() }
+        rule.waitForIdle()
+        assertFocusOn("Clear log")
+    }
+
     /** From the rail: Diagnostics, its Licences row, then the list of licences. */
     private fun openLicences() {
         show(running())
@@ -629,5 +697,76 @@ class RouterScreenTest {
         rule.onNode(firstLine).assertIsDisplayed()
         press(Key.DirectionLeft)
         assertFocusOn("Diagnostics")
+    }
+
+    /** Top edge of the info strip's text, while it shows [explanation]. */
+    private fun stripTop(explanation: Int) =
+        rule.onNodeWithText(rule.activity.getString(explanation), useUnmergedTree = true).getUnclippedBoundsInRoot().top.value
+
+    private fun showRoutingPane() {
+        show(running().copy(adJumpAccess = true))
+        press(Key.DirectionUp) // to Routing
+        press(Key.DirectionRight)
+        assertFocusOn("Block ads and trackers")
+    }
+
+    /** After a long explanation the info strip goes back to the size a shorter one needs. */
+    @Test
+    fun infoStripShrinksAfterALongExplanation() {
+        showRoutingPane()
+        val short = stripTop(R.string.blocking_explainer)
+        press(Key.DirectionDown)
+        val long = stripTop(R.string.auto_lists_info)
+        assertTrue("strip top $long isn't above $short", long < short - 1f)
+        press(Key.DirectionUp)
+        assertEquals(short, stripTop(R.string.blocking_explainer), 0.5f)
+    }
+
+    /** The strip eases to its new size rather than jumping there. */
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun infoStripEasesToItsNewSize() {
+        showRoutingPane()
+        val short = stripTop(R.string.blocking_explainer)
+        press(Key.DirectionDown)
+        val long = stripTop(R.string.auto_lists_info)
+        rule.mainClock.autoAdvance = false
+        rule.onRoot().performKeyInput { pressKey(Key.DirectionUp) }
+        val tops = List(30) {
+            rule.mainClock.advanceTimeByFrame()
+            rule.onAllNodesWithText(rule.activity.getString(R.string.blocking_explainer), useUnmergedTree = true)
+                .fetchSemanticsNodes().firstOrNull()?.let { stripTop(R.string.blocking_explainer) }
+        }.filterNotNull()
+        rule.mainClock.autoAdvance = true
+        assertTrue("no size in between: $tops", tops.any { it > long + 1f && it < short - 1f })
+        assertEquals(short, tops.last(), 0.5f)
+    }
+
+    /** However the strip's size changes, the focused row ends up whole and above it. */
+    @Test
+    fun focusedRowStaysAboveTheInfoStrip() {
+        showRoutingPane()
+        val rows = listOf(
+            R.string.blocking_explainer,
+            R.string.auto_lists_info,
+            R.string.adjump_explainer,
+            R.string.local_devices_explainer
+        )
+        fun check(explanation: Int) {
+            val row = rule.onNode(isFocused())
+            val whole = row.getUnclippedBoundsInRoot()
+            val seen = row.getBoundsInRoot()
+            assertEquals("row cut off", (whole.bottom - whole.top).value, (seen.bottom - seen.top).value, 0.5f)
+            assertTrue("row under the strip", whole.bottom.value <= stripTop(explanation))
+        }
+        check(rows.first())
+        rows.drop(1).forEach {
+            press(Key.DirectionDown)
+            check(it)
+        }
+        rows.dropLast(1).reversed().forEach {
+            press(Key.DirectionUp)
+            check(it)
+        }
     }
 }
