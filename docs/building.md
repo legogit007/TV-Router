@@ -156,7 +156,10 @@ TalkBack and large text depend on (headings, headers that take focus while a
 screen reader is on, labelled controls, every row reachable at the largest
 text size), runs the Accessibility Test Framework's checks on every pane
 ([Accessibility testing in Compose](https://developer.android.com/develop/ui/compose/accessibility/testing)),
-and opens the real app with the Go library loaded. CI runs them on an Android
+and opens the real app with the Go library loaded. `ReinstallTest` turns
+routing on and installs an app again (`testapp`, an empty app packed into the
+test APK), to check that it stays in the VPN. It runs on emulators only,
+because on a TV it would take the VPN from the installed app. CI runs them on an Android
 TV emulator (API 36, x86_64). The accessibility framework's checks run only on
 Android 14 (API 34) and later and are skipped below that.
 

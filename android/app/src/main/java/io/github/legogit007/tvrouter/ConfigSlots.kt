@@ -1,9 +1,6 @@
 package io.github.legogit007.tvrouter
 
 import java.io.File
-import java.io.IOException
-import java.nio.channels.FileChannel
-import java.nio.file.StandardOpenOption
 
 /**
  * The files a country's configs are kept in: `CC.enc` for the main config
@@ -56,9 +53,9 @@ internal class ConfigSlots(private val dir: File) {
                 it.fd.sync()
             }
         }
-        sync(staging)
+        staging.syncFolder()
         check(staging.renameTo(File(dir, "$country.new-$count"))) { "could not save the change" }
-        sync(dir)
+        dir.syncFolder()
         settle()
     }
 
@@ -85,16 +82,7 @@ internal class ConfigSlots(private val dir: File) {
                 if (new.exists()) check(new.renameTo(to)) { "could not save ${to.name}" }
             }
         }
-        sync(dir) // the files are in place before the record of the change goes
+        dir.syncFolder() // the files are in place before the record of the change goes
         check(decided.deleteRecursively()) { "could not finish the change" }
-    }
-
-    /** Makes the names in [folder] survive a power cut, where the file system allows asking for it. */
-    private fun sync(folder: File) {
-        try {
-            FileChannel.open(folder.toPath(), StandardOpenOption.READ).use { it.force(true) }
-        } catch (_: IOException) {
-            // The order of the renames still holds; only the moment they reach the disk is left to the system.
-        }
     }
 }

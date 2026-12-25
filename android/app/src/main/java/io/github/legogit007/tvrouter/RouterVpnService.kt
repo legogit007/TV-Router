@@ -4,8 +4,11 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
@@ -14,6 +17,7 @@ import android.net.Network
 import android.net.VpnService
 import android.os.Build
 import android.os.IBinder
+import android.os.ParcelFileDescriptor
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import tvroute.Logger
@@ -49,7 +53,11 @@ import tvroute.Tvroute
  * closed" but also "The existing interface is deactivated when a new one is
  * created". So a change builds and establishes the new interface first,
  * hands it to the running router (Router.replaceTUN, tunnels stay up), and
- * only then is the old descriptor closed.
+ * only then is the old descriptor closed. If the router can't take it, it is
+ * held open, which blocks its apps, until a later one works.
+ *
+ * Android makes the interface for uids, not for apps, so an app installed
+ * while routing runs needs a new interface too ([installs]).
  */
 class RouterVpnService : VpnService() {
 
@@ -67,8 +75,8 @@ class RouterVpnService : VpnService() {
         private const val KEYS_WAIT_MS = 10_000L
         private const val LIST_CHECK_EVERY_MS = 60 * 60 * 1000L
 
-        /** How often strict mode re-reads routed apps' location access while routing runs. */
-        private const val STRICT_CHECK_EVERY_MS = 30_000L
+        /** How often routing checks itself while it runs ([checkTick]). */
+        private const val CHECK_EVERY_MS = 30_000L
 
         /** Set while the service exists: posts the Routing notification again. */
         @Volatile private var repost: (() -> Unit)? = null
@@ -117,7 +125,8 @@ class RouterVpnService : VpnService() {
         }
     }
 
-    private enum class Outcome { ROUTING, NOTHING_TO_ROUTE, FAILED }
+    /** INTERRUPTED: the VPN is up, and holds its apps, but nothing reads it. */
+    private enum class Outcome { ROUTING, NOTHING_TO_ROUTE, FAILED, INTERRUPTED }
 
     /**
      * The router this service started; RoutingState has it for everyone else.
@@ -127,7 +136,34 @@ class RouterVpnService : VpnService() {
      */
     @Volatile private var router: Router? = null
     private fun log(line: String) = RoutingState.log(line)
-    private fun notice(line: String) = RoutingState.notice(line)
+
+    /** Worker thread only. */
+    private fun notice(line: String) {
+        retryNotices?.add(line) ?: RoutingState.routingNotice(line)
+    }
+
+    /** Collects what a try of [checkTick] has to say; null outside one. Worker thread only. */
+    private var retryNotices: MutableList<String>? = null
+
+    /** Whether [checkTick]'s last try failed, and said so. Worker thread only. */
+    private var retryFailed = false
+
+    /**
+     * Runs [checkTick]'s try. Only the first that fails is news: what the
+     * ones after it say is just logged, until one works.
+     */
+    private fun retry(r: Router) {
+        val said = mutableListOf<String>()
+        retryNotices = said
+        try {
+            guarded { updateRouting() }
+        } finally {
+            retryNotices = null
+        }
+        val failedAgain = router === r && needsInterface(r)
+        said.forEach { if (failedAgain && retryFailed) log(it) else notice(it) }
+        retryFailed = failedAgain
+    }
     private fun setPhase(p: RoutingState.Phase) = RoutingState.setPhase(p)
 
     /** Tasks can't crash the process (and with it the VPN): see SafeExecutor. */
@@ -159,20 +195,36 @@ class RouterVpnService : VpnService() {
     }
 
     /**
-     * Strict mode, kept up to date while the screen is closed: Android tells
+     * Whether an app could be outside the VPN, or stuck in one that nothing
+     * reads: an earlier change didn't work, or the news of an install was
+     * missed. Worker thread only.
+     */
+    private fun needsInterface(r: Router): Boolean {
+        if ((held != null || r.hostLost()) && covered.keys.any { uidOf(it) != null }) return true
+        return RouteStore(this).read().keys.any { pkg -> uidOf(pkg).let { it != null && it != covered[pkg] } }
+    }
+
+    /**
+     * Runs every [CHECK_EVERY_MS] while routing does: tries again when
+     * [needsInterface].
+     *
+     * Also strict mode, kept up to date while the screen is closed: Android tells
      * no ordinary app when another app's permissions change (the listener,
      * PackageManager.addOnPermissionsChangeListener, needs a system-only
      * permission), so this re-reads routed apps' location access every
-     * [STRICT_CHECK_EVERY_MS] and rebuilds the routes when the set that strict
+     * time and rebuilds the routes when the set that strict
      * mode should block differs from the set it blocks now. Cheap: one
      * getPackageInfo per routed app.
      */
-    private var strictTried: Set<String>? = null // worker thread only
-
-    private val strictTick = object : Runnable {
+    private val checkTick = object : Runnable {
         override fun run() {
             runOnWorker {
-                if (router == null) return@runOnWorker
+                val r = router ?: return@runOnWorker
+                if (needsInterface(r)) {
+                    log("The VPN interface doesn't carry every app it should; making a new one.")
+                    retry(r)
+                    return@runOnWorker
+                }
                 val should = if (Privacy.strict(this@RouterVpnService)) {
                     RouteStore(this@RouterVpnService).read().keys
                         .filter { Privacy.access(this@RouterVpnService, it).isNotEmpty() }.toSet()
@@ -187,15 +239,66 @@ class RouterVpnService : VpnService() {
                     guarded { updateRouting() }
                 }
             }
-            listTicks.postDelayed(this, STRICT_CHECK_EVERY_MS)
+            listTicks.postDelayed(this, CHECK_EVERY_MS)
         }
     }
+
+    /** Worker thread only. */
+    private var strictTried: Set<String>? = null
 
     /**
      * The configs each country's tunnel was last started from, or tried with
      * (ConfigStore.stamp). Worker thread only.
      */
     private val tunnelStamps = mutableMapOf<String, Long>()
+
+    /** The uids the VPN interface was made for, by package. Worker thread only. */
+    private var covered: Map<String, Int> = emptyMap()
+
+    /** Whether the VPN interface names its first app twice (see [applyRoutes]). Worker thread only. */
+    private var repeated = false
+
+    /**
+     * An interface the router couldn't take. Kept open until there is a new
+     * one: without it Android gives its apps the home connection. Worker
+     * thread only.
+     */
+    private var held: ParcelFileDescriptor? = null
+
+    private fun hold(pfd: ParcelFileDescriptor?) {
+        try {
+            held?.close()
+        } catch (e: java.io.IOException) {
+            log("Closing an earlier VPN interface: ${e.message}")
+        }
+        if (held != null && pfd == null) RoutingState.solved(getString(R.string.notice_interrupted))
+        held = pfd
+    }
+
+    /**
+     * An app removed and installed again has a new uid, which the VPN
+     * interface wasn't made for, and Android doesn't add it: the app would
+     * use the home connection. An update keeps the uid and changes nothing.
+     */
+    private val installs = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val pkg = intent.data?.schemeSpecificPart ?: return
+            runOnWorker {
+                val service = this@RouterVpnService
+                if (router == null || uidOf(pkg) == covered[pkg]) return@runOnWorker
+                if (pkg !in RouteStore(service).read() && pkg !in Blocking.filteredHomeApps(service)) return@runOnWorker
+                log("$pkg was installed; adding it to the VPN.")
+                guarded { updateRouting() }
+            }
+        }
+    }
+
+    /** null when [pkg] isn't installed. */
+    private fun uidOf(pkg: String): Int? = try {
+        packageManager.getApplicationInfo(pkg, 0).uid
+    } catch (_: PackageManager.NameNotFoundException) {
+        null
+    }
 
     /** The start request the worker has got to. Worker thread only. */
     private var startIdNow = 0
@@ -285,6 +388,7 @@ class RouterVpnService : VpnService() {
     override fun onCreate() {
         super.onCreate()
         repost = ::repostNow
+        registerReceiver(installs, IntentFilter(Intent.ACTION_PACKAGE_ADDED).apply { addDataScheme("package") })
     }
 
     // VPN guide: a non-dismissible notification while active; tapping it
@@ -325,7 +429,7 @@ class RouterVpnService : VpnService() {
                 foreground = true
             }
         } catch (e: Exception) {
-            notice(getString(R.string.notice_fgs_failed))
+            RoutingState.notice(getString(R.string.notice_fgs_failed))
             log("Could not start foreground service: ${e.javaClass.simpleName}: ${e.message}")
         }
     }
@@ -336,6 +440,7 @@ class RouterVpnService : VpnService() {
             setPhase(RoutingState.Phase.ON)
             return
         }
+        RoutingState.forget(RoutingState.unseenRoutingNotices()) // this start has its own to give
         try {
             // Before any tunnel: a check, or a service still stopping, may be using the same keys.
             if (KeyGate.keys.close(this, KEYS_WAIT_MS)) log("Stopped the check that was running: routing uses the same keys.")
@@ -400,7 +505,7 @@ class RouterVpnService : VpnService() {
         // and a failure only turns blocking off.
         runOnWorker {
             if (router === r && !Blocking.apply(this, r)) {
-                notice(getString(R.string.notice_blocking_failed))
+                RoutingState.notice(getString(R.string.notice_blocking_failed))
                 // Fail open for apps on the normal connection: take them out
                 // of the VPN instead of passing them through a broken filter.
                 if (RoutingState.filteredHome.isNotEmpty()) guarded { updateRouting() }
@@ -408,8 +513,8 @@ class RouterVpnService : VpnService() {
         }
         listTicks.removeCallbacks(listTick)
         listTicks.postDelayed(listTick, 60_000L) // after start-up has settled
-        listTicks.removeCallbacks(strictTick)
-        listTicks.postDelayed(strictTick, STRICT_CHECK_EVERY_MS)
+        listTicks.removeCallbacks(checkTick)
+        listTicks.postDelayed(checkTick, CHECK_EVERY_MS)
         AutoStart.setWanted(this, true) // survive reboot, update and process death
         bindGuard()
         if (isLockdownEnabled) {
@@ -418,12 +523,17 @@ class RouterVpnService : VpnService() {
         watchNetwork(cm)
     }
 
-    /** Route change while routing: keeps the router and its tunnels, swaps the interface. */
+    /**
+     * Route change while routing: keeps the router and its tunnels, swaps the
+     * interface.
+     */
     private fun updateRouting() {
         // Off by now: turned off after this change was asked for, so it stays off.
         val r = router ?: return if (AutoStart.isWanted(this)) startRouting() else shutdown()
+        val earlier = RoutingState.unseenRoutingNotices()
         when (applyRoutes(r, running = true)) {
             Outcome.ROUTING -> {
+                RoutingState.forget(earlier)
                 // Newly routed apps get their saved blocking level (a UID map change).
                 Blocking.applyLevels(this, r)
                 log("Routes updated without interrupting the VPN.")
@@ -438,10 +548,14 @@ class RouterVpnService : VpnService() {
             // The previous interface is still active (nothing was closed), so
             // apps keep their earlier protection; apps whose country changed
             // or was removed are dropped by the router rather than leaked.
+            // checkTick tries again for an app that isn't in it.
             Outcome.FAILED -> {
                 notice(getString(R.string.notice_update_failed))
                 setPhase(RoutingState.Phase.ON)
             }
+
+            // checkTick tries again.
+            Outcome.INTERRUPTED -> setPhase(RoutingState.Phase.ON)
         }
     }
 
@@ -536,7 +650,7 @@ class RouterVpnService : VpnService() {
             // UnderlyingNetworks: [wlan0]), so setUnderlyingNetworks isn't set.
             .setMetered(false)
         applyLocalDevices(builder)
-        var allowed = 0
+        val uids = mutableMapOf<String, Int>()
         val blockedNow = mutableListOf<String>()
         val privacyNow = mutableListOf<String>()
         val strict = Privacy.strict(this)
@@ -545,7 +659,7 @@ class RouterVpnService : VpnService() {
             try {
                 val uid = packageManager.getApplicationInfo(pkg, 0).uid
                 builder.addAllowedApplication(pkg) // always: see the leak rule above
-                allowed++
+                uids[pkg] = uid
                 if (strict && Privacy.access(this, pkg).isNotEmpty()) {
                     // Strict mode: inside the VPN but unmapped, so the
                     // router drops its traffic (blocked, never leaked).
@@ -569,7 +683,7 @@ class RouterVpnService : VpnService() {
                 try {
                     val uid = packageManager.getApplicationInfo(pkg, 0).uid
                     builder.addAllowedApplication(pkg)
-                    allowed++
+                    uids[pkg] = uid
                     uidMap.append(uid).append('=').append(Tvroute.DirectExit).append('\n')
                     homeNow += pkg
                     log("$pkg → normal connection, filtered")
@@ -578,7 +692,14 @@ class RouterVpnService : VpnService() {
                 }
             }
         }
-        if (allowed == 0) {
+        if (running && uids.isEmpty() && covered.isNotEmpty() && covered.keys.all { uidOf(it) == null }) {
+            // The interface holds nobody now. Stopping would leave an app
+            // that comes back on the home connection.
+            log("No app with a country or blocking is installed now; routing stays on for when one is.")
+            RoutingState.setApps(emptyList(), emptyList(), emptyList())
+            return Outcome.ROUTING
+        }
+        if (uids.isEmpty()) {
             // With only filtered apps on the normal connection and a direct
             // exit that didn't start, applyDirect has already said why.
             if (routes.isNotEmpty() || direct) notice(getString(R.string.notice_apps_not_installed))
@@ -593,6 +714,14 @@ class RouterVpnService : VpnService() {
             return Outcome.FAILED
         }
 
+        // Android takes over the previous interface's uids, without looking
+        // them up again, when the new one names the same apps in the same
+        // order. Naming one twice makes the names differ, and changes nothing
+        // else: Android makes a set of uids from them.
+        val sameNames = running && uids.keys.toList() == covered.keys.toList()
+        val repeat = sameNames && repeated != (uids != covered)
+        if (repeat) builder.addAllowedApplication(uids.keys.first())
+
         val pfd = try {
             builder.establish()
         } catch (e: Exception) {
@@ -604,14 +733,24 @@ class RouterVpnService : VpnService() {
             if (!running) notice(getString(R.string.notice_vpn_not_allowed))
             return Outcome.FAILED
         }
+        covered = uids
+        repeated = repeat
         try {
             // Go works on its own duplicate, so each side closes one descriptor.
-            pfd.use { if (running) r.replaceTUN(it.fd.toLong()) else r.start(it.fd.toLong()) }
+            if (running) r.replaceTUN(pfd.fd.toLong()) else r.start(pfd.fd.toLong())
         } catch (e: Exception) {
             log("Router failed to take the VPN interface: ${e.message}")
-            if (!running) notice(getString(R.string.notice_start_failed))
-            return Outcome.FAILED
+            if (!running) {
+                pfd.close()
+                notice(getString(R.string.notice_start_failed))
+                return Outcome.FAILED
+            }
+            if (held == null) RoutingState.routingNotice(getString(R.string.notice_interrupted)) // not on every try
+            hold(pfd) // Android ended the previous interface when it made this one
+            return Outcome.INTERRUPTED
         }
+        pfd.close()
+        hold(null)
         RoutingState.setApps(blockedNow, privacyNow, homeNow)
         return Outcome.ROUTING
     }
@@ -853,7 +992,7 @@ class RouterVpnService : VpnService() {
     private fun stopRouting() {
         val r = router ?: return
         listTicks.removeCallbacks(listTick)
-        listTicks.removeCallbacks(strictTick)
+        listTicks.removeCallbacks(checkTick)
         unbindGuard()
         netCallback?.let {
             try {
@@ -865,6 +1004,9 @@ class RouterVpnService : VpnService() {
         directKey = null
         networkLp = null
         r.stop()
+        hold(null)
+        retryFailed = false
+        covered = emptyMap()
         router = null
         tunnelStamps.clear()
         RoutingState.stopped(r)
@@ -896,13 +1038,14 @@ class RouterVpnService : VpnService() {
 
     /** VpnService reference: close the descriptor and shut down gracefully. */
     override fun onRevoke() {
-        notice(getString(R.string.notice_revoked))
+        RoutingState.routingNotice(getString(R.string.notice_revoked))
         AutoStart.setWanted(this, false) // another VPN took over; don't fight it
         runOnWorker { shutdown() }
     }
 
     override fun onDestroy() {
         if (repost == ::repostNow) repost = null
+        unregisterReceiver(installs)
         synchronized(notificationLock) { foreground = false }
         worker.execute { stopRouting() }
         worker.shutdown()

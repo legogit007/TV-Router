@@ -189,7 +189,7 @@ class RouterViewModel(private val context: Application) : ViewModel() {
         // Collected on the main thread until the ViewModel is cleared.
         viewModelScope.launch { RoutingState.log.collect { append(it) } }
         viewModelScope.launch { RoutingState.changes.collect { refresh() } }
-        viewModelScope.launch { RoutingState.notices.collect { line -> _state.update { it.copy(notice = line) } } }
+        viewModelScope.launch { RoutingState.solved.collect(::takeAway) }
         Updater.listeners.add(updateListener)
         worker.execute {
             val wiped = store.wipeLegacyPlaintext()
@@ -209,6 +209,16 @@ class RouterViewModel(private val context: Application) : ViewModel() {
     fun showDemoStats() {
         if (BuildConfig.DEBUG) demoStats = true
     }
+
+    /**
+     * Shows routing's problems. Runs until cancelled: MainActivity calls it
+     * only while the screen is in front, so one that is solved before anybody
+     * looks is never shown. Main thread.
+     */
+    suspend fun showNotices() = RoutingState.notices.collect { line -> _state.update { it.copy(notice = line) } }
+
+    /** Takes [line], which may stand among others, off the screen. */
+    private fun takeAway(line: String) = _state.update { it.copy(notice = it.notice?.replace(line, "")?.trim()?.ifEmpty { null }) }
 
     /**
      * While the screen is in front and routing runs, speeds and handshake
@@ -1331,6 +1341,7 @@ class RouterViewModel(private val context: Application) : ViewModel() {
 
     fun clearLog() {
         main.post {
+            RoutingState.clearLog()
             logLines.clear()
             _log.value = emptyList()
             // Not notice(): that would write a line to the log just cleared.

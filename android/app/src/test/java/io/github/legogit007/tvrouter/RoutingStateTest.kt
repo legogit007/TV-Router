@@ -3,8 +3,11 @@ package io.github.legogit007.tvrouter
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -17,7 +20,9 @@ class RoutingStateTest {
 
     @Before fun setUp() {
         RoutingState.logcat = { synchronized(logcat) { logcat += it } }
+        RoutingState.clearLog()
         RoutingState.stopped(null)
+        runBlocking { withTimeoutOrNull(100) { RoutingState.notices.first() } }
     }
 
     @After fun tearDown() {
@@ -43,12 +48,10 @@ class RoutingStateTest {
     }
 
     @Test fun recentLogKeepsTheNewestLines() {
-        val before = RoutingState.recentLog().size
         repeat(RoutingState.RECENT_LINES + 25) { RoutingState.log("line $it") }
         val recent = RoutingState.recentLog()
         assertEquals(RoutingState.RECENT_LINES, recent.size)
         assertEquals("line ${RoutingState.RECENT_LINES + 24}", recent.last())
-        assertTrue(before <= RoutingState.RECENT_LINES)
     }
 
     @Test fun logGoesToLogcatHook() {
@@ -64,6 +67,36 @@ class RoutingStateTest {
             assertEquals("Routing couldn't start", notice.await())
             assertEquals("Routing couldn't start", logged.await())
         }
+    }
+
+    /** Routing can fail while the app is closed: opening it must say why. */
+    @Test fun noticeWaitsForTheScreen() = runBlocking {
+        RoutingState.notice("Routing couldn't start")
+        withTimeout(5_000) { assertEquals("Routing couldn't start", RoutingState.notices.first()) }
+        assertNull("shown once", withTimeoutOrNull(100) { RoutingState.notices.first() })
+    }
+
+    @Test fun noticesThatWaitedAreShownTogether() = runBlocking {
+        listOf("No config: India.", "No config: India.", "Lists updated.").forEach(RoutingState::notice)
+        withTimeout(5_000) { assertEquals("No config: India. Lists updated.", RoutingState.notices.first()) }
+    }
+
+    /** Routing works again before anybody looked: only what still holds is shown. */
+    @Test fun solvedRoutingProblemIsNotShown() = runBlocking {
+        RoutingState.routingNotice("The VPN was interrupted.")
+        RoutingState.notice("Lists updated.")
+        val before = RoutingState.unseenRoutingNotices()
+        RoutingState.routingNotice("No config: India.")
+        RoutingState.forget(before)
+        withTimeout(5_000) { assertEquals("Lists updated. No config: India.", RoutingState.notices.first()) }
+    }
+
+    @Test fun logStartsWithTheLinesBeforeTheScreenOpened() = runBlocking {
+        RoutingState.log("one")
+        RoutingState.log("two")
+        withTimeout(5_000) { assertEquals(listOf("one", "two"), RoutingState.log.take(2).toList()) }
+        RoutingState.clearLog()
+        assertTrue(RoutingState.recentLog().isEmpty())
     }
 
     @Test fun phaseChangeTellsTheScreen() = runBlocking {

@@ -132,6 +132,32 @@ android {
     }
 }
 
+/** Puts the :testapp APK into the on-device test APK's assets, for ReinstallTest. */
+abstract class PackTestApp : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val apk: ConfigurableFileCollection
+
+    @get:OutputDirectory
+    abstract val assets: DirectoryProperty
+
+    @TaskAction
+    fun pack() {
+        apk.singleFile.copyTo(assets.get().file("testapp.apk").asFile, overwrite = true)
+    }
+}
+
+val packTestApp = tasks.register<PackTestApp>("packTestApp") {
+    dependsOn(":testapp:assembleDebug")
+    apk.from("../testapp/build/outputs/apk/debug/testapp-debug.apk")
+}
+
+androidComponents {
+    onVariants { variant ->
+        variant.androidTest?.sources?.assets?.addGeneratedSourceDirectory(packTestApp, PackTestApp::assets)
+    }
+}
+
 dependencies {
     // Built from ../../golib with `gomobile bind` (see docs/building.md).
     implementation(files("libs/golib.aar"))

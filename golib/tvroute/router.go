@@ -255,6 +255,7 @@ type Router struct {
 	neg           map[flowKey]int64 // failed owner lookups -> expiry (unix ms)
 	swept         time.Time         // when a full flow table was last searched
 	host          tun.Device
+	hostLost      bool // nothing reads host any more
 	stop          chan struct{}
 	life          context.Context // ends with Stop; nil before Start
 	endLife       context.CancelFunc
@@ -605,7 +606,7 @@ func (r *Router) startWithDevice(dev tun.Device) error {
 		_ = dev.Close() // refusing it; nothing else to do
 		return errors.New("already started")
 	}
-	r.host = dev
+	r.host, r.hostLost = dev, false
 	r.stop = make(chan struct{})
 	r.life, r.endLife = context.WithCancel(context.Background())
 	stop := r.stop
@@ -642,7 +643,7 @@ func (r *Router) replaceHost(dev tun.Device) error {
 		return errors.New("not started")
 	}
 	old := r.host
-	r.host = dev
+	r.host, r.hostLost = dev, false
 	r.wg.Add(1) // r.host != nil, so Stop has not reached wg.Wait yet
 	r.mu.Unlock()
 	go r.readHost(dev)
@@ -656,7 +657,7 @@ func (r *Router) Stop() {
 	defer func() { _ = recover() }()
 	r.mu.Lock()
 	host, stop, endLife := r.host, r.stop, r.endLife
-	r.host, r.stop = nil, nil
+	r.host, r.stop, r.hostLost = nil, nil, false
 	tuns := r.tuns
 	r.tuns = map[string]*tunnel{}
 	r.flows = map[flowKey]*flow{}
@@ -677,11 +678,24 @@ func (r *Router) Stop() {
 	r.logf("routing stopped")
 }
 
+// HostLost reports whether routing runs with nothing reading the VPN
+// interface: apps with a country get no network until ReplaceTUN.
+func (r *Router) HostLost() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.hostLost
+}
+
 func (r *Router) readHost(host tun.Device) {
 	defer r.wg.Done()
 	defer func() {
 		if p := recover(); p != nil {
 			r.logf("router crashed: %v", p)
+		}
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if r.host == host { // not a Stop or a ReplaceTUN
+			r.hostLost = true
 		}
 	}()
 	bufs := [][]byte{make([]byte, 65535)}

@@ -108,6 +108,6 @@ object Privacy {
     fun strict(ctx: Context) = strictFlag(ctx).isFile
 
     fun setStrict(ctx: Context, on: Boolean) {
-        if (on) strictFlag(ctx).writeText("1") else strictFlag(ctx).delete()
+        if (on) strictFlag(ctx).replaceText("1") else strictFlag(ctx).delete()
     }
 }

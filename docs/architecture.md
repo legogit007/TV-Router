@@ -175,6 +175,21 @@ Inside `tvroute`:
 - **Route changes without a gap.** A change builds and establishes the new
   interface first, hands it to the running router (`Router.replaceTUN`, which
   keeps the tunnels up), and only then closes the old descriptor.
+- **Apps installed again.** Android makes a VPN interface for uids, and an app
+  that is installed again has a new one. The service hears of the install and
+  makes a new interface. Android looks up the uids only when the list of apps
+  differs from the last one, so if only a uid has changed, one app is named twice.
+  If none of the interface's apps is left, it stays for when one comes back. After
+  a restart with none installed there is nothing to make an interface for:
+  routing is off, and the watchdog tries again every 15 minutes. The same goes when
+  only apps on the normal connection are left and blocking is turned off.
+- **An interface the router can't take.** Android has ended the previous one by
+  then, so the new one is held open with nobody reading it, which blocks its apps,
+  and a new one is tried every 30 seconds. The same happens when reading the
+  interface fails (`Router.HostLost`).
+- **An app that isn't in the interface.** If the news of an install was missed, or
+  the change after it failed, the app uses the normal connection. The service
+  looks for such apps every 30 seconds and makes a new interface.
 - **Network changes.** When the default network changes, `Router.Rebind` re-opens
   WireGuard's sockets on it. A connection through a proxy can't move, so
   `Router.ReconnectProxies` ends them all and apps connect again at once. It's

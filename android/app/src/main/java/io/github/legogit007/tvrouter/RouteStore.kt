@@ -51,26 +51,23 @@ class RouteStore(private val dir: File) {
     }
 
     private fun writeApps(list: List<String>) {
-        val tmp = File(appsFile.parentFile, "apps.conf.tmp")
-        tmp.writeText(list.distinct().joinToString("") { "$it\n" })
-        check(tmp.renameTo(appsFile)) { "could not save app list" }
+        appsFile.replaceText(list.distinct().joinToString("") { "$it\n" })
     }
 
     /** Replaces the app list and every route at once (restoring a backup). */
     fun replaceAll(apps: List<String>, routes: Map<String, String>) = synchronized(lock) {
         val clean = routes.mapValues { ConfigStore.checkCountry(it.value) }
         writeApps(apps)
-        val tmp = File(file.parentFile, "routes.conf.tmp")
-        tmp.writeText(clean.entries.sortedBy { it.key }.joinToString("") { "${it.key}=${it.value}\n" })
-        check(tmp.renameTo(file)) { "could not save routes" }
+        writeRoutes(clean)
     }
 
     /** country == null removes the app's route. */
     fun set(pkg: String, country: String?) = synchronized(lock) {
         val m = read().toMutableMap()
         if (country == null) m.remove(pkg) else m[pkg] = ConfigStore.checkCountry(country)
-        val tmp = File(file.parentFile, "routes.conf.tmp")
-        tmp.writeText(m.entries.sortedBy { it.key }.joinToString("") { "${it.key}=${it.value}\n" })
-        check(tmp.renameTo(file)) { "could not save routes" }
+        writeRoutes(m)
     }
+
+    private fun writeRoutes(routes: Map<String, String>) =
+        file.replaceText(routes.entries.sortedBy { it.key }.joinToString("") { "${it.key}=${it.value}\n" })
 }

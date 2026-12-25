@@ -31,7 +31,8 @@
 //     into the APK (FilePath), so a newer APK's lists win automatically;
 //   - files are written to a new folder (keeping earlier updates of lists
 //     this bundle doesn't carry) and swapped in by rename, so a crash
-//     part-way leaves the old set in force.
+//     part-way leaves the old set in force, and written to the disk before
+//     the swap, so a power cut can't leave a cut-off list.
 package listbundle
 
 import (
@@ -291,6 +292,9 @@ func install(path string, pub ed25519.PublicKey, dir string, skipOlder bool) (st
 		}
 		h := sha256.New()
 		n, err := io.Copy(io.MultiWriter(out, h), io.LimitReader(br, e.size))
+		if err == nil {
+			err = out.Sync()
+		}
 		if cerr := out.Close(); err == nil {
 			err = cerr
 		}
@@ -446,6 +450,8 @@ func commit(staging, dir string, names []string, skipOlder bool) (string, error)
 		}
 	}
 
+	syncDir(staging)
+
 	old := filepath.Join(dir, UpdatedDir+".old")
 	_ = os.RemoveAll(old)
 	if _, err := os.Stat(cur); err == nil {
@@ -457,8 +463,18 @@ func commit(staging, dir string, names []string, skipOlder bool) (string, error)
 		_ = os.Rename(old, cur) // put the previous set back
 		return "", err
 	}
+	syncDir(dir)
 	_ = os.RemoveAll(old)
 	return strings.Join(newer, "\n"), nil
+}
+
+// syncDir writes a folder's names to the disk. Best effort: without it the
+// files are still whole, only when they appear is left to the system.
+func syncDir(dir string) {
+	if d, err := os.Open(dir); err == nil { // #nosec G304 -- our own folder
+		_ = d.Sync()
+		_ = d.Close()
+	}
 }
 
 func copyFile(src, dst string) error {
@@ -473,6 +489,9 @@ func copyFile(src, dst string) error {
 		return err
 	}
 	_, err = io.Copy(out, in)
+	if err == nil {
+		err = out.Sync()
+	}
 	if cerr := out.Close(); err == nil {
 		err = cerr
 	}

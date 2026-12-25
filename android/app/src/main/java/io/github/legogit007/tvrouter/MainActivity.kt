@@ -125,6 +125,9 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) { vm.tickWhileShown() }
         }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) { vm.showNotices() }
+        }
     }
 
     override fun onResume() {
