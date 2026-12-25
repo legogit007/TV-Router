@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.VpnService
 import java.io.File
+import java.io.IOException
 
 /**
  * Keeps routing on when the user turned it on, so routed apps aren't left
@@ -40,7 +41,7 @@ object AutoStart {
     /** Called by the service: true when routing starts, false when the user stops it. */
     fun setWanted(ctx: Context, wanted: Boolean) {
         if (wanted) {
-            flag(ctx).writeText("1")
+            mark(flag(ctx))
             val js = ctx.getSystemService(JobScheduler::class.java)
             if (js.getPendingJob(JOB_ID) == null) {
                 js.schedule(
@@ -62,7 +63,17 @@ object AutoStart {
     fun isLive(ctx: Context) = liveFlag(ctx).isFile
 
     fun setLive(ctx: Context, live: Boolean) {
-        if (live) liveFlag(ctx).writeText("1") else liveFlag(ctx).delete()
+        if (live) mark(liveFlag(ctx)) else liveFlag(ctx).delete()
+    }
+
+    /** With no space left, routing still runs; only starting again by itself is lost. */
+    private fun mark(flag: File) {
+        if (flag.isFile) return
+        try {
+            flag.replaceText("1")
+        } catch (e: IOException) {
+            RoutingState.log("Routing may not start again by itself: ${e.message}")
+        }
     }
 
     /**

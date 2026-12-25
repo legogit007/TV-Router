@@ -1,10 +1,12 @@
 package io.github.legogit007.tvrouter
 
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -52,6 +54,15 @@ class RouteStoreTest {
         s.remove("com.example.routed")
         assertEquals(listOf("com.example.z", "com.example.y"), s.added())
         assertTrue(s.read().isEmpty())
+    }
+
+    /** A save that can't finish leaves the routes as they were. */
+    @Test fun failedSaveKeepsTheRoutes() {
+        val s = store()
+        s.set("com.example.a", "IN")
+        File(tmp.root, "routes.conf.tmp").mkdir() // where the new file would be written
+        assertThrows(IOException::class.java) { s.set("com.example.a", "UK") }
+        assertEquals(mapOf("com.example.a" to "IN"), s.read())
     }
 
     /** Stores made by different components share one lock, so no update is lost. */

@@ -67,6 +67,7 @@
     <string name="notice_start_failed">Routing couldn’t start. Details are in Diagnostics.</string>
     <string name="notice_vpn_not_allowed">Android didn’t allow the VPN. Select Routing again and choose OK when asked.</string>
     <string name="notice_update_failed">The change couldn’t be applied, so the previous routing stays in place. Details are in Diagnostics.</string>
+    <string name="notice_interrupted">The VPN was interrupted. Apps with a country, and apps with blocking, have no internet until TV Router reconnects them, which it tries every 30 seconds.</string>
     <string name="notice_revoked">Routing stopped because another VPN took over or the VPN permission was removed.</string>
     <string name="notice_fgs_failed">Android didn’t let routing run in the background. Open TV Router and select Routing again.</string>
     <string name="notice_phone_failed">Couldn’t open Send from phone: %1$s</string>

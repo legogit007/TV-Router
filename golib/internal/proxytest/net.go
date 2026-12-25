@@ -170,6 +170,9 @@ func (n *Net) serveDNS(c net.Conn) {
 }
 
 func (n *Net) answer(network string, q []byte) []byte {
+	if len(q) < 12 {
+		return nil // no DNS header: a late packet for whoever had this port before
+	}
 	name := QueryName(q)
 	n.mu.Lock()
 	n.queries = append(n.queries, network+" "+name)

@@ -3,16 +3,29 @@
      backup and device-to-device transfer. WireGuard private keys must never
      leave the device. Format: developer.android.com/identity/data/autobackup
      ("Android 12 or higher"). A missing section would leave that mode fully
-     enabled, so both sections are present. -->
+     enabled, so both sections are present. Every domain is named: leaving out
+     "root" doesn't leave out the files, databases and preferences in it. -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="root" path="." />
-        <exclude domain="device_root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
         <exclude domain="external" path="." />
+        <exclude domain="device_root" path="." />
+        <exclude domain="device_file" path="." />
+        <exclude domain="device_database" path="." />
+        <exclude domain="device_sharedpref" path="." />
     </cloud-backup>
     <device-transfer>
         <exclude domain="root" path="." />
-        <exclude domain="device_root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
         <exclude domain="external" path="." />
+        <exclude domain="device_root" path="." />
+        <exclude domain="device_file" path="." />
+        <exclude domain="device_database" path="." />
+        <exclude domain="device_sharedpref" path="." />
     </device-transfer>
 </data-extraction-rules>

@@ -329,9 +329,15 @@ object Blocking {
         if (settings[KEY_VERSION] == version && ASSETS.all { File(d, it).isFile }) return
         for (name in ASSETS) {
             val tmp = File(d, "$name.tmp")
-            ctx.assets.open("blocklists/$name").use { input -> tmp.outputStream().use { input.copyTo(it) } }
+            ctx.assets.open("blocklists/$name").use { input ->
+                tmp.outputStream().use {
+                    input.copyTo(it)
+                    it.fd.sync()
+                }
+            }
             check(tmp.renameTo(File(d, name))) { "could not save $name" }
         }
+        d.syncFolder() // the lists are on the disk before the note that they are
         settings.edit { it[KEY_VERSION] = version }
     }
 

@@ -15,3 +15,4 @@ dependencyResolutionManagement {
 rootProject.name = "TVRouter"
 include(":app")
 include(":baselineprofile")
+include(":testapp")

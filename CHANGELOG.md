@@ -36,6 +36,19 @@ how things work.
   before you open an app.
 
 ### Fixed
+- An app with a country that was uninstalled and installed again while routing was
+  on used your normal connection until the next route change, though TV Router
+  showed its country. It now goes back through its country as soon as it's
+  installed. Updating an app never had this problem.
+- If routing fails while TV Router is closed, opening the app now says why, and the
+  log in Diagnostics has what happened meanwhile.
+- If Android interrupts the VPN during a change, TV Router now keeps its apps
+  blocked and reconnects by itself. They could end up on your normal connection.
+- A power cut just after a change can no longer lose which app uses which country,
+  or leave a cut-off block list.
+- Moving to a new device could copy TV Router's data, although it says it
+  doesn't. Every kind of stored data is now left out. Your configs were encrypted
+  with a key that can't leave the TV.
 - With several `[Peer]` sections in a config, only the server that carries internet
   traffic now decides whether a country is responding. Another one could hide a dead
   server, or make a working one look dead.
