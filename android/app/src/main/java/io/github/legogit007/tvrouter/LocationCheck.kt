@@ -1,6 +1,8 @@
 package io.github.legogit007.tvrouter
 
 import android.content.Context
+import androidx.datastore.preferences.core.MutablePreferences
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import java.util.Locale
@@ -14,15 +16,50 @@ import org.json.JSONObject
  * exit IP (golib/internal/geocheck): Cloudflare, country.is (MaxMind
  * GeoLite2), ipapi.is and proxycheck.io (which also says whether the IP is
  * known as a VPN or hosting address). Results are shown, never stored.
+ *
+ * The exit IP log (golib/tvroute/exitlog.go) belongs to it and has a switch of
+ * its own, also off by default: every 5 minutes while routing runs, it asks
+ * Cloudflare which exit IP each country has, so a "not available in your
+ * location" can be matched to the exit IP of that moment.
  */
 object LocationCheck {
     internal const val FILE = "location_check"
     internal val KEY_ON = booleanPreferencesKey("on")
+    internal val KEY_EXIT_LOG = booleanPreferencesKey("exit_log")
     internal val KEY_PROXYCHECK = stringPreferencesKey("proxycheck_key")
 
     fun enabled(ctx: Context): Boolean = settings(ctx)[KEY_ON] ?: false
 
-    fun setEnabled(ctx: Context, on: Boolean) = settings(ctx).edit { it[KEY_ON] = on }
+    fun setEnabled(ctx: Context, on: Boolean) = settings(ctx).edit { setOn(it, on) }
+
+    /** Off turns the exit IP log off too, so it never starts again unasked. Pure. */
+    internal fun setOn(p: MutablePreferences, on: Boolean) {
+        p[KEY_ON] = on
+        if (!on) p.remove(KEY_EXIT_LOG)
+    }
+
+    fun exitLogEnabled(ctx: Context): Boolean = exitLogIn(settings(ctx).current())
+
+    fun setExitLog(ctx: Context, on: Boolean) = settings(ctx).edit { setExitLogIn(it, on) }
+
+    /** Never kept without the location check: turning that on later would start the log unasked. Pure. */
+    internal fun setExitLogIn(p: MutablePreferences, on: Boolean) {
+        if (on && p[KEY_ON] == true) p[KEY_EXIT_LOG] = true else p.remove(KEY_EXIT_LOG)
+    }
+
+    /** On only while the location check is. Pure. */
+    internal fun exitLogIn(p: Preferences): Boolean = p[KEY_ON] == true && p[KEY_EXIT_LOG] == true
+
+    /**
+     * Starts or stops the exit IP log of the running router [r], as it is set
+     * now. Reads the setting under the lock, so the last change always wins.
+     */
+    @Synchronized
+    fun applyExitLog(ctx: Context, r: tvroute.Router) {
+        if (exitLogEnabled(ctx)) r.startExitLog(EXIT_LOG_EVERY_SEC) else r.stopExitLog()
+    }
+
+    private const val EXIT_LOG_EVERY_SEC = 300L
 
     /** Your own proxycheck.io API key (optional; raises its daily limit). */
     fun proxycheckKey(ctx: Context): String = settings(ctx)[KEY_PROXYCHECK].orEmpty()

@@ -177,6 +177,8 @@ data class UiState(
     val update: UpdateUi = UpdateUi(),
     /** Location check (LocationCheck.kt): wanted, running, last results by country. */
     val locationOn: Boolean = false,
+    /** The exit IP log is wanted; only ever true with [locationOn]. */
+    val exitLogOn: Boolean = false,
     val locationChecking: Boolean = false,
     val locations: Map<String, io.github.legogit007.tvrouter.LocationCheck.Row> = emptyMap(),
     val proxycheckKeySet: Boolean = false,
@@ -305,6 +307,9 @@ interface UiActions {
 
     /** Location check: turn it on or off (off by default). */
     fun toggleLocationCheck()
+
+    /** Exit IP log: turn it on or off (off by default). */
+    fun toggleExitLog()
 
     /** Ask the location services about every country's exit IP, through its tunnel. */
     fun checkLocations()

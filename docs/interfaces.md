@@ -143,7 +143,7 @@ hysteria2://PASSWORD@host:port/?sni=example.com&dns=192.168.1.5
   private addresses, and other ports on the DNS server, stay refused, so a home
   device whose name the DNS server knows can't be opened this way.
 - TV Router's checks of the proxy, *Check exit IPs* and the speed test use it too.
-  The exit check every 5 minutes doesn't need DNS and still goes to
+  The exit IP log, off by default, doesn't need DNS and still goes to
   `https://1.1.1.1/cdn-cgi/trace`, through the proxy, and so does the location
   check's own DNS.
 - **A DNS server at home can give answers for your home.** Many services pick a
@@ -223,7 +223,7 @@ All URIs start with `content://io.github.legogit007.tvrouter.import/`.
 | `CC` (country code) | Import or replace the country's config or proxy link | — | Remove it (refused while an app uses it) |
 | `spare/CC` | Add a spare config or proxy link | — | Remove all of the country's spares |
 | `lists` | Install a signed list bundle (`.tvrl`, up to 32 MiB) | — | — |
-| `status` | — | Routing status as JSON: `routing`, `router`, `blocking`, `exits` (exit-IP log), `routes`, `filteredHome`, `log`. No keys or configs. | — |
+| `status` | — | Routing status as JSON: `routing`, `router`, `blocking`, `exits` (exit IP log; empty while it is off), `routes`, `filteredHome`, `log`. No keys or configs. | — |
 | `candidates` | — | *Find new trackers* table as JSON (`on`, `dropped`, `hosts`, `connections`) | Empty the table |
 | `split` | Session split experiment, one line: `pkg=APP;mode=trace\|h2\|noh2;minutes=1–240;hosts=a.example,b.example` (up to 8 hosts) | Its state and trace as JSON | Turn it off |
 

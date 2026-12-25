@@ -205,9 +205,10 @@ Android may run it later.
 
 ## Privacy
 
-TV Router has no analytics, ads or account. While routing is on, it checks each
-country every 5 minutes with a small request to Cloudflare, sent through that
-country's tunnel or proxy, so Cloudflare sees that server's address and not yours. Other
+TV Router has no analytics, ads or account. While routing is on, it checks every
+few minutes that each country's own VPN server or proxy still answers. For a proxy,
+that is a small DNS request through it, to the DNS server its link names or, without
+one, to Cloudflare's `1.1.1.1`, which sees the proxy's address and not yours. Other
 requests of its own are for things you turn on or start, such as a speed test or
 an update check, or to find a country's server by name.
 [PRIVACY.md](PRIVACY.md) lists each one, where it goes, and what every

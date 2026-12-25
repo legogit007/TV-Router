@@ -128,13 +128,34 @@ func (t *tunnel) kind() string {
 	return config{t.cfg, t.link}.kind()
 }
 
-// stats returns the seconds since the last handshake, or a proxy's last
-// answer (-1 for none), and the bytes received and sent.
+// stats returns the seconds since the server's last handshake, or a proxy's
+// last answer (-1 for none), and the bytes received and sent.
 func (t *tunnel) stats() (age, rx, tx int64) {
 	if t.proxy != nil {
 		return t.proxy.Stats()
 	}
-	return deviceStats(t.dev)
+	server, rx, tx := deviceStats(t.dev, t.serverKey())
+	return server.age, rx, tx
+}
+
+// heard returns what the tunnel watch judges the country's server by: the
+// seconds since it was last heard, -1 for never, and the bytes sent to it.
+func (t *tunnel) heard() (age, sent int64) {
+	if t.proxy != nil {
+		age, _, sent = t.proxy.Stats()
+		return age, sent
+	}
+	server, _, _ := deviceStats(t.dev, t.serverKey())
+	return server.age, server.sent
+}
+
+// serverKey is the public key of the country's server: of several peers, the
+// one that carries internet traffic.
+func (t *tunnel) serverKey() string {
+	if t.cfg == nil {
+		return ""
+	}
+	return t.cfg.InternetPeer()
 }
 
 // carries reports whether what comes of p says something about a server. What
@@ -589,11 +610,12 @@ func (r *Router) startWithDevice(dev tun.Device) error {
 	r.life, r.endLife = context.WithCancel(context.Background())
 	stop := r.stop
 	r.mu.Unlock()
-	r.wg.Add(4)
+	r.wg.Add(5)
 	go r.readHost(dev)
 	go r.gcFlows(stop)
 	go r.watchTunnels(stop)
 	go r.watchStalls(stop)
+	go r.watchHealth(stop)
 	r.logf("routing started")
 	return nil
 }
@@ -651,6 +673,7 @@ func (r *Router) Stop() {
 		t.close()
 	}
 	r.wg.Wait()
+	r.StopExitLog() // so that it can be turned on again after another Start
 	r.logf("routing stopped")
 }
 
@@ -1207,8 +1230,15 @@ func (r *Router) StatusJSON() (out string) {
 	return string(b)
 }
 
-func deviceStats(dev wgengine.Device) (hs, rx, tx int64) {
-	hs = -1
+// peerStats is one peer's part: the seconds since its last handshake, -1 for
+// none, and the bytes sent to it.
+type peerStats struct{ age, sent int64 }
+
+// deviceStats returns what dev says of the peer with the public key
+// serverHex, and the bytes received from and sent to all its peers. The
+// engine lists the peers in any order.
+func deviceStats(dev wgengine.Device, serverHex string) (server peerStats, rx, tx int64) {
+	server.age = -1
 	if dev == nil {
 		return
 	}
@@ -1217,23 +1247,33 @@ func deviceStats(dev wgengine.Device) (hs, rx, tx int64) {
 		return
 	}
 	var sec int64
+	isServer := false
 	for line := range strings.SplitSeq(dump, "\n") {
 		k, v, ok := strings.Cut(line, "=")
 		if !ok {
 			continue
 		}
+		if k == "public_key" {
+			isServer = v == serverHex
+			continue
+		}
 		n, _ := strconv.ParseInt(v, 10, 64)
 		switch k {
 		case "last_handshake_time_sec":
-			sec = n
+			if isServer {
+				sec = n
+			}
 		case "rx_bytes":
 			rx += n
 		case "tx_bytes":
 			tx += n
+			if isServer {
+				server.sent = n
+			}
 		}
 	}
 	if sec > 0 {
-		hs = int64(time.Since(time.Unix(sec, 0)).Seconds())
+		server.age = int64(time.Since(time.Unix(sec, 0)).Seconds())
 	}
 	return
 }

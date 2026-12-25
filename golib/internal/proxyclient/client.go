@@ -333,6 +333,11 @@ func (c *Client) sent(n int, own bool) {
 	}
 }
 
+// Ask finds out whether an idle proxy still answers, the way it is done when
+// an app gets no answer: with checks until one is answered, for CheckFor at
+// most. It returns at once.
+func (c *Client) Ask() { c.sent(0, false) }
+
 // failed notes a dial that got nowhere.
 func (c *Client) failed(err error, own bool) {
 	if !errors.Is(err, context.Canceled) && (!noRoute(err) || Online()) {

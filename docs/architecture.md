@@ -112,7 +112,7 @@ Inside `tvroute`:
 - **Proxy countries**: `proxy.go`, on the same stack as the direct exit.
 - **Stitched ads**: `stitch.go` holds the rules and `split.go` the adb-only
   experiment.
-- **Staying up**: `tunnelwatch.go` and `spares.go`.
+- **Staying up**: `tunnelwatch.go`, `healthcheck.go` and `spares.go`.
 - **Diagnostics**: `exitlog.go`, `blockedrecent.go`,
   `candidates.go` and `connlog.go`.
 - **List updates**: `listupdate.go`.
@@ -186,6 +186,8 @@ Inside `tvroute`:
   it, it's asked for a DNS answer from the link's DNS server, or `1.1.1.1`, so a dead
   proxy is told from a site that doesn't answer. A dead DNS server is told from a dead
   proxy where the proxy says that it's there (`internal/proxyclient/linkdns.go`).
+  An idle tunnel sends nothing, so `healthcheck` asks every country's own server
+  every 5 minutes: a handshake for a VPN server, that DNS request for a proxy.
   `spares` first looks the endpoint name up again (dynamic DNS), then moves the country
   to its next spare config. The app-to-country map stays the same.
 - **Starting offline.** A tunnel whose server name can't be looked up yet starts

@@ -104,7 +104,7 @@ func testBackup(t *testing.T) string {
 		Countries: map[string][]string{"IN": {validConf(t), validConf(t)}, "UK": {validConf(t)}},
 		Apps:      []string{"com.example.tv", "in.startv.hotstar"},
 		Routes:    map[string]string{"in.startv.hotstar": "IN"},
-		Settings:  map[string]bool{"blocking": true, "updateDaily": false},
+		Settings:  map[string]bool{"blocking": true, "updateDaily": false, "exitLog": true},
 		Levels:    map[string]int{"com.example.tv": 2},
 		Home:      map[string]int{},
 		Allowed:   []string{"example.com", "cdn.example.net"},

@@ -1,8 +1,10 @@
 package tvroute
 
-// Exit-IP log: while routing runs, each country's tunnel is asked every few
-// minutes which public IP address it leaves from, so an app error can be
-// matched against the exit IP and country the tunnel had at that moment.
+// Exit-IP log: while it is on (StartExitLog), each country's tunnel is asked
+// every few minutes which public IP address it leaves from, so an app error
+// can be matched against the exit IP and country the tunnel had at that
+// moment. It is off unless the user turns it on: whether a server is still
+// there is the health check's business (healthcheck.go).
 //
 // The check runs on its own tiny userspace TCP/IP stack (gVisor) that uses
 // the tunnel's own address and pushes its packets straight into that
@@ -75,8 +77,8 @@ type exitEntry struct {
 type exitLog struct {
 	mu      sync.Mutex
 	entries []exitEntry
-	last    map[string]string // country -> last IP seen ("" after an error)
-	running bool
+	last    map[string]string  // country -> last IP seen ("" after an error)
+	end     context.CancelFunc // ends the checks; nil while the log is off
 }
 
 // exitProbe is one check's stack, attached to one tunnel while it runs.
@@ -171,9 +173,9 @@ func (e *exitProbe) close() {
 }
 
 // withExitStack attaches a check stack to t for one check and calls fn
-// with a dialer that reaches IP addresses through t. Only one check per
-// tunnel runs at a time.
-func (r *Router) withExitStack(t *tunnel, timeout time.Duration, fn func(ctx context.Context, dial geocheck.DialIP)) error {
+// with a dialer that reaches IP addresses through t, until life ends. Only
+// one check per tunnel runs at a time.
+func (r *Router) withExitStack(life context.Context, t *tunnel, timeout time.Duration, fn func(ctx context.Context, dial geocheck.DialIP)) error {
 	if !t.addr4.IsValid() {
 		return errors.New("tunnel has no IPv4 address")
 	}
@@ -182,7 +184,6 @@ func (r *Router) withExitStack(t *tunnel, timeout time.Duration, fn func(ctx con
 		mtu = t.cfg.MTU
 	}
 	// The exit-IP log and the location check take turns on a tunnel.
-	life := r.lifetime()
 	t.checkMu.Lock()
 	defer t.checkMu.Unlock()
 	if life.Err() != nil {
@@ -237,9 +238,9 @@ func (r *Router) withExitStack(t *tunnel, timeout time.Duration, fn func(ctx con
 }
 
 // checkExit makes one request through t and returns what it saw.
-func (r *Router) checkExit(t *tunnel) (ent exitEntry) {
+func (r *Router) checkExit(life context.Context, t *tunnel) (ent exitEntry) {
 	ent = exitEntry{Time: time.Now().Unix(), Country: t.country}
-	err := r.withExitStack(t, exitTimeout, func(ctx context.Context, dial geocheck.DialIP) {
+	err := r.withExitStack(life, t, exitTimeout, func(ctx context.Context, dial geocheck.DialIP) {
 		tr := &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				return dial(ctx, exitProbeAddr)
@@ -321,9 +322,8 @@ func shortErr(err error) string {
 	return s
 }
 
+// add records e. l.mu is held.
 func (l *exitLog) add(e exitEntry) (prev string, changed bool) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
 	if l.last == nil {
 		l.last = map[string]string{}
 	}
@@ -336,24 +336,31 @@ func (l *exitLog) add(e exitEntry) (prev string, changed bool) {
 	return prev, !seen || prev != e.IP
 }
 
-// checkAllExits checks every country's tunnel once, one after another.
-func (r *Router) checkAllExits() {
+// countryTunnels are the countries' tunnels, in order, without the direct exit.
+func (r *Router) countryTunnels() (ts []*tunnel) {
 	r.mu.Lock()
-	var ts []*tunnel
 	for _, t := range r.tuns {
-		if t.isCountry() { // not the direct exit
+		if t.isCountry() {
 			ts = append(ts, t)
 		}
 	}
 	r.mu.Unlock()
 	sort.Slice(ts, func(i, j int) bool { return ts[i].country < ts[j].country })
-	life := r.lifetime()
-	for _, t := range ts {
-		e := r.checkExit(t)
-		if life.Err() != nil {
+	return ts
+}
+
+// checkAllExits checks every country's tunnel once, one after another, until
+// life ends.
+func (r *Router) checkAllExits(life context.Context) {
+	for _, t := range r.countryTunnels() {
+		e := r.checkExit(life, t)
+		r.exits.mu.Lock()
+		if life.Err() != nil { // under the lock: StopExitLog has cleared the log
+			r.exits.mu.Unlock()
 			return // cut short: it says nothing about the tunnel
 		}
 		prev, changed := r.exits.add(e)
+		r.exits.mu.Unlock()
 		switch {
 		case e.Err != "":
 			if changed { // first failure after a success (or at start)
@@ -368,48 +375,62 @@ func (r *Router) checkAllExits() {
 }
 
 // StartExitLog checks every tunnel's exit IP now (after a short delay) and
-// then every intervalSec seconds (at least 60) until Stop. Call it after
-// Start; a second call while it runs does nothing.
+// then every intervalSec seconds (at least 60) until StopExitLog or Stop.
+// Call it after Start; a second call while it runs does nothing.
 func (r *Router) StartExitLog(intervalSec int) (err error) {
 	defer recoverTo(&err)
-	every := time.Duration(intervalSec) * time.Second
-	if every < exitMinEvery {
-		every = exitMinEvery
-	}
+	every := max(time.Duration(intervalSec)*time.Second, exitMinEvery)
 	r.mu.Lock()
-	stop := r.stop
-	r.mu.Unlock()
-	if stop == nil {
+	defer r.mu.Unlock()
+	if r.stop == nil {
 		return errors.New("routing is not started")
 	}
 	r.exits.mu.Lock()
-	if r.exits.running {
-		r.exits.mu.Unlock()
+	defer r.exits.mu.Unlock()
+	if r.exits.end != nil {
 		return nil
 	}
-	r.exits.running = true
-	r.exits.mu.Unlock()
-	r.wg.Add(1)
+	life, end := context.WithCancel(r.life)
+	r.exits.end = end
+	r.wg.Add(1) // r.stop != nil, so Stop has not reached wg.Wait yet
 	go func() {
 		defer r.wg.Done()
+		defer end()
 		defer func() {
-			_ = recover()
+			p := recover()
+			if p == nil {
+				return
+			}
 			r.exits.mu.Lock()
-			r.exits.running = false
+			if life.Err() == nil { // no later run has taken over
+				r.exits.end = nil
+			}
 			r.exits.mu.Unlock()
+			r.logf("exit IP log stopped: %v", p)
 		}()
 		wait := exitFirstDelay
 		for {
 			select {
-			case <-stop:
+			case <-life.Done():
 				return
 			case <-time.After(wait):
 			}
-			r.checkAllExits()
+			r.checkAllExits(life)
 			wait = every
 		}
 	}()
 	return nil
+}
+
+// StopExitLog ends the checks, one in progress included, and forgets what
+// they found. It doesn't wait for them.
+func (r *Router) StopExitLog() {
+	r.exits.mu.Lock()
+	defer r.exits.mu.Unlock()
+	if r.exits.end != nil {
+		r.exits.end()
+	}
+	r.exits.end, r.exits.entries, r.exits.last = nil, nil, nil
 }
 
 // ExitLogJSON returns the recorded checks, oldest first.

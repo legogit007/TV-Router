@@ -63,9 +63,6 @@ class RouterVpnService : VpnService() {
         private const val CHANNEL = "routing"
         private const val NOTIFICATION_ID = 1
 
-        /** How often each country's exit IP is checked while routing runs. */
-        private const val EXIT_LOG_EVERY_SEC = 300L
-
         /** Checks and a stopping service close their tunnels in seconds. Past this, routing starts anyway: without it, apps use the normal connection. */
         private const val KEYS_WAIT_MS = 10_000L
         private const val LIST_CHECK_EVERY_MS = 60 * 60 * 1000L
@@ -394,11 +391,8 @@ class RouterVpnService : VpnService() {
             val store = ConfigStore(this)
             if (router === r && tunnelStamps.any { (country, stamp) -> store.stamp(country) != stamp }) guarded { updateRouting() }
         }
-        // Exit-IP log (golib/tvroute/exitlog.go): each country's public IP
-        // every 5 minutes, in memory only, so a "not available in your
-        // location" can be matched to the exit IP of that moment.
         try {
-            r.startExitLog(EXIT_LOG_EVERY_SEC)
+            LocationCheck.applyExitLog(this, r)
         } catch (e: Exception) {
             log("Exit IP log not started: ${e.message}")
         }

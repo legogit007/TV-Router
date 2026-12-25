@@ -86,6 +86,7 @@ internal class RecordingActions : UiActions {
     override fun routingStatus() = Unit
     override fun checkExitIps() = Unit
     override fun toggleLocationCheck() = Unit
+    override fun toggleExitLog() = Unit
     override fun checkLocations() = Unit
     override fun editProxycheckKey(open: Boolean) = Unit
     override fun saveProxycheckKey(key: String) = Unit
