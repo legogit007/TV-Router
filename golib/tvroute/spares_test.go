@@ -315,6 +315,32 @@ func TestAddTunnelStartsSpareWhenMainFails(t *testing.T) {
 	}
 }
 
+// Configs the app couldn't read are "": the ones after them are used, under
+// their own numbers, and nothing of a failed start is left for the next one.
+func TestUnreadableConfigsKeepTheirPlace(t *testing.T) {
+	good, _ := fakeServerConf(t, "127.0.0.1", "203.0.113.8")
+	r := NewRouter(&lineLog{}, fakeOwner{})
+	defer r.Stop()
+	if err := errors.Join(r.AddSpare("NZ", ""), r.AddSpare("NZ", good), r.AddTunnel("NZ", "")); err != nil {
+		t.Fatal(err)
+	}
+	if s := tunnelStatus(t, r, "NZ"); s.Config != 3 || s.Configs != 3 {
+		t.Fatalf("status: %+v", s)
+	}
+	if err := errors.Join(r.RemoveTunnel("NZ"), r.AddSpare("NZ", "")); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.AddTunnel("NZ", ""); err == nil {
+		t.Fatal("started without a usable config")
+	}
+	if err := r.AddTunnel("NZ", good); err != nil {
+		t.Fatal(err)
+	}
+	if s := tunnelStatus(t, r, "NZ"); s.Configs != 1 {
+		t.Fatalf("a spare of the failed start is still there: %+v", s)
+	}
+}
+
 func TestAddSpareRules(t *testing.T) {
 	r := NewRouter(&lineLog{}, fakeOwner{})
 	defer r.Stop()

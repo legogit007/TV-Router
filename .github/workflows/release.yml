@@ -97,14 +97,29 @@ jobs:
           chmod +x "$lib/arm64-v8a.so"
           GOOS=android GOARCH=arm64 "$RUNNER_TEMP/bin/cyclonedx-gomod" bin -json \
             -output "$RUNNER_TEMP/golib-raw.cdx.json" "$lib/arm64-v8a.so"
+          # golang.org/x/crypto is built from a copy with one file changed, and
+          # BoringSSL's cipher is compiled into golib
+          # (golib/internal/boringssl/README.md): the SBOM says both.
+          crypto=$(go version -m "$lib/armeabi-v7a.so" | awk '$1 == "dep" && $2 == "golang.org/x/crypto" {print $3}')
+          read -r boringssl boringssl_commit < golib/internal/boringssl/release.txt
           # gomobile builds golib through a `replace` to the folder it was
           # copied to, so the SBOM names that folder. Name the module and
           # the commit instead, everywhere the old name or reference appears.
-          jq --arg sha "$GITHUB_SHA" '
+          jq --arg sha "$GITHUB_SHA" --arg crypto "$crypto" --arg bssl "$boringssl" --arg bsslCommit "$boringssl_commit" '
             ([.components[] | select(.name == "/tmp/tvrouter-build/golib")] | if length == 1 then .[0] else error("golib component not found once") end) as $old
             | ("pkg:golang/github.com/legogit007/tv-router/golib@" + $sha + "?goarch=arm64&goos=android&type=module") as $purl
             | walk(if type == "string" and (. == $old["bom-ref"] or . == $old.purl) then $purl else . end)
             | (.components[] | select(.name == "/tmp/tvrouter-build/golib")) |= (.name = "github.com/legogit007/tv-router/golib" | .version = $sha)
+            | ([.components[] | select(.name == "/tmp/tvrouter-build/crypto")] | if length == 1 then .[0] else error("crypto component not found once") end) as $copy
+            | ("pkg:golang/golang.org/x/crypto@" + $crypto + "?goarch=arm64&goos=android&type=module") as $cryptoPurl
+            | walk(if type == "string" and (. == $copy["bom-ref"] or . == $copy.purl) then $cryptoPurl else . end)
+            | (.components[] | select(.name == "/tmp/tvrouter-build/crypto")) |= (.name = "golang.org/x/crypto" | .version = $crypto
+                | .pedigree = {notes: "One file changed: golib/internal/boringssl/chacha20poly1305_noasm.go.txt"})
+            | ("pkg:github/google/boringssl@" + $bsslCommit) as $bsslPurl
+            | .components += [{"bom-ref": $bsslPurl, type: "library", name: "boringssl", version: $bssl, purl: $bsslPurl,
+                licenses: [{license: {id: "Apache-2.0"}}], description: "ChaCha20-Poly1305 for 32-bit ARM only"}]
+            | .dependencies += [{ref: $bsslPurl}]
+            | (.dependencies[] | select(.ref == $purl)).dependsOn |= ((. // []) + [$bsslPurl])
           ' "$RUNNER_TEMP/golib-raw.cdx.json" > "$RUNNER_TEMP/golib.cdx.json"
           if grep -q tvrouter-build "$RUNNER_TEMP/golib.cdx.json"; then
             echo "::error::The Go SBOM still names the build folder."

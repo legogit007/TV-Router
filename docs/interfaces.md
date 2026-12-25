@@ -189,12 +189,15 @@ network that blocks UDP the country shows *Not responding*; there is no other wa
 to the server. Up to 32 MiB can wait for apps to read it, and at most 2 MiB of that
 for each of their connections. So a download an app has paused holds up nothing
 else, but about 16 that are stalled completely stop the country until one goes on.
-An older TV Router can't read a Hysteria 2 link, or a backup with one.
+An older TV Router can't read a Hysteria 2 link, or a backup with one. 0.24.0
+and older also refuse a backup with sites you blocked yourself.
 
 ## Countries and spares
 
 Each country is named by a two-letter code (`A`–`Z`, for example `IN`). A
-country holds one config or proxy link and up to four spares, of any kind.
+country holds one config or proxy link and up to four spares, of any kind. On
+the TV, *Countries* › a country lists them, makes a spare the main one, and
+removes one or all.
 
 ## Send from phone and Back up with phone (input and output)
 
@@ -239,7 +242,9 @@ before an adb import, so for a SOCKS5 link the warning that it isn't encrypted i
 written to the log and shown in *Countries*. In `status`, each country has a `kind`
 (`wireguard`, `amneziawg`, `shadowsocks`, `socks5` or `hysteria2`), and a proxy's
 `handshakeAgeSec` is the time since its last answer. `dnsNotResponding` is true when
-a proxy answers but the DNS server in its link doesn't.
+a proxy answers but the DNS server in its link doesn't. `stalls` counts the times
+since routing started that a tunnel in use stopped receiving, `stallsServerSilent`
+those in which its server didn't answer either, and `longestStallMs` is the longest.
 
 Writes run in the background; the result appears in *Diagnostics › Log*, and
 list updates also show a notice on the TV. Full steps are in
@@ -253,9 +258,10 @@ A list bundle carries any of six list files (`hagezi-pro.txt`,
 signed with the key built into the app, at least one list is newer than the
 one in use and none is older. The format is a short text header (one line per
 file with its size and SHA-256, then the signature) followed by the files; see
-[`listbundle.go`](../golib/internal/listbundle/listbundle.go). The optional
-daily download fetches only the three HaGeZi files, from jsDelivr, with the
-same checks except the signature. Details:
+[`listbundle.go`](../golib/internal/listbundle/listbundle.go). *Update
+lists now* and the optional daily check fetch the three HaGeZi files from
+jsDelivr, with the same checks except the signature, and TV Router's own as a
+signed bundle: `lists.tvrl` on this repository's `lists` branch, if there is one. Details:
 [building.md](building.md#6-signed-blocklist-updates).
 
 ## Desktop tools

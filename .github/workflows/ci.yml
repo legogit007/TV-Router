@@ -81,6 +81,27 @@ jobs:
       - name: Known vulnerabilities
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
+  # The 32-bit ARM encryption, which no other job runs: these machines are
+  # 64-bit.
+  go-arm:
+    name: 32-bit ARM encryption
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: golib/go.mod
+          cache-dependency-path: golib/go.sum
+      - name: BoringSSL's files are Google's, unchanged
+        run: scripts/update-boringssl.sh && test -z "$(git status --porcelain)" || { git status --short; exit 1; }
+      - name: Compiler and emulator for 32-bit ARM
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends g++-arm-linux-gnueabihf qemu-user
+      - name: Tests
+        run: scripts/test-boringssl.sh
+
   go-lint:
     name: Go lint
     runs-on: ubuntu-latest

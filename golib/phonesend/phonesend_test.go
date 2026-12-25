@@ -77,7 +77,7 @@ func (f *fakeEvents) Opened(ip string) {
 	defer f.mu.Unlock()
 	f.opened = append(f.opened, ip)
 }
-func (f *fakeEvents) Countries() string  { return "IN,nz, UK,../x" }
+func (f *fakeEvents) Countries() string  { return "IN,nz, UK+,+,../x" }
 func (f *fakeEvents) Stopped(why string) { f.stopped <- why }
 func (f *fakeEvents) count() int         { f.mu.Lock(); defer f.mu.Unlock(); return len(f.offers) }
 
@@ -276,7 +276,7 @@ func TestPageAndHeaders(t *testing.T) {
 		t.Error("key missing or a named input")
 	}
 	// Countries from the app, well-formed codes only.
-	if !strings.Contains(string(body), `data-known="IN,UK"`) {
+	if !strings.Contains(string(body), `data-known="IN,UK&#43;"`) {
 		t.Errorf("known countries not filtered: %s", body[strings.Index(string(body), "data-known"):][:40])
 	}
 }

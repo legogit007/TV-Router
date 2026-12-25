@@ -54,6 +54,10 @@ private val countryNames = java.util.concurrent.ConcurrentHashMap<Pair<Locale, S
 
 /**
  * The allowed name that covers [name] other than [name] itself (an allowed
- * name also allows its subdomains, as in filter.List.Match), or null.
+ * name also allows its subdomains, as in filter.List.Match), or null. A name
+ * in [blocked] that is closer to [name] wins, as in the router.
  */
-internal fun allowedParent(name: String, allowed: List<String>): String? = allowed.firstOrNull { it != name && name.endsWith(".$it") }
+internal fun allowedParent(name: String, allowed: List<String>, blocked: List<String> = emptyList()): String? {
+    val parent = allowed.filter { name.endsWith(".$it") }.maxByOrNull { it.length } ?: return null
+    return parent.takeIf { blocked.none { (it == name || name.endsWith(".$it")) && it.length > parent.length } }
+}

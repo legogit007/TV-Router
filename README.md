@@ -214,8 +214,9 @@ an update check, or to find a country's server by name.
 permission is for. The *Permissions* pane shows what Android allows right now.
 
 Blocking uses [HaGeZi's DNS blocklists](https://github.com/hagezi/dns-blocklists)
-(GPL-3.0) and TV Router's own TV lists. They ship inside the app, and can update
-once a day if you turn on *Update lists automatically* (off by default).
+(GPL-3.0) and TV Router's own TV lists. They ship inside the app. *Update lists
+now* fetches newer ones, and *Update lists automatically* (off by default) does so
+once a day. You can also block sites of your own, and allow one that a list blocks.
 
 ## For developers
 

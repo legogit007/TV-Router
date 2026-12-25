@@ -90,9 +90,19 @@
     'SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC ' +
     'VE VG VI VN VU WF WS YE YT ZA ZM ZW'
   ).split(' ');
-  var known = (app.getAttribute('data-known') || '').split(',').filter(function (c) {
-    return /^[A-Z]{2}$/.test(c);
-  });
+  // "UK,NZ+": the countries on the TV, a plus for one that has no room for
+  // another spare.
+  var full = [];
+  var known = (app.getAttribute('data-known') || '')
+    .split(',')
+    .map(function (c) {
+      if (c.slice(-1) !== '+') return c;
+      full.push(c.slice(0, -1));
+      return c.slice(0, -1);
+    })
+    .filter(function (c) {
+      return /^[A-Z]{2}$/.test(c);
+    });
 
   var names = null;
   try {
@@ -123,7 +133,7 @@
   opt(sel, '', 'Choose a country');
   if (known.length) {
     var g = document.createElement('optgroup');
-    g.label = 'Already on your TV (sending replaces it)';
+    g.label = 'Already on your TV';
     known.forEach(function (c) {
       opt(g, c, nameOf(c) + ' (' + c + ')');
     });
@@ -159,7 +169,10 @@
       return;
     }
     var t = guessed ? 'Guessed from the file name. Check it. ' : '';
-    if (known.indexOf(c) >= 0) t += 'Your TV already has ' + nameOf(c) + '; this replaces it.';
+    if (full.indexOf(c) >= 0)
+      t += nameOf(c) + ' has all the spares it can hold. On the TV you can only replace its main config.';
+    else if (known.indexOf(c) >= 0)
+      t += 'Your TV already has ' + nameOf(c) + '. There you can replace it or add this one as a spare.';
     ccHint.textContent = t;
     ccHint.className = 'hint';
   }

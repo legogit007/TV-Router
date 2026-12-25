@@ -1,9 +1,10 @@
 // Package listbundle builds and checks signed blocklist updates.
 //
 // A bundle is one file, made and signed on a computer (cmd/listsign) and
-// sent to the TV over adb. The TV checks it against the Ed25519 public key
-// built into the APK. The optional daily download (Sources) fetches only
-// HaGeZi's lists, which get the same checks except the signature.
+// sent to the TV over adb, or published for the TV to download (OwnURL). The
+// TV checks it against the Ed25519 public key built into the APK. The download
+// also fetches HaGeZi's lists (Sources), which get the same checks except the
+// signature.
 //
 // Format (version 1), all text lines end in "\n":
 //
@@ -240,6 +241,18 @@ func readHeader(br *bufio.Reader, pub ed25519.PublicKey) ([]entry, error) {
 // lists that became newer, as "name version" lines. On any error nothing in
 // dir changes.
 func Install(path string, pub ed25519.PublicKey, dir string) (string, error) {
+	return install(path, pub, dir, false)
+}
+
+// InstallFetched is Install for a bundle the TV downloaded from OwnURL. The
+// same bundle is there every time until a newer one is published, so a list
+// that isn't newer is left out rather than refused, and "" (no error) means
+// nothing was newer.
+func InstallFetched(path string, pub ed25519.PublicKey, dir string) (string, error) {
+	return install(path, pub, dir, true)
+}
+
+func install(path string, pub ed25519.PublicKey, dir string, skipOlder bool) (string, error) {
 	st, err := os.Stat(path)
 	if err != nil {
 		return "", err
@@ -295,8 +308,8 @@ func Install(path string, pub ed25519.PublicKey, dir string) (string, error) {
 	for i, e := range es {
 		names[i] = e.name
 	}
-	out, err := commit(staging, dir, names, false)
-	ok = err == nil
+	out, err := commit(staging, dir, names, skipOlder)
+	ok = err == nil && out != ""
 	return out, err
 }
 
@@ -310,6 +323,11 @@ var Sources = map[string]string{
 	"hagezi-doh.txt": "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/doh-onlydomains.txt",
 	DoHIPs:           "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/ips/doh.txt",
 }
+
+// OwnURL is where the TV downloads TV Router's own lists: a signed bundle, so
+// nobody but the holder of the signing key can change what it brings,
+// whoever serves it.
+const OwnURL = "https://raw.githubusercontent.com/legogit007/tv-router/lists/lists.tvrl"
 
 // HaGeZi are the lists the TV downloads itself (InstallDownloaded).
 func HaGeZi() []string { return []string{Pro, "hagezi-doh.txt", DoHIPs} }

@@ -10,6 +10,7 @@ import androidx.lifecycle.viewModelScope
 import io.github.legogit007.tvrouter.ui.AppPrivacy
 import io.github.legogit007.tvrouter.ui.BackupAskUi
 import io.github.legogit007.tvrouter.ui.BlockedSite
+import io.github.legogit007.tvrouter.ui.CountryConfigs
 import io.github.legogit007.tvrouter.ui.LiveStats
 import io.github.legogit007.tvrouter.ui.PendingUi
 import io.github.legogit007.tvrouter.ui.PhoneUi
@@ -18,10 +19,12 @@ import io.github.legogit007.tvrouter.ui.RestoreUi
 import io.github.legogit007.tvrouter.ui.RoutingPhase
 import io.github.legogit007.tvrouter.ui.Speed
 import io.github.legogit007.tvrouter.ui.UiApp
+import io.github.legogit007.tvrouter.ui.UiConfig
 import io.github.legogit007.tvrouter.ui.UiPermission
 import io.github.legogit007.tvrouter.ui.UiState
 import io.github.legogit007.tvrouter.ui.UpdatePhase
 import io.github.legogit007.tvrouter.ui.UpdateUi
+import io.github.legogit007.tvrouter.ui.countConfigs
 import io.github.legogit007.tvrouter.ui.isProxy
 import io.github.legogit007.tvrouter.ui.lastHeard
 import kotlin.coroutines.resume
@@ -279,7 +282,8 @@ class RouterViewModel(private val context: Application) : ViewModel() {
             }
             val countries = store.countries()
             val spares = countries.associateWith { store.spareCount(it) }.filterValues { it > 0 }
-            val configs = countries.associateWith { store.configs(it) }
+            val stored = countries.associateWith { store.configs(it) }
+            val configs = stored.mapValues { (_, c) -> countConfigs(c.list.map { it.kind to it.psk }) }
             val psk = configs.mapValues { (_, c) -> c.withPsk to c.keyed }
             val proxies = configs.filterValues { it.proxies > 0 }
             // The demo's first country has a spare, so it has two configs.
@@ -295,7 +299,7 @@ class RouterViewModel(private val context: Application) : ViewModel() {
                 UiPermission(it.name, it.granted, it.asksUser, it.onThisAndroid)
             }
             val vpnAllowed = Permissions.vpnAllowed(ctx)
-            val allowed = Blocking.allowed(ctx)
+            val sites = Blocking.sites(ctx)
             val updateBase = UpdateUi(
                 supported = Updater.supported(ctx),
                 current = BuildConfig.VERSION_NAME,
@@ -325,11 +329,13 @@ class RouterViewModel(private val context: Application) : ViewModel() {
                         locationOn = locationOn,
                         proxycheckKeySet = keySet,
                         autoListsOn = autoListsOn, listsChecked = listsChecked,
+                        listsChecking = Blocking.checking, listsResult = Blocking.checkResult,
                         loaded = true,
                         localDevices = LocalNetwork.enabled(ctx), localDevicesSupported = LocalNetwork.supported,
                         permissions = permissions, vpnAllowed = vpnAllowed,
                         privacy = privacy,
-                        allowed = allowed,
+                        allowed = sites.allowed, blockedSites = sites.blocked,
+                        configs = if (demoStats && countries.isEmpty()) DEMO_CONFIGS else stored,
                         // The demo puts its first country on spare 1, so it needs one to show.
                         spares = if (demoStats && countries.isEmpty()) DEMO_COUNTRIES.take(1).associateWith { 1 } else spares,
                         psk = if (demoStats && countries.isEmpty()) demoPsk else psk,
@@ -724,19 +730,86 @@ class RouterViewModel(private val context: Application) : ViewModel() {
     }
 
     /**
-     * Allows [name] for every app, or blocks it again (Blocking.setAllowed).
+     * Allows [name] for every app, or leaves it to the lists again (Blocking.setSite).
      * Takes effect in the router at once, with no reconnect.
      */
     fun setAllowed(name: String, allow: Boolean) {
         dismissNotice()
+        setSite(name, if (allow) true else null, if (allow) "Allowed $name for every app." else "$name is no longer allowed.")
+    }
+
+    /** Blocks [name] for every app with blocking on, or leaves it to the lists again. */
+    fun setBlocked(name: String, block: Boolean) {
+        dismissNotice()
+        setSite(name, if (block) false else null, if (block) "Blocked $name for every app." else "$name is no longer blocked by you.")
+    }
+
+    private fun setSite(name: String, allow: Boolean?, done: String) {
         worker.execute {
             try {
-                val next = Blocking.setAllowed(context, name, allow)
-                append(if (allow) "Allowed $name for every app." else "$name is blocked again.")
-                main.post { _state.update { it.copy(allowed = next) } }
+                val sites = Blocking.setSite(context, name, allow)
+                append(done)
+                main.post { _state.update { it.copy(allowed = sites.allowed, blockedSites = sites.blocked) } }
             } catch (e: Exception) {
-                main.post { notice(context.getString(R.string.allow_failed, e.message ?: e.javaClass.simpleName)) }
+                main.post { notice(context.getString(R.string.sites_failed, e.message ?: e.javaClass.simpleName)) }
             }
+        }
+    }
+
+    fun addBlockedSite(open: Boolean) {
+        dismissNotice()
+        _state.update { it.copy(addingSite = open, siteError = null) }
+    }
+
+    fun blockSite(text: String) {
+        val name = Tvroute.siteName(text)
+        if (name.isEmpty()) {
+            _state.update { it.copy(siteError = context.getString(R.string.block_site_invalid)) }
+            return
+        }
+        addBlockedSite(false)
+        setBlocked(name, true)
+    }
+
+    fun updateLists() {
+        dismissNotice()
+        Blocking.update(context)
+    }
+
+    /** Makes config [index] of [country] the main one; a running tunnel restarts with it. */
+    fun makeMain(country: String, index: Int, seen: Long) =
+        changeConfigs(country, seen, "config ${index + 1} is the main one now") { store.makeMain(country, index, seen) }
+
+    /** Removes config [index] of [country], or all of them ([index] null). */
+    fun removeConfig(country: String, index: Int?, seen: Long) = if (index == null) {
+        changeConfigs(country, seen, "removed with all its configs") { store.removeAll(country, seen) }
+    } else {
+        changeConfigs(country, seen, "config ${index + 1} removed") { store.remove(country, index, seen) }
+    }
+
+    /** The last change of configs asked for, by the configs it was made from; null once it failed. Main thread. */
+    private var changedFrom: Pair<String, Long>? = null
+
+    private fun changeConfigs(country: String, seen: Long, done: String, change: () -> Unit) {
+        // Pressed again before the screen showed the result.
+        if (changedFrom == country to seen) return
+        changedFrom = country to seen
+        dismissNotice()
+        worker.execute {
+            try {
+                change()
+                append("[$country] $done.")
+                RouterVpnService.applyReimport(context, country)
+            } catch (e: Exception) {
+                val name = io.github.legogit007.tvrouter.ui.countryName(country)
+                main.post {
+                    changedFrom = null
+                    notice(context.getString(R.string.configs_failed, name, e.message ?: e.javaClass.simpleName))
+                }
+            }
+            // The last test was of the configs as they were.
+            main.post { _state.update { it.copy(speedResults = it.speedResults - country) } }
+            refresh()
         }
     }
 
@@ -788,10 +861,10 @@ class RouterViewModel(private val context: Application) : ViewModel() {
             Blocking.setAutoUpdate(context, on)
             keep { it.copy(autoListsOn = on) }
             // Turning it on checks now; after that, once a day while routing runs.
-            if (on) Blocking.updateIfDue(context, RoutingState.router, force = true)
+            if (on && Blocking.enabled(context)) Blocking.update(context)
         }
         _state.update { it.copy(autoListsOn = on) }
-        append(if (on) "Automatic list updates turned on: checking HaGeZi's lists now." else "Automatic list updates turned off.")
+        append(if (on) "Automatic list updates turned on: checking now." else "Automatic list updates turned off.")
     }
 
     fun routingStatus() {
@@ -1248,9 +1321,9 @@ class RouterViewModel(private val context: Application) : ViewModel() {
     }
 
     /**
-     * Speed test: downloads 10 MB per country through its own tunnel from
-     * Cloudflare's speed-test endpoint, one country at a time. Uses the same
-     * keys as routing, so routing must be off (a key can't run twice).
+     * Speed test: downloads from Cloudflare's speed-test endpoint through each
+     * config, spares too, one at a time. Uses the same keys as routing, so
+     * routing must be off (a key can't run twice).
      */
     fun testSpeed() {
         dismissNotice()
@@ -1266,37 +1339,62 @@ class RouterViewModel(private val context: Application) : ViewModel() {
         }
         _state.update { it.copy(speedTesting = true) }
         probe { p ->
-            val results = mutableMapOf<String, String>()
             try {
                 for (cc in store.countries()) {
+                    // Each result shows as soon as it is there: a country can take half a minute.
+                    val shown = StringBuilder()
+                    for ((i, conf) in store.load(cc).configs.withIndex()) {
+                        val name = if (i == 0) cc else "$cc spare $i"
+                        val result = conf.fold({ speedOf(p, name, it) }) {
+                            append("[$name] speed test: the config can't be read: ${it.message}")
+                            context.getString(R.string.speed_failed)
+                        }
+                        if (p.stopped) break // cut short: it says nothing about the config
+                        if (i == 0) shown.append(result) else shown.append(context.getString(R.string.speed_spare, i, result))
+                        val line = shown.toString()
+                        main.post { _state.update { it.copy(speedResults = it.speedResults + (cc to line)) } }
+                    }
                     if (p.stopped) break
-                    try {
-                        p.prober.addTunnel(cc, store.get(cc))
-                    } catch (e: Exception) {
-                        append("[$cc] speed test: tunnel failed: ${e.message}")
-                        results[cc] = context.getString(R.string.speed_failed)
-                    }
-                }
-                val rows = JSONArray(p.prober.speedTestAll("", SPEED_TEST_BYTES, 30))
-                for (i in 0 until rows.length()) {
-                    val row = rows.getJSONObject(i)
-                    val cc = row.getString("name")
-                    results[cc] = if (row.has("error") && !row.has("mbps")) {
-                        append("[$cc] speed test failed: ${row.getString("error")}")
-                        context.getString(R.string.speed_failed)
-                    } else {
-                        // "mbps" is left out of the JSON when it is 0 (Go omitempty).
-                        val mbps = row.optDouble("mbps", 0.0)
-                        append("[$cc] speed test: %.1f Mbit/s, %d ms to first byte".format(mbps, row.optLong("latencyMs")))
-                        context.getString(R.string.speed_result, mbps, row.optLong("latencyMs"))
-                    }
                 }
             } catch (e: Exception) {
                 append("Speed test failed: ${e.message}")
             }
-            if (p.stopped) results.clear() // cut short: they say nothing about the countries
-            main.post { _state.update { it.copy(speedTesting = false, speedResults = it.speedResults + results) } }
+            main.post { _state.update { it.copy(speedTesting = false) } }
         }
+    }
+
+    /** Tests one config, with no other running, and returns what the screen shows. */
+    private fun speedOf(p: Probe, name: String, conf: String): String {
+        try {
+            p.prober.addTunnel(name, conf)
+            val row = JSONArray(p.prober.speedTestAll("", 0, SPEED_TIMEOUT_SEC)).getJSONObject(0)
+            if (!row.has("error")) {
+                // Go leaves a 0 out of the JSON.
+                val mbps = row.optDouble("mbps", 0.0)
+                val idle = row.optLong("latencyMs")
+                val loaded = row.optLong("loadedMs")
+                append(
+                    "[$name] speed test: %.1f Mbit/s, delay %d ms, %s while downloading".format(
+                        mbps,
+                        idle,
+                        if (loaded >
+                            0
+                        ) {
+                            "$loaded ms"
+                        } else {
+                            "unknown"
+                        }
+                    )
+                )
+                return context.getString(R.string.speed_result, mbps, idle)
+            }
+            if (!p.stopped) append("[$name] speed test failed: ${row.getString("error")}")
+        } catch (e: Exception) {
+            if (!p.stopped) append("[$name] speed test: tunnel failed: ${e.message}")
+        } finally {
+            p.prober.removeTunnel(name)
+        }
+        return context.getString(R.string.speed_failed)
     }
 
     fun checkForUpdates() {
@@ -1361,8 +1459,12 @@ class RouterViewModel(private val context: Application) : ViewModel() {
 
     private companion object {
         const val STATUS_EVERY_MS = 2_000L
-        const val SPEED_TEST_BYTES = 10L * 1024 * 1024
+        const val SPEED_TIMEOUT_SEC = 15L
         const val LOG_LINES = 200
         val DEMO_COUNTRIES = listOf("NZ", "GB")
+        val DEMO_CONFIGS = mapOf(
+            "NZ" to CountryConfigs(1, listOf("192.0.2.10:51820", "192.0.2.11:51820").map { UiConfig("wireguard", true, it) }),
+            "GB" to CountryConfigs(1, listOf(UiConfig("wireguard", true, "198.51.100.20:51820")))
+        )
     }
 }

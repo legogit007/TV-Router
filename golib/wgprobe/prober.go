@@ -312,98 +312,18 @@ func (s *Prober) ProbeAll(probeURL string, timeoutSec int) (out string) {
 	return string(b)
 }
 
-// DefaultSpeedURL is Cloudflare's speed-test download endpoint (the one its
-// speed.cloudflare.com page uses); "bytes" sets the size. It needs no key.
-const DefaultSpeedURL = "https://speed.cloudflare.com/__down?bytes=%d"
-
-// SpeedResult is one row of SpeedTestAll's JSON.
-type SpeedResult struct {
-	Name      string  `json:"name"`
-	Mbps      float64 `json:"mbps,omitempty"`      // download speed after the first byte
-	Bytes     int64   `json:"bytes,omitempty"`     // bytes actually received
-	LatencyMs int64   `json:"latencyMs,omitempty"` // request → first response header
-	Error     string  `json:"error,omitempty"`
-}
-
-// SpeedTestAll downloads sizeBytes through each tunnel in turn (not in
-// parallel, so countries don't share the home connection during the test)
-// and returns []SpeedResult as JSON. urlFmt "" uses DefaultSpeedURL; it must
-// contain one %d for the size. The download goes through the tunnel's own
-// network stack, DNS included, exactly like ProbeAll.
-func (s *Prober) SpeedTestAll(urlFmt string, sizeBytes int64, timeoutSec int) (out string) {
-	defer func() {
-		if p := recover(); p != nil {
-			b, _ := json.Marshal([]SpeedResult{{Error: fmt.Sprintf("internal error: %v", p)}})
-			out = string(b)
-		}
-	}()
-	if urlFmt == "" {
-		urlFmt = DefaultSpeedURL
-	}
-	if sizeBytes <= 0 || sizeBytes > 100<<20 {
-		sizeBytes = 10 << 20
-	}
-	if timeoutSec <= 0 {
-		timeoutSec = 30
-	}
+// RemoveTunnel closes the tunnel called name, if it runs, so that another
+// config with the same key can start.
+func (s *Prober) RemoveTunnel(name string) {
+	defer func() { _ = recover() }() // see recoverTo; nothing useful to return here
+	name = strings.TrimSpace(name)
 	s.mu.Lock()
-	list := make([]*tunnel, 0, len(s.tunnels))
-	for _, t := range s.tunnels {
-		list = append(list, t)
-	}
+	t := s.tunnels[name]
+	delete(s.tunnels, name)
 	s.mu.Unlock()
-	sort.Slice(list, func(a, b int) bool { return list[a].name < list[b].name })
-
-	results := make([]SpeedResult, 0, len(list))
-	for _, t := range list {
-		r := SpeedResult{Name: t.name}
-		n, latency, dur, err := download(s.ctx, t.dial, fmt.Sprintf(urlFmt, sizeBytes), sizeBytes, time.Duration(timeoutSec)*time.Second)
-		r.Bytes, r.LatencyMs = n, latency.Milliseconds()
-		switch {
-		case err != nil && n == 0:
-			r.Error = err.Error()
-		case dur <= 0:
-			r.Error = "too fast to measure"
-		default:
-			// A timeout part-way still gives a fair speed for what arrived.
-			r.Mbps = float64(n*8) / dur.Seconds() / 1e6
-		}
-		results = append(results, r)
+	if t != nil {
+		t.close()
 	}
-	b, _ := json.Marshal(results)
-	return string(b)
-}
-
-// download fetches url through dial and discards up to limit bytes. It
-// returns the bytes read, the time to the response headers, and the time
-// spent reading the body (so TLS setup doesn't lower the speed figure).
-func download(ctx context.Context, dial dialer, url string, limit int64, timeout time.Duration) (n int64, latency, dur time.Duration, err error) {
-	client := &http.Client{
-		Timeout: timeout,
-		Transport: &http.Transport{
-			DialContext:         dial, // DNS + TCP both go through this tunnel
-			TLSHandshakeTimeout: timeout,
-			DisableKeepAlives:   true,
-			DisableCompression:  true,
-		},
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return 0, 0, 0, err
-	}
-	began := time.Now()
-	resp, err := client.Do(req)
-	if err != nil {
-		return 0, 0, 0, err
-	}
-	defer func() { _ = resp.Body.Close() }() // read-only body: a close error changes nothing
-	latency = time.Since(began)
-	if resp.StatusCode != http.StatusOK {
-		return 0, latency, 0, fmt.Errorf("HTTP %d", resp.StatusCode)
-	}
-	bodyStart := time.Now()
-	n, err = io.Copy(io.Discard, io.LimitReader(resp.Body, limit))
-	return n, latency, time.Since(bodyStart), err
 }
 
 // StopAll closes every tunnel and ends the checks that run. The Prober can't

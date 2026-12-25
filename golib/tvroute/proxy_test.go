@@ -1342,7 +1342,11 @@ func TestConfigKinds(t *testing.T) {
 	for _, bad := range []string{"", "x", "http://someuser:somepass@192.0.2.1:80", "ss://none:somepass@192.0.2.1:1", ss + "\n" + ss, "hy2://somepass@192.0.2.1/?insecure=1", "hysteria://192.0.2.1:1?auth=somepass"} {
 		_, kindErr := ConfigKind(bad)
 		_, pskErr := ConfigHasPSK(bad)
-		for _, err := range []error{ValidateConfig(bad), ValidateStoredConfig(bad), kindErr, pskErr, NewRouter(nil, fakeOwner{}).AddSpare("SE", bad), NewRouter(nil, fakeOwner{}).AddTunnel("SE", bad)} {
+		errs := []error{ValidateConfig(bad), ValidateStoredConfig(bad), kindErr, pskErr, NewRouter(nil, fakeOwner{}).AddTunnel("SE", bad)}
+		if bad != "" { // the place of a config that can't be read
+			errs = append(errs, NewRouter(nil, fakeOwner{}).AddSpare("SE", bad))
+		}
+		for _, err := range errs {
 			if err == nil || strings.Contains(err.Error(), "somepass") || strings.Contains(err.Error(), "someuser") {
 				t.Errorf("%q: %v", bad, err)
 			}

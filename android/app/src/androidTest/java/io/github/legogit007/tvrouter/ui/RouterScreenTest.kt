@@ -714,12 +714,13 @@ class RouterScreenTest {
     @Test
     fun infoStripShrinksAfterALongExplanation() {
         showRoutingPane()
-        val short = stripTop(R.string.blocking_explainer)
-        press(Key.DirectionDown)
+        downTo("Update lists now")
+        val short = stripTop(R.string.update_lists_info)
+        press(Key.DirectionUp)
         val long = stripTop(R.string.auto_lists_info)
         assertTrue("strip top $long isn't above $short", long < short - 1f)
-        press(Key.DirectionUp)
-        assertEquals(short, stripTop(R.string.blocking_explainer), 0.5f)
+        press(Key.DirectionDown)
+        assertEquals(short, stripTop(R.string.update_lists_info), 0.5f)
     }
 
     /** The strip eases to its new size rather than jumping there. */
@@ -727,15 +728,16 @@ class RouterScreenTest {
     @Test
     fun infoStripEasesToItsNewSize() {
         showRoutingPane()
-        val short = stripTop(R.string.blocking_explainer)
-        press(Key.DirectionDown)
+        downTo("Update lists now")
+        val short = stripTop(R.string.update_lists_info)
+        press(Key.DirectionUp)
         val long = stripTop(R.string.auto_lists_info)
         rule.mainClock.autoAdvance = false
-        rule.onRoot().performKeyInput { pressKey(Key.DirectionUp) }
+        rule.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
         val tops = List(30) {
             rule.mainClock.advanceTimeByFrame()
-            rule.onAllNodesWithText(rule.activity.getString(R.string.blocking_explainer), useUnmergedTree = true)
-                .fetchSemanticsNodes().firstOrNull()?.let { stripTop(R.string.blocking_explainer) }
+            rule.onAllNodesWithText(rule.activity.getString(R.string.update_lists_info), useUnmergedTree = true)
+                .fetchSemanticsNodes().firstOrNull()?.let { stripTop(R.string.update_lists_info) }
         }.filterNotNull()
         rule.mainClock.autoAdvance = true
         assertTrue("no size in between: $tops", tops.any { it > long + 1f && it < short - 1f })
@@ -749,7 +751,9 @@ class RouterScreenTest {
         val rows = listOf(
             R.string.blocking_explainer,
             R.string.auto_lists_info,
+            R.string.update_lists_info,
             R.string.adjump_explainer,
+            R.string.block_site_info,
             R.string.local_devices_explainer
         )
         fun check(explanation: Int) {
@@ -768,5 +772,69 @@ class RouterScreenTest {
             press(Key.DirectionUp)
             check(it)
         }
+    }
+
+    /** Closing Block a site returns to its row, far below the pane's first one, and to the site just added. */
+    @Test
+    fun blockASiteReturnsToItsRow() {
+        val s = running().copy(blockedSites = emptyList())
+        show(s)
+        press(Key.DirectionUp) // to Routing
+        press(Key.DirectionRight)
+        downTo("Block a site")
+        change(s.copy(addingSite = true))
+        change(s.copy(blockedSites = listOf("ads.example.com")))
+        assertFocusOn("Block a site")
+        press(Key.DirectionDown)
+        assertFocusOn("ads.example.com")
+    }
+
+    /** From Your apps to Countries, and into [country]. */
+    private fun openCountry(country: String) {
+        show(running())
+        downTo("Countries")
+        press(Key.DirectionRight)
+        downTo(countryName(country))
+        press(Key.DirectionCenter)
+        assertPane(countryName(country))
+        assertFocusOn("Main config")
+    }
+
+    @Test
+    fun spareCanBecomeTheMainConfig() {
+        openCountry("NZ")
+        press(Key.DirectionDown)
+        assertFocusOn("Spare 1")
+        press(Key.DirectionCenter)
+        assertFocusOn("Make this the main config")
+        press(Key.DirectionCenter)
+        assertEquals("makeMain NZ 1 7", actions.calls.last())
+        // Done: the country's own pane, on the config that is the main one now.
+        val s = running()
+        change(s.copy(configs = s.configs + ("NZ" to CountryConfigs(9, s.configs.getValue("NZ").list.reversed()))))
+        assertPane(countryName("NZ"))
+        assertFocusOn("Main config")
+        back()
+        assertFocusOn(countryName("NZ"))
+    }
+
+    @Test
+    fun removingACountryAsksFirstAndLandsInCountries() {
+        openCountry("NZ")
+        downTo("Remove country")
+        press(Key.DirectionCenter)
+        assertFocusOn("Cancel")
+        press(Key.DirectionCenter)
+        assertFocusOn("Remove country")
+        assertTrue(actions.calls.none { it.startsWith("removeConfig") })
+        press(Key.DirectionCenter)
+        press(Key.DirectionDown)
+        assertFocusOn("Remove")
+        press(Key.DirectionCenter)
+        assertEquals(listOf("removeConfig NZ null 7"), actions.calls.filter { it.startsWith("removeConfig") })
+        val s = running()
+        change(s.copy(countries = listOf("GB"), configs = s.configs - "NZ"))
+        assertPane("Countries")
+        assertFocusOn(countryName("GB"))
     }
 }
