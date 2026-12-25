@@ -137,20 +137,4 @@ class PureLogicTest {
         assertFalse("unknown region: no warning", PrivacyUi(tzRegion = null).tzMismatch(setOf("UK")))
         assertEquals(2, PrivacyUi(locationOn = true, tzRegion = "JP").toReview(setOf("UK")))
     }
-
-    /** What [NetworkMoves] says to each report; "vpn" is TV Router's own VPN. */
-    private fun moves(vararg networks: String) = NetworkMoves<String>().run { networks.map { moved(it, it == "vpn") } }
-
-    @Test fun firstNetworkIsNoMove() = assertEquals(listOf(false), moves("wifi"))
-
-    @Test fun sameNetworkAgainIsNoMove() = assertEquals(listOf(false, false, false), moves("wifi", "wifi", "wifi"))
-
-    @Test fun ownVpnComingAndGoingIsNoMove() {
-        assertEquals(listOf(false, false, false, false, false), moves("wifi", "vpn", "wifi", "vpn", "wifi"))
-        assertEquals("on at the start", listOf(false, false), moves("vpn", "wifi"))
-    }
-
-    @Test fun anotherNetworkIsAMove() = assertEquals(listOf(false, true, false, true), moves("wifi", "ethernet", "ethernet", "wifi"))
-
-    @Test fun anotherNetworkAfterTheVpnIsAMove() = assertEquals(listOf(false, false, true), moves("wifi", "vpn", "ethernet"))
 }

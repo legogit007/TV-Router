@@ -1,8 +1,10 @@
 package tvroute
 
 import (
+	"context"
 	"net"
 	"net/netip"
+	"os"
 	"testing"
 	"time"
 )
@@ -229,5 +231,55 @@ func TestFailureDoesNotWaitForADeadDNSServer(t *testing.T) {
 	got, took := twoDNS(t, dnsStub(t, rcodeServFail, 0), silentPeer(t))()
 	if got != rcodeServFail || took > 2*dnsNextAfter {
 		t.Errorf("code %d after %v", got, took)
+	}
+}
+
+// At boot the TV has no network yet. The exit runs already, and takes the
+// network's DNS servers when it has them.
+func TestDirectExitWaitsForDNSServers(t *testing.T) {
+	home := dnsStub(t, rcodeOK, 0)
+	lab := &directLab{to: map[string]string{"udp 203.0.113.53:53": home}}
+	r := NewRouter(nil, ownerAll(10001))
+	t.Cleanup(r.Stop)
+	if err := r.setDirect(nil, false, labOpts(lab)); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetUidMap("10001=" + DirectExit); err != nil {
+		t.Fatal(err)
+	}
+	apps := startRouter(t, r)
+	ask := func(wait time.Duration) error {
+		c, err := apps.DialUDP(nil, &net.UDPAddr{IP: net.ParseIP(DNSIPv4), Port: 53})
+		if err != nil {
+			return err
+		}
+		defer func() { _ = c.Close() }()
+		_ = c.SetDeadline(time.Now().Add(wait))
+		if _, err := c.Write(dnsQuestion(7, 'a')); err != nil {
+			return err
+		}
+		_, err = c.Read(make([]byte, 100))
+		return err
+	}
+	if err := ask(300 * time.Millisecond); err == nil {
+		t.Error("a lookup was answered without a DNS server")
+	}
+	// Over TCP the app is told at once.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if c, err := apps.DialContext(ctx, "tcp", net.JoinHostPort(DNSIPv4, "53")); err == nil {
+		_ = c.SetDeadline(time.Now().Add(3 * time.Second))
+		if _, err := c.Read(make([]byte, 1)); err == nil || os.IsTimeout(err) {
+			t.Errorf("DNS over TCP without a server: %v, want it closed", err)
+		}
+		_ = c.Close()
+	} else if ctx.Err() != nil {
+		t.Errorf("DNS over TCP without a server: %v, want it refused at once", err)
+	}
+	if err := r.setDirect([]netip.Addr{netip4("203.0.113.53")}, false, labOpts(lab)); err != nil {
+		t.Fatal(err)
+	}
+	if err := ask(3 * time.Second); err != nil {
+		t.Errorf("after the network arrived: %v", err)
 	}
 }

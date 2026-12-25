@@ -3,8 +3,11 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- registerDefaultNetworkCallback (reconnect on network change). Normal permission. -->
+    <!-- Hearing about the home network (reconnect when it changes). Normal permission. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Android 10 and 11 only: hearing about the best network other than our
+         own VPN needs ConnectivityManager.requestNetwork there. -->
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" android:maxSdkVersion="30" />
     <!-- The VPN runs as a foreground service. Android 14+ requires a type;
          systemExempted is allowed for VPN apps
          (developer.android.com/develop/background-work/services/fgs/service-types). -->

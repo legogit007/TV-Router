@@ -351,8 +351,8 @@ func TestDirectExitNotACountry(t *testing.T) {
 	if err := r.AddTunnel(DirectExit, "[Interface]\n"); err == nil || !strings.Contains(err.Error(), "reserved") {
 		t.Errorf("AddTunnel(%q) = %v, want reserved", DirectExit, err)
 	}
-	if err := r.SetDirect("", false); err == nil {
-		t.Error("SetDirect with no DNS server should fail")
+	if err := r.SetDirect("", false); err != nil {
+		t.Errorf("SetDirect before there is a network: %v", err)
 	}
 	if err := r.SetDirect("8.8.8.8, nonsense", false); err == nil {
 		t.Error("SetDirect with a bad DNS server should fail")
@@ -371,7 +371,10 @@ func TestParseDNSServers(t *testing.T) {
 	if s := joinAddrs(got); s != "192.168.1.1, fe80::1%wlan0, 1.1.1.1" {
 		t.Errorf("got %s", s)
 	}
-	for _, bad := range []string{"", " , ", "0.0.0.0", "224.0.0.251", "1.2.3"} {
+	if got, err := parseDNSServers(" , "); err != nil || len(got) != 0 {
+		t.Errorf("none: got %v, %v", got, err)
+	}
+	for _, bad := range []string{"0.0.0.0", "224.0.0.251", "1.2.3"} {
 		if _, err := parseDNSServers(bad); err == nil {
 			t.Errorf("%q accepted", bad)
 		}

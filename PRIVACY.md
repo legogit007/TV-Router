@@ -45,7 +45,7 @@ TV Router has no account, no analytics, no advertising, no crash reporting and n
 ## Permissions
 
 - **VPN (`BIND_VPN_SERVICE`, user consent dialog):** to route the apps you choose.
-- **Internet, network state:** to run the tunnels and reconnect when the network changes.
+- **Internet, network state:** to run the tunnels and reconnect when the network changes. Android 10 and 11 also need `CHANGE_NETWORK_STATE` for that; TV Router changes no network settings.
 - **Foreground service, start at boot:** to keep routing on after a restart, if you turned it on.
 - **Notifications (Android 13+, asked once when you first turn routing on; you can say no):** shows the Routing notification that Android requires while a VPN runs. Routing works without it.
 - **List of apps that appear on the TV launcher (package visibility):** so you can pick which apps to route, and so other VPN apps can be recognised and kept out. TV Router doesn't ask to see every installed app (`QUERY_ALL_PACKAGES`), and the list stays on the TV.

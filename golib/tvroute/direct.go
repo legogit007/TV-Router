@@ -152,6 +152,9 @@ func isPublic(a netip.Addr) bool {
 // the normal network has IPv6 internet. Without it, apps on the direct exit
 // are told there is no IPv6, as for a country without IPv6.
 //
+// dnsServers may be empty: at boot, routing can start before the TV has a
+// network. Names don't resolve until a later call brings the servers.
+//
 // A change of DNS servers applies to new lookups at once. A change of ipv6
 // replaces the exit: open connections through it end, and apps reconnect.
 func (r *Router) SetDirect(dnsServers string, ipv6 bool) (err error) {
@@ -270,13 +273,13 @@ func parseDNSServers(s string) ([]netip.Addr, error) {
 			out = append(out, a)
 		}
 	}
-	if len(out) == 0 {
-		return nil, errors.New("the normal network has no DNS server")
-	}
 	return out, nil
 }
 
 func joinAddrs(as []netip.Addr) string {
+	if len(as) == 0 {
+		return "none yet"
+	}
 	s := make([]string, len(as))
 	for i, a := range as {
 		s[i] = a.String()
@@ -432,10 +435,10 @@ func (d *directNet) dest(addr tcpip.Address, port uint16) (netip.AddrPort, bool)
 	a = a.Unmap()
 	servers := d.dns.Load().addrs
 	switch {
-	case a == directDNS4 && port == 53:
+	case a == directDNS4 && port == 53 && len(servers) > 0:
 		return netip.AddrPortFrom(servers[0], d.opts.dnsPort), true
 	case a == directDNS4:
-		// unreachable: the router refuses other ports to the VPN DNS address
+		// No DNS server yet. The router refuses other ports to this address.
 	case d.opts.allow(a):
 		return netip.AddrPortFrom(a, port), true
 	case port == 53 && slices.ContainsFunc(servers, func(s netip.Addr) bool { return s.WithZone("") == a }):
