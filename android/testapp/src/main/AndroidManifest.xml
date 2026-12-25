@@ -4,7 +4,10 @@
     <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- A launcher entry, because TV Router sees only apps that have one. -->
-    <application android:hasCode="false" android:label="TV Router test app">
+    <application
+        android:allowBackup="false"
+        android:hasCode="false"
+        android:label="TV Router test app">
         <activity android:name="android.app.Activity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
