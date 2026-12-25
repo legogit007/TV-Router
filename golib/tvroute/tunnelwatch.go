@@ -141,8 +141,9 @@ func (r *Router) watchTunnels(stop <-chan struct{}) {
 				// The server has had no chance to answer yet.
 				h.addressFound()
 				t.notResponding.Store(false)
+				t.askServer() // the health check left it out until now
 			}
-			hs, _, tx := t.stats()
+			hs, tx := t.heard()
 			if h.update(now, hs, tx) {
 				t.notResponding.Store(h.down)
 				if h.down {

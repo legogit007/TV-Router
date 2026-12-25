@@ -89,7 +89,7 @@ func TestExitCheckUsesEachTunnelAndLeavesAppsAlone(t *testing.T) {
 			}
 		}
 	}()
-	r.checkAllExits()
+	r.checkAllExits(r.lifetime())
 	wg.Wait()
 	if appErr != nil || appGot != "203.0.113.7" {
 		t.Errorf("app request during the check: got %q, %v", appGot, appErr)
@@ -114,7 +114,7 @@ func TestExitCheckUsesEachTunnelAndLeavesAppsAlone(t *testing.T) {
 
 	// Same IPs again: recorded, but nothing new in the log.
 	n := lines.count("exit IP")
-	r.checkAllExits()
+	r.checkAllExits(r.lifetime())
 	if got := len(exitEntries(t, r)); got != 4 {
 		t.Errorf("want 4 entries after a second round, got %d", got)
 	}
@@ -145,7 +145,7 @@ func TestExitChecksDoNotReuseALocalPort(t *testing.T) {
 	tn := r.tuns["NZ"]
 	seen := map[string]bool{}
 	for i := range exitPortLast - exitPortFirst + 1 {
-		err := r.withExitStack(tn, exitTimeout, func(ctx context.Context, dial geocheck.DialIP) {
+		err := r.withExitStack(r.lifetime(), tn, exitTimeout, func(ctx context.Context, dial geocheck.DialIP) {
 			c, err := dial(ctx, netip.MustParseAddrPort("10.0.0.1:80"))
 			if err != nil {
 				t.Fatalf("check %d: %v", i, err)
@@ -184,7 +184,7 @@ func TestExitChecksReuseAPortTheServerHoldsInTimeWait(t *testing.T) {
 	ports := exitPortLast - exitPortFirst + 1
 	for i := range 2 * ports {
 		var got string
-		err := r.withExitStack(tn, 3*time.Second, func(ctx context.Context, dial geocheck.DialIP) {
+		err := r.withExitStack(r.lifetime(), tn, 3*time.Second, func(ctx context.Context, dial geocheck.DialIP) {
 			c, err := dial(ctx, netip.MustParseAddrPort("10.0.0.1:80"))
 			if err != nil {
 				got = err.Error()
@@ -362,5 +362,49 @@ func TestStopEndsARunningCheck(t *testing.T) {
 	}
 	if n := len(exitEntries(t, r)); n != 0 {
 		t.Errorf("%d checks recorded that Stop cut short", n)
+	}
+}
+
+// Turned off while routing runs: a check in progress ends at once, nothing
+// is kept, no more follow, and it can be turned on again.
+func TestStopExitLog(t *testing.T) {
+	pointExitCheckAt(t, 10*time.Millisecond)
+	lines := &lineLog{}
+	r := NewRouter(lines, fakeOwner{})
+	defer r.Stop()
+	r.StopExitLog() // before routing starts: nothing to do
+	addFakeTunnel(t, r, "NZ", "203.0.113.7")
+	cPriv, _, _, _ := genKey(t)
+	_, sPub, _, _ := genKey(t)
+	if err := r.AddTunnel("UK", fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = 10.0.0.2/32\n\n[Peer]\nPublicKey = %s\nAllowedIPs = 0.0.0.0/0\nEndpoint = %s\n", cPriv, sPub, silentPeer(t))); err != nil {
+		t.Fatal(err)
+	}
+	uk := r.tuns["UK"]
+	startRouter(t, r)
+	for range 2 { // on, off, and the same again
+		if err := r.StartExitLog(300); err != nil {
+			t.Fatal(err)
+		}
+		// NZ is done, UK's server leaves its check hanging.
+		waitFor(t, "UK's check", lines, func() bool { return len(exitEntries(t, r)) == 1 && uk.probe.Load() != nil })
+		r.StopExitLog()
+		if n := len(exitEntries(t, r)); n != 0 {
+			t.Errorf("%d checks kept", n)
+		}
+		began := time.Now()
+		waitFor(t, "UK's check to end", lines, func() bool { return uk.probe.Load() == nil })
+		if d := time.Since(began); d > 3*time.Second {
+			t.Errorf("the check went on for %v", d)
+		}
+		time.Sleep(100 * time.Millisecond) // several times the delay before a first check
+		if n := len(exitEntries(t, r)); n != 0 || uk.probe.Load() != nil {
+			t.Errorf("still checking: %d entries", n)
+		}
+	}
+	if n := lines.count("[NZ] exit IP 203.0.113.7"); n != 2 {
+		t.Errorf("logged %d times, want once each time it is turned on; log %q", n, lines.all())
+	}
+	if lines.has("exit IP check failed") {
+		t.Errorf("a check that was cut short counts as failed; log %q", lines.all())
 	}
 }

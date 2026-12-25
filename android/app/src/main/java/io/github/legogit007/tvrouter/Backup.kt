@@ -29,6 +29,7 @@ object Backup {
 
     // The switch only: your proxycheck.io key stays on the TV.
     private const val LOCATION = "locationCheck"
+    private const val EXIT_LOG = "exitLog"
 
     /** What a restore would bring, for the TV's question. No key material. */
     data class Summary(
@@ -111,6 +112,8 @@ object Backup {
                     .put(SHOW_ALL, AppCatalog(ctx).showAll())
                     .put(UPDATE_DAILY, Updater.dailyEnabled(ctx))
                     .put(LOCATION, LocationCheck.enabled(ctx))
+                    // Left out when off: a TV Router that doesn't know it can still restore the backup.
+                    .apply { if (LocationCheck.exitLogEnabled(ctx)) put(EXIT_LOG, true) }
             )
             .put("blockLevels", JSONObject(levels as Map<*, *>))
             .put("homeLevels", JSONObject(home as Map<*, *>))
@@ -143,9 +146,13 @@ object Backup {
             throw RestoreFailed(e.message ?: e.javaClass.simpleName, rolledBack, e)
         } finally {
             // While routing runs, apply what's stored now: the blocking switch
-            // and lists, then the VPN, which the service rebuilds without a
+            // and lists, the exit IP log, then the VPN, which the service rebuilds without a
             // gap with the stored apps, countries, keys and levels.
-            RoutingState.router?.let { Blocking.apply(ctx, it) }
+            RoutingState.router?.let {
+                Blocking.apply(ctx, it)
+                // The router stays the same one, so nothing else tells it. A failure must not keep the VPN from its restart.
+                runCatching { LocationCheck.applyExitLog(ctx, it) }
+            }
             RouterVpnService.restartIfRunning(ctx, "Restored a backup")
         }
     }
@@ -205,5 +212,6 @@ object Backup {
         if (has(SHOW_ALL)) AppCatalog(ctx).setShowAll(s.getBoolean(SHOW_ALL))
         if (has(UPDATE_DAILY)) Updater.setDaily(ctx, s.getBoolean(UPDATE_DAILY))
         if (has(LOCATION)) LocationCheck.setEnabled(ctx, s.getBoolean(LOCATION))
+        LocationCheck.setExitLog(ctx, s.optBoolean(EXIT_LOG)) // not in the backup: off
     }
 }

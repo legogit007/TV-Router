@@ -785,6 +785,17 @@ internal fun RightPane(
                         modifier = Modifier.info(info, stringResource(R.string.proxycheck_key_info))
                     )
                 }
+                item {
+                    ListItem(
+                        selected = state.exitLogOn,
+                        colors = stateRowColors(),
+                        onClick = actions::toggleExitLog,
+                        headlineContent = { Text(stringResource(R.string.exit_log)) },
+                        supportingContent = { Text(stringResource(if (state.exitLogOn) R.string.exit_log_on else R.string.exit_log_off)) },
+                        trailingContent = { Switch(checked = state.exitLogOn, onCheckedChange = null) },
+                        modifier = Modifier.switchRow(state.exitLogOn).info(info, stringResource(R.string.exit_log_info))
+                    )
+                }
             }
             // The adb route is the empty state's how-to; once a country exists
             // it's in Diagnostics › How it works.

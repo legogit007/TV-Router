@@ -268,6 +268,7 @@ class MainActivity : ComponentActivity() {
         override fun routingStatus() = vm.routingStatus()
         override fun checkExitIps() = vm.checkExitIps()
         override fun toggleLocationCheck() = vm.toggleLocationCheck()
+        override fun toggleExitLog() = vm.toggleExitLog()
         override fun checkLocations() = vm.checkLocations()
         override fun editProxycheckKey(open: Boolean) = vm.editProxycheckKey(open)
         override fun saveProxycheckKey(key: String) = vm.saveProxycheckKey(key)

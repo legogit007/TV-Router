@@ -28,8 +28,17 @@ how things work.
 - The phone page now says that a second config for a country can replace the main
   one or be added as a spare, and when all four spares are taken.
 - Diagnostics over adb count the moments a tunnel stopped receiving.
+- The exit IP log is now off until you turn it on, under *Location check* on the
+  Countries pane. TV Router no longer asks Cloudflare for each country's exit IP
+  every 5 minutes by itself. If you use the log, turn it on after updating.
+- Every few minutes, TV Router now asks each country's own VPN server or proxy
+  whether it still answers, so a dead one is still noticed, and a spare used,
+  before you open an app.
 
 ### Fixed
+- With several `[Peer]` sections in a config, only the server that carries internet
+  traffic now decides whether a country is responding. Another one could hide a dead
+  server, or make a working one look dead.
 - A backup's file name and the date shown before a restore use the TV's own date.
   They could be a day off.
 

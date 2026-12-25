@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"sort"
 	"time"
 
 	"github.com/legogit007/tv-router/golib/internal/geocheck"
@@ -36,19 +35,11 @@ func (r *Router) CheckLocations(proxycheckKey string) (out string, err error) {
 		return "", errBadKey
 	}
 	life := r.lifetime()
-	r.mu.Lock()
-	var ts []*tunnel
-	for _, t := range r.tuns {
-		if t.isCountry() { // not the direct exit
-			ts = append(ts, t)
-		}
-	}
-	r.mu.Unlock()
-	sort.Slice(ts, func(i, j int) bool { return ts[i].country < ts[j].country })
+	ts := r.countryTunnels()
 	res := make([]locationResult, 0, len(ts))
 	for _, t := range ts {
 		lr := locationResult{Country: t.country}
-		if e := r.withExitStack(t, locationTimeout, func(ctx context.Context, dial geocheck.DialIP) {
+		if e := r.withExitStack(life, t, locationTimeout, func(ctx context.Context, dial geocheck.DialIP) {
 			lr.Result = geocheck.Check(ctx, geocheck.DoHDial(dial), proxycheckKey)
 		}); e != nil {
 			lr.Err = e.Error()

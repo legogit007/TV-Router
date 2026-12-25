@@ -307,6 +307,10 @@
     <string name="location_check_now">Check locations</string>
     <string name="location_check_now_hint">Through each country’s tunnel; routing can be on or off</string>
     <string name="location_check_now_info">Asks the four services about each country’s exit IP now. A VPN address is shared by many people, so a service’s free daily limit may already be used up; that service then shows an error.</string>
+    <string name="exit_log">Exit IP log</string>
+    <string name="exit_log_off">Off. No automatic exit IP checks</string>
+    <string name="exit_log_on">On. Asks Cloudflare every 5 minutes while routing is on</string>
+    <string name="exit_log_info">Notes each country’s exit IP and where Cloudflare places it, so you can match a “not available in your location” error to the exit IP at that moment. While routing is on, TV Router asks Cloudflare (1.1.1.1) through each country’s tunnel every 5 minutes. Cloudflare sees only the exit IP, never your home address. The log is in Diagnostics › Routing status and in memory only: it is erased when you turn this, Location check or routing off. New exit IPs are also noted in the Diagnostics log, which is kept only while the app runs. Off by default.</string>
     <string name="location_checking">Checking…</string>
     <string name="proxycheck_key">proxycheck.io key</string>
     <string name="proxycheck_key_none">Optional. Without one: 100 checks a day per exit IP</string>
@@ -428,7 +432,7 @@
     <string name="perm_notification_access">Notification access</string>
     <string name="perm_notification_access_why">Only to see YouTube’s player for Jump past YouTube ads. No notification is read.</string>
     <string name="perm_internet">Internet</string>
-    <string name="perm_internet_why">VPN connections to your countries and their exit-IP checks, apps you filter on the normal connection, Add a country, Back up with phone, Test speed, Check exit IPs, Location check, list updates and Updates</string>
+    <string name="perm_internet_why">VPN connections to your countries and checks that they still work, apps you filter on the normal connection, Add a country, Back up with phone, Test speed, Check exit IPs, Location check and its exit IP log, list updates and Updates</string>
     <string name="perm_network_state">Network status</string>
     <string name="perm_network_state_why">Reconnects when the TV’s network changes; reads the home network’s addresses for Add a country, Back up with phone and Local network access</string>
     <string name="perm_fgs">Run in the background</string>

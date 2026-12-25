@@ -7,9 +7,30 @@ same kind of data. If a service places your India tunnel's exit IP in
 Singapore, an app that uses similar data may treat you as being in Singapore.
 
 It's **off by default**. While it's off, nothing is sent. While it's on,
-requests are sent only when you select *Check locations*.
+requests are sent only when you select *Check locations*, unless you also turn
+on its exit IP log.
 
-## What is sent, and to whom
+## Exit IP log
+
+*Exit IP log* appears under *Location check* while that is on, and is off until
+you turn it on. While routing is on, it asks Cloudflare's trace page
+(`https://1.1.1.1/cdn-cgi/trace`) through each country's tunnel or proxy: about
+15 seconds after it starts, then every 5 minutes. It notes the exit IP and the
+country Cloudflare places it in, so a "not available in your location" error
+can be matched to the exit IP at that moment.
+
+*Diagnostics › Routing status* shows the log. It holds the last 300 checks, in
+memory only, and is erased when you turn it, *Location check* or routing off.
+The first exit IP of each country, each change and failed checks are also written
+to the diagnostics log, which is in memory only, while the app runs.
+Turning *Location check* on again doesn't turn the log on again.
+
+Whether a server still answers is checked without it: a VPN server gets a
+handshake, and a proxy is sent the DNS request described in
+[interfaces.md](interfaces.md#dns-server-of-a-proxy-link)
+(`golib/tvroute/healthcheck.go`).
+
+## What Check locations sends, and to whom
 
 For each country, through that country's own tunnel (routing on or off), so
 each service sees only the tunnel's exit IP, never your home address:
@@ -55,7 +76,7 @@ Error messages never include it.
 given:
 
 - **Routing on:** `tvroute.Router.CheckLocations` uses the check stack the
-  exit-IP log uses (local ports 1000–1023, which no Android app can bind), so
+  exit IP log uses (local ports 1000–1023, which no Android app can bind), so
   the requests leave exactly like routed apps' traffic and don't touch their
   flows.
 - **Routing off:** `wgprobe.Prober.CheckLocations` starts each country's

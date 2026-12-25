@@ -313,6 +313,7 @@ class RouterViewModel(private val context: Application) : ViewModel() {
             val adJumpOn = AdJump.enabled(ctx)
             val finderOn = Blocking.finderEnabled(ctx)
             val locationOn = LocationCheck.enabled(ctx)
+            val exitLogOn = LocationCheck.exitLogEnabled(ctx)
             val keySet = LocationCheck.proxycheckKey(ctx).isNotEmpty()
             val autoListsOn = Blocking.autoUpdateEnabled(ctx)
             val listsChecked = Blocking.autoUpdateChecked(ctx)
@@ -326,7 +327,7 @@ class RouterViewModel(private val context: Application) : ViewModel() {
                         lists = lists,
                         adJumpOn = adJumpOn, adJumpAccess = AdJump.hasAccess(ctx),
                         finderOn = finderOn,
-                        locationOn = locationOn,
+                        locationOn = locationOn, exitLogOn = exitLogOn,
                         proxycheckKeySet = keySet,
                         autoListsOn = autoListsOn, listsChecked = listsChecked,
                         listsChecking = Blocking.checking, listsResult = Blocking.checkResult,
@@ -937,7 +938,13 @@ class RouterViewModel(private val context: Application) : ViewModel() {
             JSONArray()
         }
         if (rows.length() == 0) {
-            append("exit IP log: no checks yet (first one 15 s after routing starts, then every 5 min)")
+            append(
+                if (LocationCheck.exitLogEnabled(context)) {
+                    "exit IP log: no checks yet (the first takes about 15 s, then every 5 min)"
+                } else {
+                    "exit IP log: off (Countries › Location check)"
+                }
+            )
             return
         }
         val fmt = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
@@ -1010,11 +1017,33 @@ class RouterViewModel(private val context: Application) : ViewModel() {
         val on = !_state.value.locationOn
         worker.execute {
             LocationCheck.setEnabled(context, on)
-            keep { it.copy(locationOn = on) }
+            applyExitLog()
+            keep { it.copy(locationOn = on, exitLogOn = it.exitLogOn && on) }
         }
         // Off forgets the results too: nothing of the check is kept.
-        _state.update { it.copy(locationOn = on, locations = if (on) it.locations else emptyMap()) }
+        _state.update { it.copy(locationOn = on, exitLogOn = it.exitLogOn && on, locations = if (on) it.locations else emptyMap()) }
         append(if (on) "Location check turned on." else "Location check turned off.")
+    }
+
+    fun toggleExitLog() {
+        dismissNotice()
+        val on = !_state.value.exitLogOn
+        worker.execute {
+            LocationCheck.setExitLog(context, on)
+            applyExitLog()
+            keep { it.copy(exitLogOn = on && it.locationOn) }
+        }
+        _state.update { it.copy(exitLogOn = on && it.locationOn) }
+        append(if (on) "Exit IP log turned on." else "Exit IP log turned off.")
+    }
+
+    /** Worker thread. */
+    private fun applyExitLog() {
+        try {
+            RoutingState.router?.let { LocationCheck.applyExitLog(context, it) }
+        } catch (e: Exception) {
+            append("Exit IP log not started: ${e.message}")
+        }
     }
 
     /**

@@ -1,5 +1,6 @@
 package io.github.legogit007.tvrouter
 
+import androidx.datastore.preferences.core.mutablePreferencesOf
 import io.github.legogit007.tvrouter.LocationCheck.Row
 import io.github.legogit007.tvrouter.LocationCheck.Seen
 import org.junit.Assert.assertEquals
@@ -9,6 +10,28 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LocationCheckTest {
+
+    @Test fun exitLogNeedsTheLocationCheck() {
+        val p = mutablePreferencesOf()
+        assertFalse("off by default", LocationCheck.exitLogIn(p))
+        LocationCheck.setOn(p, true)
+        assertFalse("not turned on with the location check", LocationCheck.exitLogIn(p))
+        LocationCheck.setExitLogIn(p, true)
+        assertTrue(LocationCheck.exitLogIn(p))
+        LocationCheck.setOn(p, false)
+        assertFalse("the location check turns it off", LocationCheck.exitLogIn(p))
+        LocationCheck.setOn(p, true)
+        assertFalse("and doesn't turn it on again by itself", LocationCheck.exitLogIn(p))
+    }
+
+    @Test fun exitLogIsNotKeptForLater() {
+        // A backup made by hand could ask for the log without the location check.
+        val p = mutablePreferencesOf(LocationCheck.KEY_ON to false)
+        LocationCheck.setExitLogIn(p, true)
+        LocationCheck.setOn(p, true)
+        assertFalse(LocationCheck.exitLogIn(p))
+    }
+
     @Test
     fun namesBecomeCodes() {
         assertEquals("SG", LocationCheck.codeFor("Singapore"))

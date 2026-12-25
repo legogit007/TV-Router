@@ -533,7 +533,7 @@ func TestProxyExitChecks(t *testing.T) {
 		r, _, lines := proxyRouter(t, s.Link)
 		const checks = 2*(exitPortLast-exitPortFirst+1) + 5
 		for range checks {
-			r.checkAllExits()
+			r.checkAllExits(r.lifetime())
 			time.Sleep(25 * time.Millisecond)
 		}
 		es := exitEntries(t, r)

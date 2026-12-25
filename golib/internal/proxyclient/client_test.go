@@ -889,6 +889,26 @@ func TestCheckOnSilence(t *testing.T) {
 	})
 }
 
+// Ask finds out whether an idle proxy still answers: once if it does.
+func TestAsk(t *testing.T) {
+	fast(t)
+	eachKindAtOnce(t, func(t *testing.T, n *proxytest.Net, s *proxytest.Server) {
+		s.NoUDP.Store(true)
+		lines := &logLines{}
+		c := newClient(t, s.Link, lines)
+		waitFor(t, "the start's checks", func() bool { return lines.count("doesn't carry UDP") == 1 })
+		waitFor(t, "quiet", func() bool { return c.waiting.Load() == 0 && s.Conns() == 0 })
+		c.lastAnswer.Store(c.now() - int64(time.Hour))
+		before := n.Count("tcp 1.1.1.1:53")
+		c.Ask()
+		waitFor(t, "an answer", func() bool { age, _, _ := c.Stats(); return age >= 0 && age < 60 })
+		time.Sleep(3 * Times.CheckEvery)
+		if got := n.Count("tcp 1.1.1.1:53"); got != before+1 {
+			t.Errorf("asked %d times", got-before)
+		}
+	})
+}
+
 // A dead proxy: bytes keep counting as sent, no answer appears, and checks
 // stop once the apps stop sending.
 func TestDeadProxy(t *testing.T) {
