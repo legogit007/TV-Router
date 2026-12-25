@@ -17,10 +17,11 @@ import (
 	"testing/synctest"
 	"time"
 
-	"golang.zx2c4.com/wireguard/tun/netstack"
 	"gvisor.dev/gvisor/pkg/buffer"
 	"gvisor.dev/gvisor/pkg/tcpip/stack"
 	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
+
+	"github.com/legogit007/tv-router/golib/internal/testnet"
 )
 
 // directLab stands in for the normal network: dials to "public" test
@@ -120,7 +121,7 @@ func TestDirectExit(t *testing.T) {
 		t.Errorf("MTU() = %d with only the direct exit", got)
 	}
 
-	hostTun, apps, err := netstack.CreateNetTUN([]netip.Addr{hostV4}, nil, r.MTU())
+	hostTun, apps, err := testnet.CreateNetTUN([]netip.Addr{hostV4}, nil, r.MTU())
 	if err != nil {
 		t.Fatal(err)
 	}

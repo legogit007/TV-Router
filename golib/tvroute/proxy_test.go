@@ -23,8 +23,8 @@ import (
 	"github.com/legogit007/tv-router/golib/filter"
 	"github.com/legogit007/tv-router/golib/internal/proxyclient"
 	"github.com/legogit007/tv-router/golib/internal/proxytest"
+	"github.com/legogit007/tv-router/golib/internal/testnet"
 	"github.com/legogit007/tv-router/golib/internal/wgtest"
-	"golang.zx2c4.com/wireguard/tun/netstack"
 	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
 )
@@ -114,7 +114,7 @@ var proxyServers = map[string]func(*testing.T, *proxytest.Net) *proxytest.Server
 var hysteria2Server = proxytest.Hysteria2Options{Pass: "someuser:somepass", Obfs: "salamander", ObfsPassword: "someobfs"}
 
 // proxyRouter starts a router whose only app (uid 10001) leaves by link.
-func proxyRouter(t *testing.T, link string, spares ...string) (*Router, *netstack.Net, *lineLog) {
+func proxyRouter(t *testing.T, link string, spares ...string) (*Router, *testnet.Net, *lineLog) {
 	t.Helper()
 	lines := &lineLog{}
 	r := NewRouter(lines, ownerAll(10001))
@@ -133,7 +133,7 @@ func proxyRouter(t *testing.T, link string, spares ...string) (*Router, *netstac
 	return r, startRouter(t, r), lines
 }
 
-func fetch(apps *netstack.Net, url string) (string, error) {
+func fetch(apps *testnet.Net, url string) (string, error) {
 	c := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DisableKeepAlives: true, DialContext: apps.DialContext}}
 	resp, err := c.Get(url)
 	if err != nil {
@@ -145,7 +145,7 @@ func fetch(apps *netstack.Net, url string) (string, error) {
 }
 
 // askUDP sends msg to address and returns the answer.
-func askUDP(apps *netstack.Net, address string, msg []byte, wait time.Duration) ([]byte, error) {
+func askUDP(apps *testnet.Net, address string, msg []byte, wait time.Duration) ([]byte, error) {
 	c, err := apps.Dial("udp", address)
 	if err != nil {
 		return nil, err
@@ -161,7 +161,7 @@ func askUDP(apps *netstack.Net, address string, msg []byte, wait time.Duration) 
 }
 
 // keepFetching has the app ask for the web page until the test ends.
-func keepFetching(t *testing.T, apps *netstack.Net) {
+func keepFetching(t *testing.T, apps *testnet.Net) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	t.Cleanup(func() { cancel(); <-done })
@@ -1078,7 +1078,7 @@ func TestNothingGoesAroundTheProxy(t *testing.T) {
 	}
 	// up is a country whose proxy works and is known to carry UDP, so the
 	// app's UDP gets as far as a dial.
-	up := func(t *testing.T, s *proxytest.Server, d *decoy, spares ...string) (*Router, *netstack.Net, *lineLog) {
+	up := func(t *testing.T, s *proxytest.Server, d *decoy, spares ...string) (*Router, *testnet.Net, *lineLog) {
 		t.Helper()
 		r, apps, lines := proxyRouter(t, s.Link, spares...)
 		waitFor(t, "UDP", lines, proxyOf(t, r).UDP)

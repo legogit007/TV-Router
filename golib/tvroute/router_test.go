@@ -18,10 +18,10 @@ import (
 	"time"
 
 	"github.com/legogit007/tv-router/golib/filter"
+	"github.com/legogit007/tv-router/golib/internal/testnet"
 	"golang.org/x/crypto/curve25519"
 	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
-	"golang.zx2c4.com/wireguard/tun/netstack"
 )
 
 // ---- checksum tests -------------------------------------------------------
@@ -214,7 +214,7 @@ func genKey(t *testing.T) (privB64, pubB64, privHex, pubHex string) {
 func startFakeServer(t *testing.T, exitIP, clientPubHex string) (serverPubB64, port string) {
 	t.Helper()
 	_, pubB64, privHex, _ := genKey(t)
-	tunDev, tnet, err := netstack.CreateNetTUN([]netip.Addr{netip.MustParseAddr("10.0.0.1")}, nil, 1420)
+	tunDev, tnet, err := testnet.CreateNetTUN([]netip.Addr{netip.MustParseAddr("10.0.0.1")}, nil, 1420)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +296,7 @@ func TestRoutesEachAppToItsCountry(t *testing.T) {
 
 	// The "phone side": a netstack holding the TUN address, standing in for
 	// Android's kernel TUN. Its tun.Device Read = packets apps send.
-	hostTun, apps, err := netstack.CreateNetTUN([]netip.Addr{hostV4}, nil, r.MTU())
+	hostTun, apps, err := testnet.CreateNetTUN([]netip.Addr{hostV4}, nil, r.MTU())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -364,7 +364,7 @@ func TestRoutesEachAppToItsCountry(t *testing.T) {
 	}
 	// Route change without a gap: a new VPN interface replaces the
 	// old one while every WireGuard tunnel stays up.
-	hostTun2, apps2, err := netstack.CreateNetTUN([]netip.Addr{hostV4}, nil, r.MTU())
+	hostTun2, apps2, err := testnet.CreateNetTUN([]netip.Addr{hostV4}, nil, r.MTU())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -443,7 +443,7 @@ func TestReusedPortFollowsNewOwner(t *testing.T) {
 	if err := r.SetUidMap("10001=UK\n10002=IN"); err != nil {
 		t.Fatal(err)
 	}
-	hostTun, apps, err := netstack.CreateNetTUN([]netip.Addr{hostV4}, nil, r.MTU())
+	hostTun, apps, err := testnet.CreateNetTUN([]netip.Addr{hostV4}, nil, r.MTU())
 	if err != nil {
 		t.Fatal(err)
 	}

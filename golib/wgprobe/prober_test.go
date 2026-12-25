@@ -15,12 +15,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/legogit007/tv-router/golib/internal/testnet"
 	"github.com/legogit007/tv-router/golib/internal/wgconf"
 	"github.com/legogit007/tv-router/golib/internal/wgtest"
 	"golang.org/x/crypto/curve25519"
 	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
-	"golang.zx2c4.com/wireguard/tun/netstack"
 )
 
 func genKey(t *testing.T) (privB64, pubB64 string, privHex, pubHex string) {
@@ -43,7 +43,7 @@ func genKey(t *testing.T) (privB64, pubB64 string, privHex, pubHex string) {
 func startFakeServer(t *testing.T, exitIP, clientPubHex string) (serverPubB64 string, port string) {
 	t.Helper()
 	_, pubB64, privHex, _ := genKey(t)
-	tunDev, tnet, err := netstack.CreateNetTUN(
+	tunDev, tnet, err := testnet.CreateNetTUN(
 		[]netip.Addr{netip.MustParseAddr("10.0.0.1")}, nil, wgconf.DefaultMTU)
 	if err != nil {
 		t.Fatal(err)

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"golang.zx2c4.com/wireguard/tun/netstack"
+	"github.com/legogit007/tv-router/golib/internal/testnet"
 )
 
 func TestNextAddr(t *testing.T) {
@@ -81,7 +81,7 @@ func fakeServerConf(t *testing.T, host, exit string) (conf, port string) {
 
 // keepDialing has the app behind port dial through the router until the
 // test ends, so its tunnel always has something to send.
-func keepDialing(t *testing.T, apps *netstack.Net, port int) {
+func keepDialing(t *testing.T, apps *testnet.Net, port int) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	t.Cleanup(func() { cancel(); <-done })
@@ -117,9 +117,9 @@ func tunnelStatus(t *testing.T, r *Router, country string) TunnelStatus {
 	return TunnelStatus{}
 }
 
-func startRouter(t *testing.T, r *Router) *netstack.Net {
+func startRouter(t *testing.T, r *Router) *testnet.Net {
 	t.Helper()
-	hostTun, apps, err := netstack.CreateNetTUN([]netip.Addr{hostV4}, nil, r.MTU())
+	hostTun, apps, err := testnet.CreateNetTUN([]netip.Addr{hostV4}, nil, r.MTU())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -17,9 +17,9 @@ import (
 	awgtun "github.com/amnezia-vpn/amneziawg-go/v3/tun"
 	"golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/tun"
-	"golang.zx2c4.com/wireguard/tun/netstack"
 
 	"github.com/legogit007/tv-router/golib/internal/leakcheck"
+	"github.com/legogit007/tv-router/golib/internal/testnet"
 	"github.com/legogit007/tv-router/golib/internal/wgconf"
 	"github.com/legogit007/tv-router/golib/internal/wgengine"
 	"github.com/legogit007/tv-router/golib/internal/wgtest"
@@ -38,7 +38,7 @@ func connect(t *testing.T, conf string) (wgengine.Device, *wgconf.Config, *http.
 	if err != nil {
 		t.Fatal(err)
 	}
-	tunDev, tnet, err := netstack.CreateNetTUN(cfg.Addresses, nil, cfg.MTU)
+	tunDev, tnet, err := testnet.CreateNetTUN(cfg.Addresses, nil, cfg.MTU)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +203,7 @@ func TestCloseEndsEveryGoroutine(t *testing.T) {
 	before := runtime.NumGoroutine()
 	for range 5 {
 		for _, amnezia := range []bool{false, true} {
-			tunDev, _, err := netstack.CreateNetTUN([]netip.Addr{netip.MustParseAddr("10.0.0.2")}, nil, 1420)
+			tunDev, _, err := testnet.CreateNetTUN([]netip.Addr{netip.MustParseAddr("10.0.0.2")}, nil, 1420)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"golang.zx2c4.com/wireguard/tun/netstack"
+	"github.com/legogit007/tv-router/golib/internal/testnet"
 )
 
 // benchExit is a router whose app leaves through the direct exit, to a server
 // on this machine. The app's TCP/IP stack is part of what is measured.
-func benchExit(b *testing.B) (*netstack.Net, *directNet) {
+func benchExit(b *testing.B) (*testnet.Net, *directNet) {
 	b.Helper()
 	r := NewRouter(nil, ownerAll(10001))
 	b.Cleanup(r.Stop)
@@ -33,7 +33,7 @@ func benchExit(b *testing.B) (*netstack.Net, *directNet) {
 	if err := r.SetUidMap("10001=" + DirectExit); err != nil {
 		b.Fatal(err)
 	}
-	dev, apps, err := netstack.CreateNetTUN([]netip.Addr{hostV4}, []netip.Addr{dnsV4}, 1420)
+	dev, apps, err := testnet.CreateNetTUN([]netip.Addr{hostV4}, []netip.Addr{dnsV4}, 1420)
 	if err != nil {
 		b.Fatal(err)
 	}
