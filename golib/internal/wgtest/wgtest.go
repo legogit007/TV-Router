@@ -20,8 +20,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/curve25519"
-	"golang.zx2c4.com/wireguard/tun/netstack"
 
+	"github.com/legogit007/tv-router/golib/internal/testnet"
 	"github.com/legogit007/tv-router/golib/internal/wgengine"
 )
 
@@ -36,7 +36,7 @@ func Conf(t testing.TB, exit, settings, iface, peer string) (conf, port string) 
 	t.Helper()
 	cPriv, cPub := key(t)
 	sPriv, sPub := key(t)
-	tunDev, tnet, err := netstack.CreateNetTUN([]netip.Addr{netip.MustParseAddr("10.0.0.1")}, nil, 1420)
+	tunDev, tnet, err := testnet.CreateNetTUN([]netip.Addr{netip.MustParseAddr("10.0.0.1")}, nil, 1420)
 	if err != nil {
 		t.Fatal(err)
 	}

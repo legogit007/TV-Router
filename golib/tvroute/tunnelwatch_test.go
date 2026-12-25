@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"golang.zx2c4.com/wireguard/tun/netstack"
+	"github.com/legogit007/tv-router/golib/internal/testnet"
 )
 
 func TestTunnelHealthRule(t *testing.T) {
@@ -112,7 +112,7 @@ func TestTunnelWatchFlagsSilentPeerOnly(t *testing.T) {
 	if err := r.SetUidMap("10001=UK\n10002=NZ"); err != nil {
 		t.Fatal(err)
 	}
-	hostTun, apps, err := netstack.CreateNetTUN([]netip.Addr{hostV4}, nil, r.MTU())
+	hostTun, apps, err := testnet.CreateNetTUN([]netip.Addr{hostV4}, nil, r.MTU())
 	if err != nil {
 		t.Fatal(err)
 	}

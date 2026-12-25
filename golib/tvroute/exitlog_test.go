@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/legogit007/tv-router/golib/internal/geocheck"
-	"golang.zx2c4.com/wireguard/tun/netstack"
+	"github.com/legogit007/tv-router/golib/internal/testnet"
 )
 
 // pointExitCheckAt sends the exit-IP check to the fake servers' HTTP port
@@ -60,7 +60,7 @@ func TestExitCheckUsesEachTunnelAndLeavesAppsAlone(t *testing.T) {
 	if err := r.mapUID(10001, "NZ"); err != nil {
 		t.Fatal(err)
 	}
-	hostTun, apps, err := netstack.CreateNetTUN([]netip.Addr{hostV4}, nil, r.MTU())
+	hostTun, apps, err := testnet.CreateNetTUN([]netip.Addr{hostV4}, nil, r.MTU())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestExitChecksDoNotReuseALocalPort(t *testing.T) {
 	r := NewRouter(nil, fakeOwner{})
 	defer r.Stop()
 	addFakeTunnel(t, r, "NZ", "203.0.113.7")
-	hostTun, _, err := netstack.CreateNetTUN([]netip.Addr{hostV4}, nil, r.MTU())
+	hostTun, _, err := testnet.CreateNetTUN([]netip.Addr{hostV4}, nil, r.MTU())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func TestExitChecksReuseAPortTheServerHoldsInTimeWait(t *testing.T) {
 	r := NewRouter(nil, fakeOwner{})
 	defer r.Stop()
 	addFakeTunnel(t, r, "NZ", "203.0.113.7")
-	hostTun, _, err := netstack.CreateNetTUN([]netip.Addr{hostV4}, nil, r.MTU())
+	hostTun, _, err := testnet.CreateNetTUN([]netip.Addr{hostV4}, nil, r.MTU())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +223,7 @@ func TestStartExitLogRunsAndStops(t *testing.T) {
 		t.Error("StartExitLog before Start should fail")
 	}
 	addFakeTunnel(t, r, "NZ", "203.0.113.7")
-	hostTun, _, err := netstack.CreateNetTUN([]netip.Addr{hostV4}, nil, r.MTU())
+	hostTun, _, err := testnet.CreateNetTUN([]netip.Addr{hostV4}, nil, r.MTU())
 	if err != nil {
 		t.Fatal(err)
 	}

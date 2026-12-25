@@ -142,6 +142,9 @@ func (t *TUN) Events() <-chan tun.Event { return t.events }
 func (t *TUN) MTU() (int, error)        { return t.mtu, nil }
 func (t *TUN) BatchSize() int           { return 1 }
 
+// Stack is for tests that need more than DialContext.
+func (t *TUN) Stack() *stack.Stack { return t.st }
+
 // Close ends every connection. Nothing of the stack runs after it.
 func (t *TUN) Close() error { return t.close() }
 

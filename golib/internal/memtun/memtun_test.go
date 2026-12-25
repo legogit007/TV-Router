@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"golang.zx2c4.com/wireguard/tun"
-	"golang.zx2c4.com/wireguard/tun/netstack"
+	"gvisor.dev/gvisor/pkg/tcpip"
+	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
+	"gvisor.dev/gvisor/pkg/tcpip/network/ipv6"
 
 	"github.com/legogit007/tv-router/golib/internal/leakcheck"
 )
@@ -46,15 +48,15 @@ func lab(t *testing.T, addrs, dns []netip.Addr) *TUN {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dev, s, err := netstack.CreateNetTUN([]netip.Addr{server, server6}, nil, 1420)
+	dev, err := New([]netip.Addr{server, server6}, nil, 1420)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ln, err := s.ListenTCP(&net.TCPAddr{Port: 80})
+	ln, err := gonet.ListenTCP(dev.st, tcpip.FullAddress{NIC: 1, Port: 80}, ipv6.ProtocolNumber)
 	if err != nil {
 		t.Fatal(err)
 	}
-	names, err := s.ListenUDP(&net.UDPAddr{Port: 53})
+	names, err := gonet.DialUDP(dev.st, &tcpip.FullAddress{NIC: 1, Port: 53}, nil, ipv6.ProtocolNumber)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,6 +66,7 @@ func lab(t *testing.T, addrs, dns []netip.Addr) *TUN {
 		_ = ln.Close()
 		_ = names.Close()
 		_ = c.Close()
+		_ = dev.Close()
 	})
 	go func() {
 		for {
