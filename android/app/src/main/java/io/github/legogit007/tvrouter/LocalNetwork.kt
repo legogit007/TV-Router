@@ -68,19 +68,9 @@ object LocalNetwork {
         if (lp == null) return null
         val exclude = LinkedHashSet<IpPrefix>()
         for ((addr, len) in ALWAYS_LOCAL) exclude += IpPrefix(InetAddress.getByName(addr), len)
-        for (la in lp.linkAddresses) {
-            val a = la.address
-            // Only private/ULA home subnets; a public IPv6 /64 on the LAN
-            // also carries internet traffic and must stay in the VPN.
-            if (a.isSiteLocalAddress || isUla(a)) exclude += IpPrefix(a, la.prefixLength)
-        }
+        exclude += homeSubnets(addresses(lp))
 
-        val pin = LinkedHashSet<IpPrefix>()
-        for (dns in lp.dnsServers) pin += single(dns)
-        for (route in lp.routes) {
-            val gw = route.gateway ?: continue
-            if (!gw.isAnyLocalAddress) pin += single(gw)
-        }
+        val pin = keptInside(lp)
         for (own in ownAddresses) pin += single(InetAddress.getByName(own))
 
         // Put-back routes first: if one fails, nothing has been excluded yet.
@@ -99,6 +89,33 @@ object LocalNetwork {
             }
         }
         return Result(excluded, pin.map { it.toString() })
+    }
+
+    /**
+     * What [apply] takes from [lp]; a change means the routes must be rebuilt.
+     * The TV's own addresses aren't in it, only their subnets: IPv6 privacy
+     * addresses change every day, and a rebuild cuts every app's connections.
+     */
+    @RequiresApi(33)
+    fun key(lp: LinkProperties): String = listOf(homeSubnets(addresses(lp)), keptInside(lp))
+        .joinToString("|") { set -> set.map { it.toString() }.sorted().joinToString(",") }
+
+    private fun addresses(lp: LinkProperties) = lp.linkAddresses.map { it.address to it.prefixLength }
+
+    /**
+     * The private/ULA subnets of [addresses] (address, prefix length). A
+     * public IPv6 /64 on the LAN also carries internet traffic and must stay
+     * in the VPN.
+     */
+    @RequiresApi(33)
+    internal fun homeSubnets(addresses: List<Pair<InetAddress, Int>>): Set<IpPrefix> =
+        addresses.filter { (a, _) -> a.isSiteLocalAddress || isUla(a) }.map { (a, len) -> IpPrefix(a, len) }.toSet()
+
+    /** The home network's DNS servers and gateways. */
+    @RequiresApi(33)
+    private fun keptInside(lp: LinkProperties): LinkedHashSet<IpPrefix> {
+        val gateways = lp.routes.mapNotNull { it.gateway }.filter { !it.isAnyLocalAddress }
+        return (lp.dnsServers + gateways).mapTo(LinkedHashSet()) { single(it) }
     }
 
     @RequiresApi(33)

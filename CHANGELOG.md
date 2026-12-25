@@ -36,6 +36,11 @@ how things work.
   before you open an app.
 
 ### Fixed
+- With Android's always-on VPN, apps on the normal connection weren't filtered
+  after a restart, because routing starts before the TV has a network. Filtering
+  now starts as soon as the network is there.
+- TV Router didn't notice when the TV moved between Wi-Fi and Ethernet, or got new
+  DNS servers, while routing was on. It now moves its tunnels and lookups at once.
 - An app with a country that was uninstalled and installed again while routing was
   on used your normal connection until the next route change, though TV Router
   showed its country. It now goes back through its country as soon as it's

@@ -132,7 +132,7 @@ android {
     }
 }
 
-/** Puts the :testapp APK into the on-device test APK's assets, for ReinstallTest. */
+/** Puts the :testapp APK into the on-device test APK's assets, for the tests that turn routing on. */
 abstract class PackTestApp : DefaultTask() {
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.NAME_ONLY)

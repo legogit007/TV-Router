@@ -190,12 +190,17 @@ Inside `tvroute`:
 - **An app that isn't in the interface.** If the news of an install was missed, or
   the change after it failed, the app uses the normal connection. The service
   looks for such apps every 30 seconds and makes a new interface.
-- **Network changes.** When the default network changes, `Router.Rebind` re-opens
-  WireGuard's sockets on it. A connection through a proxy can't move, so
-  `Router.ReconnectProxies` ends them all and apps connect again at once. It's
-  called only when the TV moves to another network that isn't a VPN
-  (`NetworkMoves.kt`): TV Router's own VPN, set up again on every route change,
-  can also be reported as the new default network.
+- **Network changes.** When the TV moves to another network, `Router.Rebind`
+  re-opens WireGuard's sockets on it. A connection through a proxy can't move, so
+  `Router.ReconnectProxies` ends them all and apps connect again at once. The
+  service asks Android for the best network that isn't a VPN. The *default*
+  network won't do: to the app that owns a VPN, that is the VPN itself, so nothing
+  about the home network would arrive while routing is on.
+- **No network at boot.** With always-on VPN, routing can start before the TV has a
+  network. Filtering for apps on the normal connection then starts without DNS
+  servers, and gets them when the network arrives. The VPN interface
+  stays as it is, unless *Local network access* is on: what bypasses the VPN depends
+  on the network.
 - **Dead servers.** `tunnelwatch` flags a country whose tunnel keeps sending without
   getting a handshake back. A proxy has no handshakes: when nothing comes back through
   it, it's asked for a DNS answer from the link's DNS server, or `1.1.1.1`, so a dead

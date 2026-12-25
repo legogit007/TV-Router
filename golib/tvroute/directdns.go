@@ -33,7 +33,8 @@ const (
 	dnsChecks    = 3  // questions, dnsNextAfter apart, before a silent server counts as off
 )
 
-// dnsServers are the normal network's DNS servers, never none.
+// dnsServers are the normal network's DNS servers: none until it has some, and
+// then no lookup gets this far (directNet.dest).
 type dnsServers struct {
 	addrs    []netip.Addr
 	heard    []dnsHeard // of each server

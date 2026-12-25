@@ -1292,9 +1292,9 @@ func deviceStats(dev wgengine.Device, serverHex string) (server peerStats, rx, t
 	return
 }
 
-// Rebind re-opens every tunnel's UDP socket. Call it when Android's default
-// network changes (ConnectivityManager.NetworkCallback.onAvailable), so
-// WireGuard traffic moves to the new network. wireguard-go's
+// Rebind re-opens every tunnel's UDP socket. Call it when the TV moves to
+// another network (ConnectivityManager.NetworkCallback.onAvailable), so
+// WireGuard traffic moves with it. wireguard-go's
 // Device.BindUpdate is what the official wireguard-android backend uses for
 // the same purpose.
 func (r *Router) Rebind() {

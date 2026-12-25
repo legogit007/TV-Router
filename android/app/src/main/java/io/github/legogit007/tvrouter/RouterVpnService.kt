@@ -14,6 +14,8 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
 import android.os.IBinder
@@ -170,9 +172,9 @@ class RouterVpnService : VpnService() {
     private val worker = SafeExecutor { e -> log("Unexpected error in the background: ${e.javaClass.simpleName}: ${e.message}") }
 
     /**
-     * For callbacks that arrive on system threads (NetworkCallback). Once
+     * For callbacks that arrive on other threads (NetworkCallback). Once
      * onDestroy has shut the worker down, execute() throws
-     * RejectedExecutionException; uncaught on ConnectivityThread that would
+     * RejectedExecutionException; uncaught there, that would
      * crash the process. The service is stopping then, so the work is dropped.
      */
     private fun runOnWorker(block: () -> Unit) {
@@ -757,66 +759,79 @@ class RouterVpnService : VpnService() {
 
     /**
      * Starts, updates or stops the router's direct exit for [home] (apps on
-     * the normal connection to filter). It needs the normal network's DNS
-     * servers: the network callback's latest LinkProperties when it has
-     * reported any, else activeNetwork's (this app is outside its own VPN,
-     * so that is the normal network). One source for both keeps
-     * [directKey] stable, so the callback doesn't see a change that isn't
-     * there. Returns false when [home] is empty or the exit can't start;
-     * those apps then stay out of the VPN (fail open). Worker thread.
+     * the normal connection to filter). It uses the normal network's DNS
+     * servers. Without a network yet, as at boot, the exit starts without DNS
+     * servers and updateDirect brings them: nothing works before that anyway,
+     * and no app is unfiltered meanwhile. Returns false when [home] is empty
+     * or the exit can't start; those apps then stay out of the VPN (fail
+     * open). Worker thread.
      */
     private fun applyDirect(r: Router, home: List<String>): Boolean {
+        directUp = false
         if (home.isEmpty()) {
             r.removeDirect()
             directKey = null
             return false
         }
-        val lp = networkLp ?: getSystemService(ConnectivityManager::class.java).let { cm ->
-            cm.activeNetwork?.let { cm.getLinkProperties(it) }
-        }
-        val dns = lp?.let(::dnsServers).orEmpty()
-        val ipv6 = lp != null && hasIpv6(lp)
-        val failure = if (dns.isEmpty()) {
-            "the normal network has no DNS server right now"
-        } else {
-            try {
-                r.setDirect(dns, ipv6)
-                null
-            } catch (e: Exception) {
-                e.message ?: e.javaClass.simpleName
-            }
-        }
-        if (failure != null) {
-            log("Blocking for apps on the normal connection didn't start ($failure); they use it unfiltered.")
+        val lp = homeNetwork()
+        try {
+            r.setDirect(lp?.let(::dnsServers).orEmpty(), lp != null && hasIpv6(lp))
+            directUp = true
+        } catch (e: Exception) {
+            log("Blocking for apps on the normal connection didn't start (${e.message ?: e.javaClass.simpleName}); they use it unfiltered.")
             notice(getString(R.string.notice_direct_failed))
             r.removeDirect()
-            // Tried with these details: retry only when they change, not
-            // on every callback (which would rebuild the VPN in a loop).
-            directKey = lp?.let(::directKeyOf) ?: ""
-            return false
         }
-        directKey = directKeyOf(lp!!)
-        return true
+        // Also after a failure: retry only when these details change, not
+        // on every callback (which would rebuild the VPN in a loop).
+        directKey = lp?.let(::directKeyOf) ?: ""
+        return directUp
     }
+
+    /**
+     * Brings what depends on the home network's details up to date with the
+     * latest ones, if they changed. Local network access: the excluded subnet
+     * and the kept-in DNS servers and gateways belong to one network. The
+     * direct exit: the network's DNS servers and IPv6. Worker thread.
+     */
+    private fun followNetwork() {
+        val lp = networkLp ?: return
+        if (router == null) return
+        if (Build.VERSION.SDK_INT >= 33 && localKey?.let { it != LocalNetwork.key(lp) } == true) {
+            log("Home network details changed; updating local-device routes.")
+            updateRouting() // also brings the direct exit up to date
+        } else if (directKey?.let { it != directKeyOf(lp) } == true) {
+            log("Normal network's DNS or IPv6 changed ($directKey → ${directKeyOf(lp)}); updating the direct exit.")
+            updateDirect(lp)
+        }
+    }
+
+    /**
+     * The home network's details: the callback's latest, or activeNetwork's
+     * before its first (this app is outside its own VPN, so that is the home
+     * network). Worker thread.
+     */
+    private fun homeNetwork(): android.net.LinkProperties? =
+        networkLp ?: getSystemService(ConnectivityManager::class.java).let { cm -> cm.activeNetwork?.let { cm.getLinkProperties(it) } }
 
     /**
      * The normal network's DNS servers or IPv6 changed. The VPN interface
      * doesn't depend on them, so the direct exit is updated in place
      * (Router.setDirect), never by rebuilding the interface: a rebuild would
-     * cut every app's connections, and on the TV it made Android report the
-     * network again, which looped. Only when the exit has to start or stop
+     * cut every app's connections. Only when the exit has to start or stop
      * (it failed before, or fails now) are the routes rebuilt, so those apps
      * join or leave the VPN. Worker thread.
      */
     private fun updateDirect(lp: android.net.LinkProperties) {
         val r = router ?: return
-        if (RoutingState.filteredHome.isEmpty()) {
+        if (!directUp) {
             // Not running: it couldn't start before. Try again with the new details.
             if (Blocking.filteredHomeApps(this).isNotEmpty()) updateRouting()
             return
         }
         try {
             r.setDirect(dnsServers(lp), hasIpv6(lp))
+            directKey = directKeyOf(lp)
         } catch (e: Exception) {
             log("Direct exit couldn't follow the network change (${e.message}).")
             updateRouting() // applyDirect fails too: those apps leave the VPN (fail open)
@@ -840,13 +855,16 @@ class RouterVpnService : VpnService() {
     /** What the direct exit depends on; a change means update it. */
     private fun directKeyOf(lp: android.net.LinkProperties): String = dnsServers(lp) + "|" + hasIpv6(lp)
 
-    /**
-     * directKeyOf the network the direct exit was set up for; "" when it
-     * couldn't start (retry when the network changes); null when unused.
-     */
-    @Volatile private var directKey: String? = null
+    /** Whether the direct exit runs. Worker thread. */
+    private var directUp = false
 
-    /** The default network's latest LinkProperties from the network callback; null before the first. */
+    /**
+     * directKeyOf the network the direct exit was set up for; "" when there
+     * was none yet; null when unused. Worker thread.
+     */
+    private var directKey: String? = null
+
+    /** The home network's latest LinkProperties from the network callback; null before the first. */
     @Volatile private var networkLp: android.net.LinkProperties? = null
 
     /**
@@ -859,10 +877,8 @@ class RouterVpnService : VpnService() {
             localKey = null
             return
         }
-        val cm = getSystemService(ConnectivityManager::class.java)
-        // This app is outside its own VPN, so activeNetwork is the home network.
-        val lp = cm.activeNetwork?.let { cm.getLinkProperties(it) }
-        localKey = lp?.let(::linkKey) ?: "" // "": rebuild once details arrive
+        val lp = homeNetwork()
+        localKey = if (Build.VERSION.SDK_INT >= 33) lp?.let(LocalNetwork::key) ?: "" else "" // "": rebuild once details arrive
         val res = if (Build.VERSION.SDK_INT >= 33) {
             LocalNetwork.apply(builder, lp, listOf(Tvroute.HostIPv4, Tvroute.DNSIPv4, Tvroute.HostIPv6))
         } else {
@@ -875,83 +891,62 @@ class RouterVpnService : VpnService() {
         }
     }
 
-    /** What the local-device routes depend on; a change means rebuild them. */
-    private fun linkKey(lp: android.net.LinkProperties): String = (
-        lp.linkAddresses.map { it.toString() } + lp.dnsServers.map { it.hostAddress } +
-            lp.routes.mapNotNull { it.gateway?.hostAddress }
-        ).sorted().joinToString(",")
-
-    /** linkKey of the network the current local-device routes were built for; null when unused. */
-    @Volatile private var localKey: String? = null
+    /** LocalNetwork.key of the network the current local-device routes were built for; null when unused. Worker thread. */
+    private var localKey: String? = null
 
     private fun countriesOf(r: Router): Set<String> = r.countries().split(',').filter { it.isNotEmpty() }.toSet()
 
     /**
-     * When the default network changes (Wi-Fi reconnects, Ethernet plugged
+     * When the TV moves to another network (Wi-Fi reconnects, Ethernet plugged
      * in), move WireGuard's sockets to it, and have apps connect again through
-     * proxies. Per the NetworkCallback reference,
-     * no synchronous ConnectivityManager calls are made inside callbacks.
+     * proxies. No ConnectivityManager calls are made inside callbacks: their
+     * answers can be older or newer than what the callback reports.
+     *
+     * Not registerDefaultNetworkCallback: to the app that owns a VPN, Android
+     * reports that VPN as the default network for as long as it is up, even
+     * though the app's own traffic stays outside it. Nothing about the home
+     * network would arrive while routing is on.
      */
     private fun watchNetwork(cm: ConnectivityManager) {
-        val moves = NetworkMoves<Network>()
         var current: Network? = null
-        var currentIsVpn = false
         val cb = object : ConnectivityManager.NetworkCallback() {
-            // NetworkCallback reference: registerDefaultNetworkCallback reports
-            // the current default network first; only later different
-            // networks are real changes.
+            // The first report is the network the TV is on; only later
+            // different networks are moves.
             override fun onAvailable(network: Network) {
                 val previous = current
                 current = network
-                currentIsVpn = false // until onCapabilitiesChanged, which follows onAvailable
                 if (previous != null && previous != network) {
-                    log("Default network changed; moving tunnels to it.")
-                    runOnWorker { router?.rebind() }
+                    log("The TV moved to another network; moving tunnels to it.")
+                    runOnWorker {
+                        router?.rebind()
+                        router?.reconnectProxies()
+                    }
                 }
-            }
-
-            // Local network access: the excluded subnet and the kept-in DNS servers
-            // and gateways belong to one network, so rebuild them when it
-            // changes (the callback's own LinkProperties, no blocking call).
-            // The direct exit follows the network's DNS servers and IPv6 the same way.
-            override fun onCapabilitiesChanged(network: Network, caps: android.net.NetworkCapabilities) {
-                if (network != current) return
-                currentIsVpn = caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)
-                // Not in onAvailable, which doesn't say whether it is a VPN: our
-                // own, set up again on every route change, would cut every
-                // connection through a proxy.
-                if (moves.moved(network, currentIsVpn)) runOnWorker { router?.reconnectProxies() }
             }
 
             override fun onLinkPropertiesChanged(network: Network, lp: android.net.LinkProperties) {
                 if (network != current) return
-                // Seen on the TV (2026-11-29): this callback also reports TV
-                // Router's own VPN as the default network, with DNS
-                // 10.111.0.53 and no IPv6. Those aren't the home network's
-                // details, so a VPN (or anything carrying our own address)
-                // is ignored here.
-                if (currentIsVpn || lp.linkAddresses.any { it.address.hostAddress == Tvroute.HostIPv4 }) return
                 networkLp = lp
-                val local = localKey?.let { linkKey(lp) != it } ?: false
-                val before = directKey
-                val direct = before != null && directKeyOf(lp) != before
-                if (direct) {
-                    log("Normal network's DNS or IPv6 changed ($before → ${directKeyOf(lp)}); updating the direct exit.")
-                    directKey = directKeyOf(lp)
-                }
-                if (local) {
-                    log("Home network details changed; updating local-device routes.")
-                    localKey = linkKey(lp)
-                    runOnWorker { if (router != null) updateRouting() } // also brings the direct exit up to date
-                } else if (direct) {
-                    runOnWorker { updateDirect(lp) }
-                }
+                runOnWorker { guarded { followNetwork() } }
             }
+
             override fun onLost(network: Network) {
                 if (network == current) log("Network lost; routed apps wait (nothing leaks) until it returns.")
             }
         }
-        cm.registerDefaultNetworkCallback(cb)
+        val home = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        if (Build.VERSION.SDK_INT >= 31) {
+            cm.registerBestMatchingNetworkCallback(home, cb, main)
+        } else {
+            // Reports the best network too, where registerNetworkCallback
+            // reports every one. Android always asks for this same network
+            // itself, so it brings up nothing new.
+            cm.requestNetwork(home, cb, main)
+        }
         netCallback = cb
     }
 
@@ -1002,6 +997,7 @@ class RouterVpnService : VpnService() {
         netCallback = null
         localKey = null
         directKey = null
+        directUp = false
         networkLp = null
         r.stop()
         hold(null)
