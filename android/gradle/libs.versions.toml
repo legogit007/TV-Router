@@ -20,7 +20,7 @@ kotlin = "2.4.21"
 # 1.5.0, the newest stable (androidx benchmark releases page, 2026-09-09).
 benchmark = "1.5.0"
 # Compose Preview Screenshot Testing engine and its validation API, released
-# together. 0.0.1-alpha17: newest on Google Maven (2026-10-30).
+# together.
 screenshot = "0.0.1-alpha18"
 # Versions checked 2026-12-12: Compose BOM 2026.12.00 (Google Maven) and
 # activity-compose 1.13.0 (developer.android.com/develop/ui/compose/compiler),
