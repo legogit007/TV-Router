@@ -180,8 +180,5 @@ class LocalRoutesTest {
 
     private companion object {
         const val SETTLE_MS = 5_000L
-
-        /** Longer than the service waits between its checks (30 s). */
-        const val RETRY_MS = 40_000L
     }
 }

@@ -189,8 +189,13 @@ Inside `tvroute`:
   interface fails (`Router.HostLost`).
 - **An app that isn't in the interface.** If the news of an install was missed, or
   the change after it failed, the app uses the normal connection. The service
-  looks for such apps every 30 seconds and makes a new interface. It does the same
-  when the change that failed was to what *Local network access* lets bypass the VPN.
+  looks for such apps every 30 seconds and makes a new interface.
+- **A change Android refuses.** The previous interface stays, with the previous
+  apps in it, while the router already follows the change. An app that lost its
+  country has no network then, and one that was given blocking isn't filtered. So
+  any change that fails, also one to what *Local network access* lets bypass the
+  VPN, is tried again every 30 seconds until one works. The screen shows the
+  failure once, and takes it away when a try works.
 - **Network changes.** When the TV moves to another network, `Router.Rebind`
   re-opens WireGuard's sockets on it. A connection through a proxy can't move, so
   `Router.ReconnectProxies` ends them all and apps connect again at once. The
