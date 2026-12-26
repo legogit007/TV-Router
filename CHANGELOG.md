@@ -36,6 +36,8 @@ how things work.
 - Every few minutes, TV Router now asks each country's own VPN server or proxy
   whether it still answers, so a dead one is still noticed, and a spare used,
   before you open an app.
+- A backup that holds sites you blocked, or was made with the exit IP log on, can't
+  be restored by TV Router 0.24.0 or older.
 
 ### Fixed
 - With Android's always-on VPN, apps on the normal connection weren't filtered
@@ -43,33 +45,35 @@ how things work.
   now starts as soon as the network is there.
 - TV Router didn't notice when the TV moved between Wi-Fi and Ethernet, or got new
   DNS servers, while routing was on. It now moves its tunnels and lookups at once.
-- With *Local network access* on, if Android refused the VPN change after the TV
-  moved to another network, or after you turned the setting off, what bypasses the
-  VPN stayed out of date until the next change. After a move, a routed app could
-  then ask the new router's DNS outside the VPN. TV Router now tries again every 30
-  seconds.
 - If Android refused the VPN change after you took an app off its country, that app
   had no internet until the next change. An app on the normal connection that you
   had just turned blocking on for stayed unfiltered. TV Router now tries again every
   30 seconds, and takes the message away once it works.
-- An app with a country that was uninstalled and installed again while routing was
-  on used your normal connection until the next route change, though TV Router
-  showed its country. It now goes back through its country as soon as it's
-  installed. Updating an app never had this problem.
 - If routing fails while TV Router is closed, opening the app now says why, and the
   log in Diagnostics has what happened meanwhile.
-- If Android interrupts the VPN during a change, TV Router now keeps its apps
-  blocked and reconnects by itself. They could end up on your normal connection.
 - A power cut just after a change can no longer lose which app uses which country,
   or leave a cut-off block list.
-- Moving to a new device could copy TV Router's data, although it says it
-  doesn't. Every kind of stored data is now left out. Your configs were encrypted
-  with a key that can't leave the TV.
 - With several `[Peer]` sections in a config, only the server that carries internet
   traffic now decides whether a country is responding. Another one could hide a dead
   server, or make a working one look dead.
 - A backup's file name and the date shown before a restore use the TV's own date.
   They could be a day off.
+
+### Security
+- An app with a country that was uninstalled and installed again while routing was
+  on used your normal connection until the next route change, though TV Router
+  showed its country. It now goes back through its country as soon as it's
+  installed. Updating an app never had this problem.
+- If Android interrupts the VPN during a change, TV Router now keeps its apps
+  blocked and reconnects by itself. They could end up on your normal connection.
+- With *Local network access* on, if Android refused the VPN change after the TV
+  moved to another network, or after you turned the setting off, what bypasses the
+  VPN stayed out of date until the next change. After a move, a routed app could
+  then ask the new router's DNS outside the VPN. TV Router now tries again every 30
+  seconds.
+- Moving to a new device could copy TV Router's data, although it says it
+  doesn't. Every kind of stored data is now left out. Your configs were encrypted
+  with a key that can't leave the TV.
 
 ## [0.24.0] - 2026-12-24
 
