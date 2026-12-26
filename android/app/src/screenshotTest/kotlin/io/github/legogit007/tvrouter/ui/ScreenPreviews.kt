@@ -3,6 +3,8 @@ package io.github.legogit007.tvrouter.ui
 import android.graphics.Bitmap
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
@@ -10,6 +12,7 @@ import com.android.tools.screenshot.PreviewTest
 import io.github.legogit007.tvrouter.AllLicences
 import io.github.legogit007.tvrouter.PhoneImport
 import io.github.legogit007.tvrouter.R
+import kotlinx.coroutines.awaitCancellation
 
 /*
  * Previews of every pane, and the screenshot tests that render them
@@ -259,9 +262,17 @@ fun BlockASite() = Screen(
     running().copy(addingSite = true, siteError = "That isn’t a site’s name. It needs a dot, as in ads.example.com.")
 )
 
+/**
+ * Without the keyboard: a preview has none to show, and asking for it starts a
+ * background thread of Android's that the renderer can end at the same moment.
+ * Every later preview with a text field then fails.
+ */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun Screen(state: UiState, start: Dest? = null) = TvRouterTheme {
-    RouterScreenContent(state, { sampleStats }, { sampleLog }, NoActions, start)
+private fun Screen(state: UiState, start: Dest? = null) = InterceptPlatformTextInput({ _, _ -> awaitCancellation() }) {
+    TvRouterTheme {
+        RouterScreenContent(state, { sampleStats }, { sampleLog }, NoActions, start)
+    }
 }
 
 @Composable

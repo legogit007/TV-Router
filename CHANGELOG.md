@@ -39,6 +39,8 @@ how things work.
 - Answers that TV Router gives to lookups itself, for a blocked name or for IPv6
   that a country doesn't have, are complete: they say for how long to remember
   that a name has no address, and, to apps that use EDNS, that it was filtered.
+- A Shadowsocks proxy on the TV itself that has stopped is noticed, so its country
+  moves to a spare. TV Router could take its own packets for the proxy's answers.
 
 ### Changed
 - A WireGuard config without a DNS server, or with none that its tunnel can

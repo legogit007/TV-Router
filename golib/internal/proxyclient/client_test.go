@@ -975,6 +975,35 @@ func TestNoNetworkIsNotSilence(t *testing.T) {
 	}
 }
 
+// Once a proxy on the TV itself has stopped, the system can give a socket to it
+// the proxy's own port. That socket hears itself, which isn't the proxy.
+func TestSocketThatHearsItselfIsNotTheProxy(t *testing.T) {
+	fast(t)
+	s := proxytest.NewShadowsocks(t, proxytest.NewNet(t, "203.0.113.50"), "chacha20-ietf-poly1305", false)
+	c := newClient(t, s.Link, nil)
+	waitFor(t, "UDP", c.UDP)
+	s.Stop()
+	old := DialHost
+	t.Cleanup(func() { DialHost = old })
+	DialHost = func(_ context.Context, _, address string) (net.Conn, error) {
+		a := net.UDPAddrFromAddrPort(netip.MustParseAddrPort(address))
+		return net.DialUDP("udp", a, a)
+	}
+	conn, err := c.DialContext(short(t), "udp", echoDest)
+	if errors.Is(err, syscall.ECONNREFUSED) {
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	_, _ = conn.Write([]byte("hello"))
+	_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+	b := make([]byte, 100)
+	n, err := conn.Read(b)
+	t.Errorf("read %q, %v", b[:n], err)
+}
+
 // Reset ends every connection; new ones work.
 func TestReset(t *testing.T) {
 	eachKind(t, func(t *testing.T, _ *proxytest.Net, s *proxytest.Server) {
@@ -1152,6 +1181,8 @@ func (p *pipeConn) Read(b []byte) (int, error) {
 }
 func (p *pipeConn) Write(b []byte) (int, error)      { return len(b), nil }
 func (p *pipeConn) Close() error                     { return nil }
+func (p *pipeConn) LocalAddr() net.Addr              { return &net.UDPAddr{Port: 2} }
+func (p *pipeConn) RemoteAddr() net.Addr             { return &net.UDPAddr{Port: 1} }
 func (p *pipeConn) SetDeadline(time.Time) error      { return nil }
 func (p *pipeConn) SetReadDeadline(time.Time) error  { return nil }
 func (p *pipeConn) SetWriteDeadline(time.Time) error { return nil }
