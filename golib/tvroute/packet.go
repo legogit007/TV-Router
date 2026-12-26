@@ -25,8 +25,8 @@ type pkt struct {
 	l4       int // offset of the TCP/UDP header
 }
 
-// parse returns ok=false for anything that isn't a complete, unfragmented
-// (or first-fragment) TCP/UDP packet.
+// parse returns ok=false for anything that isn't a complete TCP/UDP packet.
+// Fragments are put together before (fragments.go).
 func parse(b []byte) (p pkt, ok bool) {
 	if len(b) < 1 {
 		return p, false
@@ -44,8 +44,8 @@ func parse(b []byte) (p pkt, ok bool) {
 		if int(binary.BigEndian.Uint16(b[2:4])) != len(b) {
 			return p, false
 		}
-		if binary.BigEndian.Uint16(b[6:8])&0x1fff != 0 {
-			return p, false // non-first fragment: no ports to route by
+		if binary.BigEndian.Uint16(b[6:8])&0x3fff != 0 {
+			return p, false // a fragment
 		}
 		p.proto = b[9]
 		p.src = netip.AddrFrom4([4]byte(b[12:16]))
