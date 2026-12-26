@@ -31,6 +31,8 @@ how things work.
   QUIC is refused, so they change to another way without waiting.
 - Test servers tries only what apps can reach through the config, asks the same
   DNS servers, and tries every address of a server whose name has several.
+- A Shadowsocks proxy on the TV itself that has stopped is noticed, so its country
+  moves to a spare. TV Router could take its own packets for the proxy's answers.
 
 ### Changed
 - A WireGuard config without a DNS server, or with none that its tunnel can
