@@ -427,7 +427,7 @@ func (o ownerAll) OwnerUid(int, string, int, string, int) int { return int(o) }
 // datagram for idle: traffic one way keeps the other way open too.
 func TestRelayUDPIdleCountsBothWays(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		d := &directNet{conns: map[io.Closer]struct{}{}}
+		d := &directNet{conns: map[io.Closer]struct{}{}, udp: map[*udpFlow]struct{}{}}
 		app, in := net.Pipe()
 		out, server := net.Pipe()
 		defer func() { _ = app.Close(); _ = server.Close() }()
@@ -468,6 +468,75 @@ func TestRelayUDPIdleCountsBothWays(t *testing.T) {
 		if len(d.conns) != 0 {
 			t.Fatalf("%d connections still tracked", len(d.conns))
 		}
+	})
+}
+
+func TestUDPIdleByPort(t *testing.T) {
+	for port, want := range map[uint16]time.Duration{
+		53: 10 * time.Second, 443: time.Minute, 1023: time.Minute, 1024: 2 * time.Minute, 51820: 2 * time.Minute,
+	} {
+		if got := udpIdle(port); got != want {
+			t.Errorf("port %d: %v, want %v", port, got, want)
+		}
+	}
+}
+
+// At the limit, the UDP flow that has been quiet longest makes room, but none
+// that a short idle time would have kept.
+func TestQuietUDPMakesRoom(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := &directNet{conns: map[io.Closer]struct{}{}, udp: map[*udpFlow]struct{}{}}
+		relay := func() (app, server net.Conn, done chan struct{}) {
+			app, in := net.Pipe()
+			out, server := net.Pipe()
+			done = make(chan struct{})
+			if !d.reserve() {
+				t.Fatal("no room")
+			}
+			go func() {
+				defer close(done)
+				defer d.release()
+				d.relayUDP(in, out, udpIdle(51820))
+			}()
+			synctest.Wait()
+			return app, server, done
+		}
+		ended := func(c chan struct{}) bool {
+			synctest.Wait()
+			select {
+			case <-c:
+				return true
+			default:
+				return false
+			}
+		}
+		app1, server1, first := relay()
+		time.Sleep(10 * time.Second)
+		app2, server2, second := relay()
+		defer func() {
+			for _, c := range []net.Conn{app1, server1, app2, server2} {
+				_ = c.Close()
+			}
+			<-first
+			<-second
+		}()
+		d.active.Add(maxDirectConns - 2) // the others are busy
+
+		time.Sleep(45 * time.Second)
+		if d.reserve() || ended(first) {
+			t.Fatal("a flow quiet for under a minute made room")
+		}
+		time.Sleep(10 * time.Second) // now 65 and 55 seconds
+		if !d.reserve() || !ended(first) || ended(second) {
+			t.Fatal("the flow quiet for over a minute didn't make room")
+		}
+		if n := d.active.Load(); n != maxDirectConns {
+			t.Errorf("%d connections counted, want %d", n, maxDirectConns)
+		}
+		if d.reserve() {
+			t.Error("over the limit")
+		}
+		d.release()
 	})
 }
 

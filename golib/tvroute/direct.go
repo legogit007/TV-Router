@@ -78,7 +78,10 @@ const (
 	// and memory; a TV app uses a few dozen.
 	maxDirectConns = 1024
 
-	directUDPIdle   = 60 * time.Second
+	// How long a UDP flow may be quiet. Well-known ports need less: QUIC opens
+	// a new connection when it must. A game or a call may not.
+	directUDPIdle   = 2 * time.Minute
+	directLowIdle   = 60 * time.Second // ports below 1024
 	directDNSIdle   = 10 * time.Second
 	directQueue     = 512 // packets from the stack that the router hasn't taken yet
 	directTCPQueued = 512 // TCP handshakes in progress (tcp.NewForwarder maxInFlight)
@@ -331,6 +334,7 @@ type directNet struct {
 
 	mu     sync.Mutex
 	conns  map[io.Closer]struct{} // closed by close
+	udp    map[*udpFlow]struct{}  // those that can make room
 	closed bool
 }
 
@@ -370,7 +374,7 @@ func newDirectNet(p *pipeTUN, dns []netip.Addr, opts directOpts, logf func(strin
 		return fail("TCP SACK", e)
 	}
 
-	d := &directNet{st: st, ep: ep, pipe: p, opts: opts, ctx: ctx, cancel: cancel, conns: map[io.Closer]struct{}{}, logf: logf}
+	d := &directNet{st: st, ep: ep, pipe: p, opts: opts, ctx: ctx, cancel: cancel, conns: map[io.Closer]struct{}{}, udp: map[*udpFlow]struct{}{}, logf: logf}
 	d.setDNS(dns)
 	st.SetTransportProtocolHandler(tcp.ProtocolNumber, tcp.NewForwarder(st, 0, directTCPQueued, d.onTCP).HandlePacket)
 	st.SetTransportProtocolHandler(udp.ProtocolNumber, udp.NewForwarder(st, d.onUDP).HandlePacket)
@@ -457,7 +461,7 @@ func (d *directNet) reserve() bool {
 	if d.closed {
 		return false
 	}
-	if d.active.Add(1) > maxDirectConns {
+	if d.active.Add(1) > maxDirectConns && !d.makeRoom() {
 		d.active.Add(-1)
 		d.refused.Add(1)
 		return false
@@ -618,10 +622,7 @@ func (d *directNet) onUDP(req *udp.ForwarderRequest) bool {
 		return true
 	}
 	in := gonet.NewUDPConn(&wq, ep)
-	idle := directUDPIdle
-	if id.LocalPort == 53 {
-		idle = directDNSIdle
-	}
+	idle := udpIdle(id.LocalPort)
 	if s := d.dns.Load(); isVPNDNS(id) && len(s.addrs) > 1 {
 		go func() {
 			defer d.release()
@@ -647,6 +648,46 @@ func (d *directNet) onUDP(req *udp.ForwarderRequest) bool {
 	return true
 }
 
+func udpIdle(port uint16) time.Duration {
+	switch {
+	case port == 53:
+		return directDNSIdle
+	case port < 1024:
+		return directLowIdle
+	default:
+		return directUDPIdle
+	}
+}
+
+// udpFlow is a UDP flow that relayUDP carries.
+type udpFlow struct {
+	in, out net.Conn
+	last    atomic.Int64 // when either way last carried a datagram, UnixNano
+}
+
+func (f *udpFlow) quiet() time.Duration { return time.Since(time.Unix(0, f.last.Load())) }
+
+// makeRoom ends the UDP flow that has been quiet longest, if that is longer
+// than directLowIdle, and gives its place away. So the longer wait of high
+// ports never costs an app a new connection. Caller holds d.mu.
+func (d *directNet) makeRoom() bool {
+	var oldest *udpFlow
+	most := directLowIdle
+	for f := range d.udp {
+		if q := f.quiet(); q > most {
+			oldest, most = f, q
+		}
+	}
+	if oldest == nil {
+		return false
+	}
+	delete(d.udp, oldest)
+	d.active.Add(-1)
+	_ = oldest.in.Close()
+	_ = oldest.out.Close()
+	return true
+}
+
 // udpBufs reuses relayUDP's buffers. Every DNS lookup is a flow of its own and
 // needs two, far more memory than the lookup itself.
 var udpBufs = sync.Pool{New: func() any { return new([directUDPBuf]byte) }}
@@ -663,24 +704,35 @@ func (d *directNet) relayUDP(in, out net.Conn, idle time.Duration) {
 		return
 	}
 	defer d.untrack(out)
-	var last atomic.Int64
-	last.Store(time.Now().UnixNano())
+	f := &udpFlow{in: in, out: out}
+	f.last.Store(time.Now().UnixNano())
+	d.mu.Lock()
+	d.udp[f] = struct{}{}
+	d.mu.Unlock()
+	defer func() {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if _, ok := d.udp[f]; !ok {
+			d.active.Add(1) // makeRoom gave the place away; release takes this one
+		}
+		delete(d.udp, f)
+	}()
 	pump := func(dst, src net.Conn) {
 		defer func() { _ = in.Close(); _ = out.Close() }() // ends the other way too
 		buf, _ := udpBufs.Get().(*[directUDPBuf]byte)
 		defer udpBufs.Put(buf)
 		b := buf[:]
 		for {
-			_ = src.SetReadDeadline(time.Unix(0, last.Load()).Add(idle))
+			_ = src.SetReadDeadline(time.Unix(0, f.last.Load()).Add(idle))
 			n, err := src.Read(b)
 			if err != nil {
 				var ne net.Error
-				if errors.As(err, &ne) && ne.Timeout() && time.Since(time.Unix(0, last.Load())) < idle {
+				if errors.As(err, &ne) && ne.Timeout() && f.quiet() < idle {
 					continue // the other way was active meanwhile
 				}
 				return
 			}
-			last.Store(time.Now().UnixNano())
+			f.last.Store(time.Now().UnixNano())
 			if _, err := dst.Write(b[:n]); err != nil {
 				return
 			}
