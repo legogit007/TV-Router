@@ -111,16 +111,4 @@ class LateNetworkTest {
         val said = filterSaid() ?: return false
         return home.isNotEmpty() && home.all { it.hostAddress!! in said } && Tvroute.DNSIPv4 !in said
     }
-
-    private fun network(on: Boolean) {
-        val word = if (on) "enable" else "disable"
-        shell("svc wifi $word")
-        shell("svc data $word")
-        // The Android TV image is on Ethernet, which has no shell command: this is
-        // IEthernetManager.setEthernetEnabled, number 13 on Android 16. If the
-        // number changes, the wait below fails.
-        shell("service call ethernet 13 i32 ${if (on) 1 else 0}")
-        val cm = context.getSystemService(ConnectivityManager::class.java)
-        waitFor("network $word") { (cm.activeNetwork != null) == on }
-    }
 }

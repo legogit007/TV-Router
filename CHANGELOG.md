@@ -41,6 +41,11 @@ how things work.
   now starts as soon as the network is there.
 - TV Router didn't notice when the TV moved between Wi-Fi and Ethernet, or got new
   DNS servers, while routing was on. It now moves its tunnels and lookups at once.
+- With *Local network access* on, if Android refused the VPN change after the TV
+  moved to another network, or after you turned the setting off, what bypasses the
+  VPN stayed out of date until the next change. After a move, a routed app could
+  then ask the new router's DNS outside the VPN. TV Router now tries again every 30
+  seconds.
 - An app with a country that was uninstalled and installed again while routing was
   on used your normal connection until the next route change, though TV Router
   showed its country. It now goes back through its country as soon as it's
