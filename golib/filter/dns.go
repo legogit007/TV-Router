@@ -138,8 +138,14 @@ const (
 const BlockedTTL = 10
 
 // Answer builds a synthetic response to the query q (original bytes m).
+//
+// One without records carries an SOA: without it, a cache can't know for how
+// long the name has none. A query with EDNS gets an OPT record back, and for a
+// blocked name that says why there is no real answer. The reason is a code
+// alone: clients are told not to trust text in plain DNS.
 func Answer(m []byte, q Question, mode BlockMode) []byte {
-	out := make([]byte, 0, q.End+28)
+	edns, dnssec := ednsOf(m, q.End)
+	out := make([]byte, 0, q.End+68)
 	out = append(out, m[:q.End]...)
 	flags := uint16(0x8000 | 0x0080) // QR, RA
 	if q.RD {
@@ -150,25 +156,83 @@ func Answer(m []byte, q Question, mode BlockMode) []byte {
 	}
 	binary.BigEndian.PutUint16(out[2:], flags)
 	binary.BigEndian.PutUint16(out[4:], 1) // QDCOUNT
-	binary.BigEndian.PutUint16(out[6:], 0) // ANCOUNT (set below)
-	binary.BigEndian.PutUint16(out[8:], 0)
-	binary.BigEndian.PutUint16(out[10:], 0)
-	if mode != NullIP || q.Class != 1 || (q.Type != TypeA && q.Type != TypeAAAA) {
-		return out
+	clear(out[6:12])
+	switch {
+	case mode == NullIP && q.Class == 1 && q.Type == TypeA:
+		out[7] = 1
+		out = appendRecord(out, TypeA, make([]byte, 4))
+	case mode == NullIP && q.Class == 1 && q.Type == TypeAAAA:
+		out[7] = 1
+		out = appendRecord(out, TypeAAAA, make([]byte, 16))
+	default:
+		out[9] = 1
+		soa := make([]byte, 2+5*4) // both names are the root
+		binary.BigEndian.PutUint32(soa[len(soa)-4:], BlockedTTL)
+		out = appendRecord(out, typeSOA, soa)
 	}
-	binary.BigEndian.PutUint16(out[6:], 1)
-	out = append(out, 0xc0, 12) // pointer to the question name
-	out = binary.BigEndian.AppendUint16(out, q.Type)
-	out = binary.BigEndian.AppendUint16(out, 1)
-	out = binary.BigEndian.AppendUint32(out, BlockedTTL)
-	if q.Type == TypeA {
-		out = binary.BigEndian.AppendUint16(out, 4)
-		out = append(out, 0, 0, 0, 0)
-	} else {
-		out = binary.BigEndian.AppendUint16(out, 16)
-		out = append(out, make([]byte, 16)...)
+	if edns {
+		out[11] = 1
+		out = append(out, 0) // the root
+		out = binary.BigEndian.AppendUint16(out, typeOPT)
+		out = binary.BigEndian.AppendUint16(out, ednsSize)
+		out = binary.BigEndian.AppendUint32(out, dnssec)
+		if mode == NoData {
+			out = append(out, 0, 0)
+		} else {
+			out = append(out, 0, 6, 0, optEDE, 0, 2, 0, edeFiltered)
+		}
 	}
 	return out
+}
+
+const (
+	typeSOA     = 6
+	typeOPT     = 41
+	ednsSize    = 1232 // the largest answer taken over UDP
+	ednsDO      = 0x8000
+	optEDE      = 15 // Extended DNS Error
+	edeFiltered = 17
+)
+
+// appendRecord adds a record for the question's name.
+func appendRecord(out []byte, typ uint16, data []byte) []byte {
+	out = append(out, 0xc0, 12) // pointer to the question name
+	out = binary.BigEndian.AppendUint16(out, typ)
+	out = binary.BigEndian.AppendUint16(out, 1)
+	out = binary.BigEndian.AppendUint32(out, BlockedTTL)
+	out = binary.BigEndian.AppendUint16(out, uint16(len(data))) // #nosec G115 -- a few bytes
+	return append(out, data...)
+}
+
+// ednsOf looks for an OPT record in m, whose question ends at off. dnssec is
+// its DO flag, which an answer repeats.
+func ednsOf(m []byte, off int) (found bool, dnssec uint32) {
+	n := 0
+	for i := 6; i < 12; i += 2 {
+		n += int(binary.BigEndian.Uint16(m[i:]))
+	}
+	for range min(n, 256) {
+		_, o, ok := readName(m, off)
+		if !ok || o+10 > len(m) {
+			return false, 0
+		}
+		if binary.BigEndian.Uint16(m[o:]) == typeOPT {
+			return true, binary.BigEndian.Uint32(m[o+4:]) & ednsDO
+		}
+		off = o + 10 + int(binary.BigEndian.Uint16(m[o+8:]))
+	}
+	return false, 0
+}
+
+// SeveralQuestions reports whether m is a query with more than one question.
+// No resolver sends that, and a filter that reads one would miss the others.
+func SeveralQuestions(m []byte) bool {
+	return len(m) >= 12 && binary.BigEndian.Uint16(m[2:])&0xf800 == 0 && binary.BigEndian.Uint16(m[4:]) > 1
+}
+
+// FormatError answers query m with "format error" and nothing else.
+func FormatError(m []byte) []byte {
+	return []byte{m[0], m[1], 0x80 | m[2]&0x01, 1, 0, 0, 0, 0, 0, 0, 0, 0}
 }
 
 // Response is what the filter reads from a resolver's answer.

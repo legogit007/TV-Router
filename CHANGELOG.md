@@ -31,6 +31,9 @@ how things work.
   QUIC is refused, so they change to another way without waiting.
 - Test servers tries only what apps can reach through the config, asks the same
   DNS servers, and tries every address of a server whose name has several.
+- Answers that TV Router gives to lookups itself, for a blocked name or for IPv6
+  that a country doesn't have, are complete: they say for how long to remember
+  that a name has no address, and, to apps that use EDNS, that it was filtered.
 
 ### Changed
 - A WireGuard config without a DNS server, or with none that its tunnel can
@@ -41,6 +44,8 @@ how things work.
 
 ### Security
 - A DNS lookup sent in pieces can no longer pass the ad and tracker filter.
+- A DNS message with more than one question can no longer pass that filter
+  unread. It is refused, as the DNS standard asks.
 
 ## [0.25.0] - 2026-12-26
 
