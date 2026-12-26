@@ -98,3 +98,14 @@ func TestIPv6OnlyTunnelIsLogged(t *testing.T) {
 		t.Errorf("log %q", l)
 	}
 }
+
+func TestConfigWithoutDNSServerIsLogged(t *testing.T) {
+	_, _, lines := reachRouter(t, "10.2.0.2", "0.0.0.0/5, 1.0.0.0/8")
+	if l := strings.Join(lines.all(), "\n"); !strings.Contains(l, "1.1.1.1 is asked, through the tunnel") {
+		t.Errorf("log %q", l)
+	}
+	_, _, lines = reachRouter(t, "10.2.0.2", "192.168.0.0/16")
+	if l := strings.Join(lines.all(), "\n"); !strings.Contains(l, "names won't work") || !strings.Contains(l, "DNS none") {
+		t.Errorf("log %q", l)
+	}
+}

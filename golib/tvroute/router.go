@@ -81,7 +81,8 @@ type tunnel struct {
 	pipe     *pipeTUN
 	addr4    netip.Addr
 	addr6    netip.Addr
-	dns4     netip.Addr
+	dns4     netip.Addr // the DNS server, if it is a single one with IPv4
+	names    *tunnelDNS // the DNS servers otherwise (tunneldns.go)
 	flows    atomic.Int64
 	dnsFlows atomic.Int64
 	dropped  atomic.Int64
@@ -111,6 +112,7 @@ type tunnel struct {
 
 // close shuts the exit down. Closing a WireGuard device closes its pipe.
 func (t *tunnel) close() {
+	t.closeDNS()
 	if t.dev != nil {
 		t.dev.Close()
 	}
@@ -218,6 +220,9 @@ type flow struct {
 	conn *connWatch
 	// outside: the tunnel can't reach the address (ipv6.go).
 	outside bool
+	// Over TCP to one of several DNS servers (tunneldns.go): the one asked
+	// first, and how many have been tried.
+	dnsFirst, dnsTries atomic.Int32
 }
 
 // What is known of a flow's TCP connection.
@@ -405,7 +410,7 @@ func (r *Router) AddTunnel(country, confText string) (err error) {
 		r.logf("[%s] %s proxy set up: IPv6 none, DNS %s over TCP through it", country, name, linkDNS(t.link))
 		return nil
 	}
-	r.logf("[%s] tunnel up: IPv4 %s, IPv6 %s, DNS %s%s", country, v4, v6, t.dns4, kind)
+	r.logf("[%s] tunnel up: IPv4 %s, IPv6 %s, DNS %s%s", country, v4, v6, t.dnsList(), kind)
 	return nil
 }
 
@@ -435,12 +440,14 @@ func (r *Router) newWGTunnel(country string, cfg *wgconf.Config, resolve resolve
 	if !t.addr4.IsValid() {
 		r.logf("[%s] no IPv4: the config has no IPv4 address, so what needs IPv4 won't work", country)
 	}
-	for _, a := range cfg.DNS {
-		if a.Is4() {
-			t.dns4 = a
-			break
-		}
+	dns, public := cfg.DNSServers()
+	switch {
+	case public:
+		r.logf("[%s] no DNS server in the config that it reaches: %s is asked, through the tunnel", country, dns[0])
+	case len(dns) == 0:
+		r.logf("[%s] no DNS server that it reaches, so names won't work", country)
 	}
+	r.setDNS(t, dns)
 	t.pipe = newPipeTUN(cfg.MTU, func(b []byte) { r.fromTunnel(t, b) })
 	t.dev = wgengine.New(t.pipe, cfg.AmneziaWG(), func(f string, a ...any) {
 		if t.noAddr.Load() {
@@ -904,9 +911,10 @@ func (r *Router) fromApps(b []byte) {
 		r.refuse(t, p)
 		return
 	}
-	if p.dst == dnsV4 && (!f.dnsRedir || !t.dns4.IsValid()) {
+	if p.dst == dnsV4 && (!f.dnsRedir || !t.hasDNS()) {
 		// e.g. Private DNS probing port 853 on the VPN DNS address.
 		t.dropped.Add(1)
+		r.refuse(t, p)
 		return
 	}
 	if t.proxy != nil && p.proto == protoUDP && !f.dns && !t.proxy.UDP() {
@@ -957,7 +965,22 @@ func (r *Router) fromApps(b []byte) {
 		}
 	}
 	if f.dnsRedir {
-		p.setDst(t.dns4)
+		switch payload := p.b[p.l4+8:]; {
+		case t.names == nil:
+			p.setDst(t.dns4)
+		case p.proto == protoUDP && len(payload) >= dnsHeader:
+			if !t.names.lookUp(f, p.sport, payload) {
+				t.dropped.Add(1)
+				return
+			}
+			t.pushed.Add(1)
+			t.stalls.asked.Add(1)
+			f.st.tx.Add(int64(len(b)))
+			return
+		default:
+			p = t.names.out(p, f)
+			b = p.b
+		}
 	}
 	src := t.addr4
 	if p.v6 {
@@ -1045,6 +1068,21 @@ func (r *Router) fromTunnel(t *tunnel, b []byte) {
 		}
 		return
 	}
+	if t.names != nil && p.sport == 53 {
+		if t.names.takes(p) {
+			return
+		}
+		r.mu.Lock()
+		f := r.flows[flowKey{p.proto, p.dport, dnsV4, 53}]
+		r.mu.Unlock()
+		if f != nil && f.t == t && f.dnsRedir && slices.Contains(t.names.addrs, p.src) &&
+			(p.proto == protoTCP || len(p.b) < p.l4+8+dnsHeader) {
+			if p, ok = t.names.in(p, f); ok {
+				r.toApp(t, p, f)
+			}
+			return
+		}
+	}
 	// Only accept packets that belong to a flow we sent through this
 	// tunnel; anything else is unsolicited.
 	remote := p.src
@@ -1063,12 +1101,18 @@ func (r *Router) fromTunnel(t *tunnel, b []byte) {
 		t.inNoFlow.Add(1)
 		return
 	}
-	f.lastSeen.Store(time.Now().Unix())
-	f.noteTCP(p, true)
 	if remote != p.src {
 		p.setSrc(remote)
 	}
 	p.setDst(host)
+	r.toApp(t, p, f)
+}
+
+// toApp delivers packet p of flow f, which has the addresses the app knows.
+func (r *Router) toApp(t *tunnel, p pkt, f *flow) {
+	b := p.b
+	f.lastSeen.Store(time.Now().Unix())
+	f.noteTCP(p, true)
 	if t.cfg != nil {
 		clampMSS(p, t.cfg.MTU)
 	}

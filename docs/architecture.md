@@ -106,7 +106,7 @@ TV Router has two halves:
 
 Inside `tvroute`:
 
-- **Routing core**: `router.go`, `packet.go`, `fragments.go`, `mtu.go`,
+- **Routing core**: `router.go`, `packet.go`, `fragments.go`, `mtu.go`, `tunneldns.go`,
   `icmp.go`, `pipetun.go`, `ipv6.go`.
 - **Filtering**: `adblock.go` for the DNS, TLS SNI and QUIC SNI hooks, and
   `direct.go` for the direct exit.
@@ -154,7 +154,9 @@ Inside `tvroute`:
    `::` (UDP DNS), a RST (TCP) or a drop (QUIC). Every failure path forwards
    the packet unchanged, so filtering can't stop routing.
 4. DNS sent to the VPN's DNS address goes to the chosen tunnel's own DNS
-   server.
+   server. With several, or one that has an IPv6 address, `tunneldns.go` asks one
+   after another in the same way as the direct exit (6). A config without one that
+   its tunnel reaches uses `1.1.1.1`, through the tunnel.
 5. The source address is rewritten to the tunnel's address, because configs
    may all share one interface address, and the packet is written into that
    country's wireguard-go or amneziawg-go device. Replies are rewritten back.
