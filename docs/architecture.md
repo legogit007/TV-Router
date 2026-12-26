@@ -151,7 +151,7 @@ Inside `tvroute`:
    before it refuses a new one.
 3. The filter sees the first bytes: DNS queries on port 53 to any address,
    the TLS ClientHello, the QUIC Initial. A blocked name gets `0.0.0.0` or
-   `::` (UDP DNS), a RST (TCP) or a drop (QUIC). Every failure path forwards
+   `::` (UDP DNS), a RST (TCP) or "port unreachable" (QUIC). Every failure path forwards
    the packet unchanged, so filtering can't stop routing.
 4. DNS sent to the VPN's DNS address goes to the chosen tunnel's own DNS
    server. With several, or one that has an IPv6 address, `tunneldns.go` asks one
@@ -175,7 +175,11 @@ Inside `tvroute`:
    IPv6 needs. For a tunnel with less, the router lowers the segment size TCP
    connections agree on, and tells an app that sends too large a packet its limit
    (`mtu.go`).
-9. If an app's country config has no IPv6, or is a proxy, AAAA lookups get NODATA. Packets
+9. ICMP errors that come through a WireGuard tunnel go to the app if they quote a packet
+   of one of its connections, with the app's addresses put back (`icmp.go`). They
+   neither end a connection nor keep it open. Each tunnel has a limit on the
+   errors its apps get.
+10. If an app's country config has no IPv6, or is a proxy, AAAA lookups get NODATA. Packets
    to an address outside the config's `AllowedIPs`, or of an IP version it has no
    address for, get a RST or an ICMP error at once. Without that, apps would wait for a
    timeout before falling back to IPv4.

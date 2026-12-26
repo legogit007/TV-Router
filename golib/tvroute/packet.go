@@ -83,31 +83,6 @@ func parse(b []byte) (p pkt, ok bool) {
 	return p, true
 }
 
-// parseUnreachable reads an ICMP or ICMPv6 "destination unreachable" and
-// returns the app connection it is about, as fromTunnel's flow key.
-// tunnelAddr is the address the error came to, which is also the one the
-// quoted packet was sent from. "Packet too big" is left out: that
-// connection goes on with smaller packets.
-func parseUnreachable(b []byte) (key flowKey, tunnelAddr netip.Addr, ok bool) {
-	proto, _, dst, msg, ok := ipHeader(b)
-	if !ok || len(msg) < 8 {
-		return key, tunnelAddr, false
-	}
-	v6 := dst.Is6()
-	switch {
-	case !v6 && proto == protoICMP && msg[0] == 3 && msg[1] != 4:
-	case v6 && proto == protoICMPv6 && msg[0] == 1:
-	default:
-		return key, tunnelAddr, false
-	}
-	// The quoted packet is cut short, so parse would refuse it.
-	proto, src, remote, l4, ok := ipHeader(msg[8:])
-	if !ok || src != dst || len(l4) < 4 || (proto != protoTCP && proto != protoUDP) {
-		return key, tunnelAddr, false
-	}
-	return flowKey{proto, binary.BigEndian.Uint16(l4), remote, binary.BigEndian.Uint16(l4[2:])}, dst, true
-}
-
 // ipHeader splits an IP packet, which may be cut short after its header. It
 // refuses all but the first fragment: the others have no transport header.
 func ipHeader(b []byte) (proto uint8, src, dst netip.Addr, rest []byte, ok bool) {
@@ -118,6 +93,11 @@ func ipHeader(b []byte) (proto uint8, src, dst netip.Addr, rest []byte, ok bool)
 			return 0, src, dst, nil, false
 		}
 		return b[9], netip.AddrFrom4([4]byte(b[12:16])), netip.AddrFrom4([4]byte(b[16:20])), b[ihl:], true
+	case len(b) >= 48 && b[0]>>4 == 6 && b[6] == protoFrag6:
+		if binary.BigEndian.Uint16(b[42:])&^7 != 0 {
+			return 0, src, dst, nil, false
+		}
+		return b[40], netip.AddrFrom16([16]byte(b[8:24])), netip.AddrFrom16([16]byte(b[24:40])), b[48:], true
 	case len(b) >= 40 && b[0]>>4 == 6:
 		return b[6], netip.AddrFrom16([16]byte(b[8:24])), netip.AddrFrom16([16]byte(b[24:40])), b[40:], true
 	}
@@ -177,6 +157,11 @@ func (p *pkt) setAddr(src bool, a netip.Addr) {
 	} else {
 		p.dst = a
 	}
+}
+
+// csumMove is csumUpdate for fields of different lengths.
+func csumMove(hc uint16, was, is []byte) uint16 {
+	return csumUpdate(csumUpdate(hc, was, make([]byte, len(was))), make([]byte, len(is)), is)
 }
 
 // csumUpdate applies RFC 1624 eqn. 3: HC' = ~(~HC + ~m + m'), summed over the

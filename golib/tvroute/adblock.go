@@ -552,12 +552,11 @@ func (a *adblock) onDNSAnswer(b []byte, uid int) (rep []byte, drop bool) {
 
 // newFlow runs once per new flow, before the flow is published (the caller
 // holds the router lock; this takes only a.mu). It sets f.ab. ok=false
-// refuses the flow and every later packet of it (reply, if any, goes back
-// to the app).
-func (a *adblock) newFlow(p pkt, f *flow) (ok bool, reply []byte) {
+// refuses the flow and every later packet of it.
+func (a *adblock) newFlow(p pkt, f *flow) (ok bool) {
 	c := a.cfgFor(f.uid)
 	if !c.on {
-		return true, nil
+		return true
 	}
 	// Port 853: DNS over TLS (RFC 7858) and DNS over QUIC (RFC 9250).
 	// Any other port but 53 to an encrypted-DNS server: DoH, including by
@@ -568,10 +567,7 @@ func (a *adblock) newFlow(p pkt, f *flow) (ok bool, reply []byte) {
 		a.app(f.uid).bypass.Add(1)
 		a.note(f.uid, fmt.Sprintf("%s port %d proto %d", p.dst, p.dport, p.proto), "encrypted-DNS server refused")
 		f.ab = &abFlow{blocked: true} // later packets: refused too
-		if p.proto == protoTCP {
-			return false, tcpReset(p)
-		}
-		return false, nil
+		return false
 	}
 	switch {
 	case p.proto == protoTCP && p.dport == 53:
@@ -579,7 +575,7 @@ func (a *adblock) newFlow(p pkt, f *flow) (ok bool, reply []byte) {
 	case p.proto == protoTCP || (p.proto == protoUDP && p.dport == 443):
 		f.ab = &abFlow{pending: true}
 	}
-	return true, nil
+	return true
 }
 
 func tcpPayload(p pkt) (seq uint32, flags byte, data []byte, ok bool) {
@@ -610,7 +606,7 @@ func (a *adblock) onPacket(p pkt, f *flow) (forward bool, reply []byte) {
 		if p.proto == protoTCP {
 			return false, tcpReset(p)
 		}
-		return false, nil
+		return false, portClosed(p)
 	}
 	if !ab.pending && !ab.dnsTCP {
 		return true, nil
@@ -706,7 +702,7 @@ func (a *adblock) onPacket(p pkt, f *flow) (forward bool, reply []byte) {
 		a.blockedName(c, f.uid, h.SNI)
 		ab.blocked = true
 		a.conns.dropped(f.conn)
-		return false, nil
+		return false, portClosed(p) // so that the app turns to TCP, or gives up, at once
 	}
 	if res == filter.HelloOK && h.SNI != "" {
 		a.cands.record(c, f.uid, h.SNI, true)

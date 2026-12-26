@@ -40,15 +40,10 @@ func noAAAA(p pkt) []byte {
 
 // refuse tells an app of t at once that nothing takes its packet p.
 func (r *Router) refuse(t *tunnel, p pkt) {
-	switch {
-	case p.proto == protoTCP:
-		if rst := tcpReset(p); rst != nil {
-			r.writeHost(rst)
-		}
-	case p.v6:
-		r.tell(t, icmpError(p, icmpv6Unreachable, icmpv6PortClosed, 0))
-	default:
-		r.tell(t, icmpError(p, icmpUnreachable, icmpPortClosed, 0))
+	if p.proto != protoTCP {
+		r.tell(t, portClosed(p))
+	} else if rst := tcpReset(p); rst != nil {
+		r.writeHost(rst)
 	}
 }
 
