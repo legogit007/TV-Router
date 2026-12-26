@@ -49,8 +49,9 @@ how things work.
 
 ### Security
 - A DNS lookup sent in pieces can no longer pass the ad and tracker filter.
-- Nor can a DNS lookup over 4096 bytes, one with more than one question, or one
-  whose name is compressed. The last two are refused.
+- Nor can a DNS lookup over 4096 bytes, one for a name with unusual characters
+  under a listed one, one with more than one question, or one whose name is
+  compressed. The last two are refused.
 
 ## [0.25.0] - 2026-12-26
 

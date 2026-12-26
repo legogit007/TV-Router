@@ -420,3 +420,26 @@ func TestLookupWithoutAnyServerIsRefused(t *testing.T) {
 		})
 	}
 }
+
+// The old app's packet was queued already when it was told.
+func TestReusedPortAfterAQueuedPacketFollowsNewOwner(t *testing.T) {
+	r, tn, h := fragLab(t, "off", 1420)
+	b := fakeTunnel(r, "IN")
+	owner := &swapOwner{}
+	owner.uid.Store(10001)
+	r.owner = owner
+	_ = r.SetUidMap("10001=UK\n10002=IN")
+	q := buildPacket(t, false, protoUDP, HostIPv4, "203.0.113.9", 41000, 443, []byte("x"))
+	r.fromApps(slices.Clone(q))
+	r.fromTunnel(tn, icmpFor(t, "203.0.113.9", drain(tn)[0], 3, 3, 0))
+	if len(h.take()) != 1 {
+		t.Fatal("not told")
+	}
+	r.fromApps(slices.Clone(q)) // was in the TUN queue already
+	drain(tn)
+	owner.uid.Store(10002)
+	r.fromApps(slices.Clone(q))
+	if x, y := len(drain(tn)), len(drain(b)); x != 0 || y != 1 {
+		t.Errorf("the IN app's packet: UK %d, IN %d", x, y)
+	}
+}

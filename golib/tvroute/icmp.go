@@ -232,7 +232,8 @@ func requote(quote, l4 []byte, proto uint8, src, dst netip.Addr) []byte {
 	}
 	out := make([]byte, ipv4Head, ipv4Head+len(l4))
 	out[0], out[8], out[9] = 4<<4|5, quote[7], proto
-	binary.BigEndian.PutUint16(out[2:], binary.BigEndian.Uint16(quote[4:])+ipv4Head)
+	extra := len(quote) - len(l4) - ipv6Head                                                            // a Fragment header
+	binary.BigEndian.PutUint16(out[2:], uint16(int(binary.BigEndian.Uint16(quote[4:]))-extra+ipv4Head)) // #nosec G115 -- a quoted length
 	binary.BigEndian.PutUint16(out[6:], dontFrag4)
 	copy(out[12:], is)
 	ipv4HeaderChecksum(out)
@@ -247,7 +248,7 @@ func (r *Router) tell(f *flow, b []byte) {
 		return
 	}
 	if !isTooBig(b) {
-		f.recheck.Store(true)
+		f.told.Store(time.Now().Unix())
 	}
 	r.writeHost(b)
 }

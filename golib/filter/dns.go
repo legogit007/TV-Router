@@ -18,7 +18,8 @@ const (
 // Question is the single question of a DNS query.
 type Question struct {
 	ID    uint16
-	Name  string // normalized
+	Name  string // normalized, for the lists (filterName)
+	Raw   string // the whole name, in lower case
 	Type  uint16
 	Class uint16
 	RD    bool
@@ -56,16 +57,32 @@ func ParseQuery(m []byte) (q Question, ok bool) {
 	if !ok || off+4 > len(m) {
 		return q, false
 	}
-	n, ok := Normalize(name)
+	n, ok := filterName(name)
 	if !ok {
 		return q, false
 	}
 	q = Question{
-		ID: binary.BigEndian.Uint16(m[0:2]), Name: n,
+		ID: binary.BigEndian.Uint16(m[0:2]), Name: n, Raw: strings.ToLower(name),
 		Type: binary.BigEndian.Uint16(m[off:]), Class: binary.BigEndian.Uint16(m[off+2:]),
 		RD: flags&0x0100 != 0, End: off + 4,
 	}
 	return q, true
+}
+
+// filterName is Normalize for a name in a DNS message. One with characters
+// that no list has is judged by the part after them: a list that has
+// "ads.example" means every name under it.
+func filterName(s string) (string, bool) {
+	for {
+		if n, ok := Normalize(s); ok {
+			return n, true
+		}
+		_, rest, ok := strings.Cut(s, ".")
+		if !ok {
+			return "", false
+		}
+		s = rest
+	}
 }
 
 // readName reads a possibly compressed name (RFC 1035 4.1.4). It returns
@@ -276,11 +293,11 @@ func ParseResponse(m []byte) (r Response, ok bool) {
 	if !ok || off+4 > len(m) {
 		return r, false
 	}
-	n, ok := Normalize(name)
+	n, ok := filterName(name)
 	if !ok {
 		return r, false
 	}
-	r.Q = Question{ID: binary.BigEndian.Uint16(m[0:2]), Name: n,
+	r.Q = Question{ID: binary.BigEndian.Uint16(m[0:2]), Name: n, Raw: strings.ToLower(name),
 		Type: binary.BigEndian.Uint16(m[off:]), Class: binary.BigEndian.Uint16(m[off+2:]), End: off + 4}
 	off += 4
 	an := min(int(binary.BigEndian.Uint16(m[6:8])), 256)
@@ -303,7 +320,7 @@ func ParseResponse(m []byte) (r Response, ok bool) {
 		switch typ {
 		case TypeCNAME:
 			if t, _, ok := readName(m, rd); ok {
-				if t, ok := Normalize(t); ok {
+				if t, ok := filterName(t); ok {
 					r.CNAMEs = append(r.CNAMEs, t)
 				}
 			}

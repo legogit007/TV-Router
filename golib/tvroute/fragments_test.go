@@ -3,6 +3,7 @@ package tvroute
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"net/netip"
 	"slices"
 	"testing"
@@ -383,5 +384,21 @@ func TestServersDoNotShareAnIDCounter(t *testing.T) {
 	}
 	if ids[1] == ids[0]+1 && ids[2] == ids[1]+1 && ids[3] == ids[2]+1 {
 		t.Error("two servers see one counter")
+	}
+}
+
+// The same server, reached through two countries, must not see one TV.
+func TestCountriesHaveTheirOwnIDs(t *testing.T) {
+	r := NewRouter(nil, ownerAll(10001))
+	a, b := fakeTunnel(r, "UK"), fakeTunnel(r, "IN")
+	same := 0
+	for i := range 50 {
+		dst := netip4(fmt.Sprintf("203.0.113.%d", i+1))
+		if a.nextID(dst) == b.nextID(dst) {
+			same++
+		}
+	}
+	if same > 2 {
+		t.Errorf("%d of 50 servers see the same ID through both countries", same)
 	}
 }

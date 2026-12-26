@@ -515,12 +515,15 @@ func TestOwnerMayHaveChanged(t *testing.T) {
 	if !ownerMayHaveChanged(f, udp, now+udpRecheck) {
 		t.Error("UDP after a quiet spell: not re-checked")
 	}
-	f.recheck.Store(true)
-	if !ownerMayHaveChanged(f, udp, now) || f.recheck.Load() {
-		t.Error("DNS query after an answer: not re-checked once")
+	f.told.Store(now)
+	for range 2 { // the first may be the old app's
+		if !ownerMayHaveChanged(f, udp, now) {
+			t.Error("after an answer: not re-checked")
+		}
 	}
-	if ownerMayHaveChanged(f, udp, now) {
-		t.Error("re-check flag not cleared")
+	f.lastSeen.Store(now + udpRecheck + 1)
+	if ownerMayHaveChanged(f, udp, now+udpRecheck+1) {
+		t.Error("re-checked long after an answer")
 	}
 }
 
@@ -650,7 +653,7 @@ func TestUnknownOwnerNeverInheritsTheNormalConnection(t *testing.T) {
 		t.Fatalf("%d packets sent, want 2", n)
 	}
 	owner.uid.Store(-1)
-	r.flows[flowKey{protoUDP, 41001, netip4("203.0.113.9"), 443}].recheck.Store(true)
+	r.flows[flowKey{protoUDP, 41001, netip4("203.0.113.9"), 443}].told.Store(time.Now().Unix())
 	r.fromApps(tcpAt(t, "203.0.113.7", 41000, 443, tcpSYN, 900000, nil))
 	r.fromApps(udpFromApp(t, 41001))
 	if n := len(drain(tn)); n != 0 {

@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -428,5 +429,27 @@ func TestAllowDuringListLoadIsKept(t *testing.T) {
 	}
 	if r.ab.cfg.Load().match("tracker.example") {
 		t.Fatal("the allowed site is blocked again")
+	}
+}
+
+// A name that no list can hold is still under one that a list holds.
+func TestOddNamesUnderAListedOneAreBlocked(t *testing.T) {
+	r, tn, h := fragLab(t, fullConf, 1420)
+	for i, c := range []struct {
+		name string
+		typ  uint16
+	}{{"x.ads.example.com", filter.TypeA}, {"!.ads.example.com", filter.TypeA}, {"!.ads.example.com", filter.TypeHTTPS}} {
+		port := uint16(41000 + i)
+		q := dnsQuery(c.name, c.typ)
+		r.fromApps(buildPacket(t, false, protoUDP, HostIPv4, DNSIPv4, port, 53, q))
+		sent := len(drain(tn))
+		h.take()
+		a := slices.Clone(q)
+		a[2], a[3], a[7] = 0x81, 0x80, 1
+		a = append(a, 0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 203, 0, 113, 7)
+		r.fromTunnel(tn, buildPacket(t, false, protoUDP, "10.2.0.1", tunnelAddr(tn, false), 53, port, a))
+		if got := len(h.take()); sent != 0 || got != 0 {
+			t.Errorf("%s type %d: %d lookups sent on, %d answers delivered", c.name, c.typ, sent, got)
+		}
 	}
 }

@@ -135,3 +135,16 @@ func TestMalformedQueries(t *testing.T) {
 		t.Errorf("error %x", e)
 	}
 }
+
+// A name with characters that no list has is judged by the names it is under.
+func TestOddNames(t *testing.T) {
+	m := []byte("\xab\xcd\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x08Bad name\x03ads\x07example\x00\x00\x01\x00\x01")
+	q, ok := ParseQuery(m)
+	if !ok || q.Name != "ads.example" || q.Raw != "bad name.ads.example" {
+		t.Errorf("query: %+v, %v", q, ok)
+	}
+	m[2] |= 0x80
+	if r, ok := ParseResponse(m); !ok || r.Q.Name != "ads.example" {
+		t.Errorf("response: %+v, %v", r, ok)
+	}
+}

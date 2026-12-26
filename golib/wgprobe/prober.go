@@ -69,7 +69,7 @@ func (t *tunnel) stats() (age, rx, tx int64) {
 	if t.proxy != nil {
 		return t.proxy.Stats()
 	}
-	return stats(t.dev)
+	return stats(t.dev, t.cfg.InternetPeer())
 }
 
 // Prober holds any number of concurrently running tunnels.
@@ -405,23 +405,31 @@ func traceIP(body string) string {
 	return body
 }
 
-// stats reads handshake age and byte counters from the device's UAPI dump.
-func stats(dev wgengine.Device) (handshakeAge, rx, tx int64) {
+// stats reads the handshake age of the peer with this public key and the byte
+// counters of all from the device's UAPI dump.
+func stats(dev wgengine.Device, peer string) (handshakeAge, rx, tx int64) {
 	handshakeAge = -1
 	dump, err := dev.IpcGet()
 	if err != nil {
 		return
 	}
 	var hsSec int64
+	ours := false
 	for line := range strings.SplitSeq(dump, "\n") {
 		k, v, ok := strings.Cut(line, "=")
 		if !ok {
 			continue
 		}
+		if k == "public_key" {
+			ours = v == peer
+			continue
+		}
 		n, _ := strconv.ParseInt(v, 10, 64)
 		switch k {
 		case "last_handshake_time_sec":
-			hsSec = n
+			if ours {
+				hsSec = n
+			}
 		case "rx_bytes":
 			rx += n
 		case "tx_bytes":

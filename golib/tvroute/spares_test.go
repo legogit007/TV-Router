@@ -559,3 +559,27 @@ func TestOfflineSparesLogOnce(t *testing.T) {
 		t.Errorf("%d more lines: %q", len(got)-n, got[n:])
 	}
 }
+
+func TestSpareThatCarriesNothingIsRefused(t *testing.T) {
+	priv, _, _, _ := genKey(t)
+	_, pub, _, _ := genKey(t)
+	conf := func(addr, mtu string) string {
+		return fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = %s\n%s[Peer]\nPublicKey = %s\nEndpoint = 127.0.0.1:1\nAllowedIPs = 0.0.0.0/0, ::/0\n", priv, addr, mtu, pub)
+	}
+	r := NewRouter(nil, ownerAll(10001))
+	defer r.Stop()
+	err := r.AddSpare("UK", conf("2001:db8:1::2/128", "MTU = 1200\n"))
+	if err == nil {
+		t.Error("taken")
+	}
+	if err := r.AddTunnel("UK", conf("10.2.0.2/32", "")); err != nil {
+		t.Fatal(err)
+	}
+	if m := r.MTU(); m != 1420 {
+		t.Errorf("interface MTU %d because of a spare that can never run", m)
+	}
+	e := r.AddTunnel("IN", conf("2001:db8:1::2/128", "MTU = 1200\n"))
+	if e == nil || !strings.HasPrefix(e.Error(), "IN: ") {
+		t.Errorf("error doesn't start with the country: %v", e)
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -499,5 +500,31 @@ func TestAAAAWithPartialIPv6(t *testing.T) {
 		if !ok || (len(resp.Addrs) == 1) != c.kept {
 			t.Errorf("%s: %+v", c.addr, resp)
 		}
+	}
+}
+
+// reactHost is an app that asks again as soon as it has the answer.
+type reactHost struct {
+	*hostCapture
+	n     atomic.Int32
+	again func()
+}
+
+func (h *reactHost) Write(b [][]byte, off int) (int, error) {
+	if h.n.Add(1) == 1 {
+		h.again()
+	}
+	return len(b), nil
+}
+
+func TestRepeatRightAfterAnAnswerIsAnswered(t *testing.T) {
+	for _, rcode := range []byte{0, 2} {
+		l := newDNSLab(t, "off", dnsA4, dnsB4)
+		l.say = func(_ string, q []byte) []byte { return dnsAnswer(q, rcode) }
+		q := buildPacket(t, false, protoUDP, HostIPv4, DNSIPv4, 41000, 53, dnsQuery("a.example.com", filter.TypeA))
+		h := &reactHost{hostCapture: &hostCapture{}, again: func() { l.fromApps(slices.Clone(q)) }}
+		l.host = h
+		l.fromApps(slices.Clone(q))
+		waitFor(t, "the second answer", &lineLog{}, func() bool { return h.n.Load() == 2 })
 	}
 }

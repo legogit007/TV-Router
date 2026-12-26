@@ -206,10 +206,9 @@ type flow struct {
 	lastSeen atomic.Int64 // unix seconds
 	st       *appStats    // this flow's app's byte counters (never nil)
 	ab       *abFlow      // ad-block state of the flow's first bytes; nil if none
-	// recheck is set once a DNS answer has gone back to the app: the
-	// resolver's socket is usually closed then, and the next query with
-	// this key may come from another app that got the same port.
-	recheck atomic.Bool
+	// told is when a DNS answer or an ICMP error last went to the app (Unix
+	// seconds). Its socket may end with that, and another app get the port.
+	told atomic.Int64
 	// The opening SYN's sequence number, if the flow began with one (syn): a
 	// different one on the same key is a new connection, a repeat is not.
 	isn uint32
@@ -422,7 +421,7 @@ func (r *Router) newWGTunnel(country string, cfg *wgconf.Config, resolve resolve
 		r.logf("[%s] AmneziaWG settings ignored: %v", country, cfg.AmneziaIgnored)
 	}
 	if err := cfg.Usable(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s: %w", country, err)
 	}
 	t := &tunnel{country: country, cfg: cfg}
 	uapi, err := cfg.UAPI(func(host string) (netip.Addr, error) {
@@ -941,7 +940,7 @@ func (r *Router) fromApps(b []byte) {
 		reply, fwd := r.ab.onDNSQuery(p, f.uid)
 		if reply != nil {
 			r.writeHost(reply)
-			f.recheck.Store(true)
+			f.told.Store(time.Now().Unix())
 		}
 		if !fwd {
 			r.dnsLocal.Add(1)
@@ -956,7 +955,7 @@ func (r *Router) fromApps(b []byte) {
 			if rep := noAAAA(p); rep != nil {
 				r.aaaaNoData.Add(1)
 				r.writeHost(rep)
-				f.recheck.Store(true)
+				f.told.Store(time.Now().Unix())
 				return
 			}
 		}
@@ -1036,16 +1035,16 @@ func isSYN(p pkt) bool {
 
 // ownerMayHaveChanged reports whether packet p, which matches existing flow
 // f, may come from a different socket (and so maybe another app) than the
-// one that opened f: a new TCP connection (SYN without ACK), a DNS query
-// after an answer went back, or UDP after a quiet spell. It also clears
-// f.recheck. Ordinary packets of a live connection never need a binder call.
+// one that opened f: a new TCP connection (SYN without ACK), UDP soon after
+// the app was told something that can end its socket, or UDP after a quiet
+// spell. Not only the first packet after being told: that one may have been on
+// its way already. Other packets of a live connection never need a binder call.
 func ownerMayHaveChanged(f *flow, p pkt, now int64) bool {
 	switch p.proto {
 	case protoTCP:
 		return isSYN(p)
 	case protoUDP:
-		again := f.recheck.Swap(false)
-		return again || now-f.lastSeen.Load() >= udpRecheck
+		return now-f.told.Load() <= udpRecheck || now-f.lastSeen.Load() >= udpRecheck
 	}
 	return false
 }
@@ -1140,7 +1139,7 @@ func (r *Router) toApp(t *tunnel, p pkt, f *flow) {
 		if rep != nil {
 			b = rep
 		}
-		f.recheck.Store(true)
+		f.told.Store(time.Now().Unix())
 	} else if f.ab != nil {
 		fwd, reply := r.ab.onTunnelPacket(p, f)
 		if reply != nil {

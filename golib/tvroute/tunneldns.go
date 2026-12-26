@@ -60,6 +60,7 @@ type dnsLookup struct {
 type appLookup struct {
 	f     *flow
 	began time.Time
+	ctx   context.Context
 	end   context.CancelFunc
 }
 
@@ -121,7 +122,11 @@ func (d *tunnelDNS) start(f func()) bool {
 		return false
 	}
 	d.wg.Go(func() {
-		defer func() { _ = recover() }() // as for any packet from a tunnel (fromTunnel)
+		defer func() { // as for any packet from a tunnel (fromTunnel)
+			if e := recover(); e != nil {
+				d.r.pktPanics.Add(1)
+			}
+		}()
 		f()
 	})
 	return true
@@ -134,7 +139,7 @@ func (d *tunnelDNS) lookUp(f *flow, port uint16, q []byte) bool {
 	key := dnsLookup{port, binary.BigEndian.Uint16(q), questionOf(q)}
 	d.mu.Lock()
 	if old := d.lookups[key]; old != nil {
-		if old.f == f {
+		if old.f == f && old.ctx.Err() == nil {
 			var again []dnsWaiter
 			for _, w := range d.asked[dnsPort{port, key.id}] {
 				if w.question == key.question {
@@ -152,16 +157,19 @@ func (d *tunnelDNS) lookUp(f *flow, port uint16, q []byte) bool {
 		d.endOne()
 	}
 	ctx, cancel := context.WithTimeout(d.ctx, tunnelDNSWait)
-	own := &appLookup{f: f, began: time.Now(), end: cancel}
+	own := &appLookup{f: f, began: time.Now(), ctx: ctx, end: cancel}
 	d.lookups[key] = own
 	d.mu.Unlock()
-	done := func() {
-		cancel()
+	settled := func() { // before the app hears of it: it may ask the same again at once
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		if d.lookups[key] == own {
 			delete(d.lookups, key)
 		}
+	}
+	done := func() {
+		cancel()
+		settled()
 	}
 	q, began := slices.Clone(q), time.Now()
 	ok := d.start(func() {
@@ -169,10 +177,11 @@ func (d *tunnelDNS) lookUp(f *flow, port uint16, q []byte) bool {
 		err := dnsTry[[]byte]{
 			ask:    func(ctx context.Context, i int) ([]byte, error) { return d.ask(ctx, i, port, q) },
 			worth:  worthOf,
-			give:   func(a []byte) { d.give(ctx, f, port, a) },
+			give:   func(a []byte) { settled(); d.give(ctx, f, port, a) },
 			drop:   func([]byte) {},
 			silent: func(first, other int) { d.suspect(first, other, q, began) },
 		}.run(ctx, d.dnsServers)
+		settled()
 		if errors.Is(err, errNoServer) && d.current(ctx, f, port) {
 			if p, ok := parse(buildUDP(hostV4, dnsV4, port, 53, q)); ok {
 				d.r.tell(f, portClosed(p))
@@ -210,7 +219,7 @@ func (d *tunnelDNS) endOne() {
 // and ID.
 func questionOf(q []byte) string {
 	if p, ok := filter.ParseQuery(q); ok {
-		return fmt.Sprint(p.Name, " ", p.Type, " ", p.Class)
+		return fmt.Sprint(p.Raw, " ", p.Type, " ", p.Class)
 	}
 	return string(q)
 }
@@ -335,7 +344,7 @@ func sameQuestion(q, a []byte) bool {
 		return true
 	}
 	r, ok := filter.ParseResponse(a)
-	return !ok || r.Q.Name == asked.Name && r.Q.Type == asked.Type
+	return !ok || strings.EqualFold(r.Q.Raw, asked.Raw) && r.Q.Type == asked.Type
 }
 
 // suspect: other works, and first has said nothing since began.
