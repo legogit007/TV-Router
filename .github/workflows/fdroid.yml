@@ -188,7 +188,8 @@ jobs:
           persist-credentials: false
       - name: Set up like fdroiddata's build job
         run: |
-          apt-get update -q && apt-get install -yq sudo openjdk-21-jdk-headless apksigcopier curl > /dev/null
+          # zstd: the cache action finds only entries packed with a tool it has.
+          apt-get update -q && apt-get install -yq sudo openjdk-21-jdk-headless apksigcopier curl zstd > /dev/null
           update-alternatives --set java /usr/lib/jvm/java-21-openjdk-amd64/bin/java
           . /etc/profile.d/bsenv.sh
           echo "home_vagrant=$home_vagrant" >> "$GITHUB_ENV"
@@ -259,11 +260,53 @@ jobs:
           # this checkout, which has the commit even when GitHub has it only as
           # a pull request's merge ref.
           if [ "$MODE" = change ]; then sed -i "s|^Repo: .*|Repo: $SRC_REPO|" "metadata/$APP_ID.yml"; fi
+      # For a change, the android job's downloaded dependencies, as in the
+      # Temurin job. Without them this job asks Maven Central for every file,
+      # and one refused download ends the build. A release is built without
+      # them: F-Droid has to download everything too.
+      # The paths must be spelled as in the android job, or the entry isn't
+      # found.
+      - if: env.MODE == 'change'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            !~/.gradle/caches/modules-2/*.lock
+            !~/.gradle/caches/modules-2/gc.properties
+          key: gradle-modules-${{ runner.os }}-android-${{ hashFiles('src/android/gradle/verification-metadata.xml', 'src/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-modules-${{ runner.os }}-android-
+      # Gradle's read-only dependency cache: it reads the files from there and
+      # keeps its own Gradle home, which starts empty as on F-Droid's server.
+      - name: Use the downloaded dependencies
+        if: env.MODE == 'change'
+        run: |
+          # An entry holds paths relative to the workspace, which is three
+          # folders below the home folder on the runner, so here it unpacks
+          # three folders above the workspace and not in this container's HOME.
+          cache=$(realpath -m "$GITHUB_WORKSPACE/../../../.gradle/caches")
+          if [ -d "$cache/modules-2" ]; then
+            # Gradle wants a read-only cache without these, and the entry can
+            # hold them: the cache action packs the whole folder.
+            find "$cache/modules-2" \( -name '*.lock' -o -name gc.properties \) -delete
+            chmod -R a+rX "$cache"
+            echo "GRADLE_RO_DEP_CACHE=$cache" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No cached dependencies in $cache, so this build downloads them all."
+          fi
       - name: fdroid build
         run: |
           cd "$home_vagrant"
           fdroid="sudo --preserve-env --user vagrant env PATH=$fdroidserver:$(sudo --user vagrant -i printenv PATH) PYTHONPATH=$fdroidserver:$fdroidserver/examples PYTHONUNBUFFERED=true HOME=$home_vagrant fdroid"
-          (unset CI; $fdroid build --verbose --test --refresh-scanner --on-server --no-tarball "$APP_ID:$VERSION_CODE")
+          log=/tmp/fdroid-build.log
+          if ! (unset CI; $fdroid build --verbose --test --refresh-scanner --on-server --no-tarball "$APP_ID:$VERSION_CODE") 2>&1 | tee "$log"; then
+            # Gradle calls a plugin "not found" when a repository refused the
+            # download, and doesn't say which one or why.
+            if grep -Eq "Received status code (408|429|5[0-9][0-9]) from server|Could not (GET|HEAD) '|(Read|Connect) timed out|Connection reset|could not resolve plugin artifact" "$log"; then
+              echo "::error::Gradle couldn't download a dependency (see the log above). Unless a version in the build doesn't exist, a repository refused or failed, and the recipe isn't at fault."
+            fi
+            exit 1
+          fi
+          echo "Files downloaded: $(find "$home_vagrant/.gradle/caches/modules-2/files-2.1" -type f 2>/dev/null | wc -l)"
           ls -l tmp
           mkdir -p "$GITHUB_WORKSPACE/out"
           cp "tmp/${APP_ID}_$VERSION_CODE.apk" "$GITHUB_WORKSPACE/out/fdroid.apk"
