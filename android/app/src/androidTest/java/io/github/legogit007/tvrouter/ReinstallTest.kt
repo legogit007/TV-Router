@@ -75,7 +75,7 @@ class ReinstallTest {
         waitFor("the new uid is in the VPN") { inVpn(uid()) }
     }
 
-    private fun uid(): Int = context.packageManager.getApplicationInfo(TEST_APP, 0).uid
+    private fun uid(): Int = uidOf(TEST_APP)
 
     private fun installed(): Boolean = try {
         uid()
@@ -84,16 +84,7 @@ class ReinstallTest {
         false
     }
 
-    /** Whether Android's VPN is for [uid]: it names one uid alone, and several as ranges. */
-    private fun inVpn(uid: Int): Boolean = shell("dumpsys connectivity").lineSequence()
-        .filter { VPN in it }
-        .flatMap { line -> UIDS.findAll(line).flatMap { RANGE.findAll(it.groupValues[1]) } }
-        .any { uid in it.groupValues[1].toInt()..(it.groupValues[2].toIntOrNull() ?: it.groupValues[1].toInt()) }
-
     private companion object {
         const val SETTLE_MS = 2_000L
-        val VPN = Regex("Transports: \\S*VPN")
-        val UIDS = Regex(" Uids?: (\\d+|<[^>]*>)")
-        val RANGE = Regex("(\\d+)(?:-(\\d+))?")
     }
 }

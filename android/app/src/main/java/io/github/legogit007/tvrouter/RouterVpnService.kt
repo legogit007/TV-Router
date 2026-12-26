@@ -152,13 +152,13 @@ class RouterVpnService : VpnService() {
     /** Collects what a [retry] has to say; null outside one. Worker thread only. */
     private var retryNotices: MutableList<String>? = null
 
-    /** Whether the last [retry] failed, and said so. Worker thread only. */
+    /** Whether the last change or [retry] failed, and said so. Worker thread only. */
     private var retryFailed = false
 
     /**
-     * A try that [checkTick] or [followNetwork] makes. Only the first that
-     * fails is news: what the ones after it say is just logged, until one
-     * works.
+     * A try that [checkTick] or [followNetwork] makes. A failure is news only
+     * when the change or try before it didn't fail too: what the ones after
+     * it say is just logged, until one works.
      */
     private fun retry(r: Router) {
         val said = mutableListOf<String>()
@@ -170,8 +170,9 @@ class RouterVpnService : VpnService() {
         }
         val failedAgain = router === r && needsInterface(r)
         said.forEach { if (failedAgain && retryFailed) log(it) else notice(it) }
-        // The network can change again during a try that works: nothing was said then.
-        retryFailed = failedAgain && said.isNotEmpty()
+        // The network can change again during a try that works: nothing was said
+        // then. A held interface has a notice of its own.
+        retryFailed = failedAgain && (said.isNotEmpty() || held != null)
     }
     private fun setPhase(p: RoutingState.Phase) = RoutingState.setPhase(p)
 
@@ -204,12 +205,21 @@ class RouterVpnService : VpnService() {
     }
 
     /**
-     * Whether an app could be outside the VPN, or stuck in one that nothing
-     * reads, or the wrong local traffic could bypass the VPN: an earlier
-     * change didn't work, or the news of an install was missed. Worker thread
-     * only.
+     * Whether the last change didn't work. The interface is still the one from
+     * before it, while the router can already follow the change: an app that
+     * lost its country has no network then, and one given blocking isn't
+     * filtered. Worker thread only.
+     */
+    private var changePending = false
+
+    /**
+     * Whether an app could be outside the VPN, or stuck in one that it
+     * shouldn't be in or that nothing reads, or the wrong local traffic could
+     * bypass the VPN: an earlier change didn't work, or the news of an install
+     * was missed. Worker thread only.
      */
     private fun needsInterface(r: Router): Boolean {
+        if (changePending) return true
         if ((held != null || r.hostLost() || localRoutesOutdated()) && holdsAnApp()) return true
         return RouteStore(this).read().keys.any { pkg -> uidOf(pkg).let { it != null && it != covered[pkg] } }
     }
@@ -544,10 +554,18 @@ class RouterVpnService : VpnService() {
         // Off by now: turned off after this change was asked for, so it stays off.
         val r = router ?: return if (AutoStart.isWanted(this)) startRouting() else shutdown()
         val earlier = RoutingState.unseenRoutingNotices()
+        val failedBefore = changePending
+        changePending = true // also when it ends in an exception
+        if (retryNotices == null) retryFailed = true // a change says itself why it failed; retry() sees to its own tries
         when (applyRoutes(r, running = true)) {
             Outcome.ROUTING -> {
+                changePending = false
                 RoutingState.forget(earlier)
-                if (retryNotices == null) retryFailed = false // a change of its own; retry() sees to its own tries
+                if (failedBefore) {
+                    RoutingState.solved(getString(R.string.notice_update_failed))
+                    RoutingState.solved(getString(R.string.notice_start_failed)) // what guarded() said
+                }
+                if (retryNotices == null) retryFailed = false
                 // Newly routed apps get their saved blocking level (a UID map change).
                 Blocking.applyLevels(this, r)
                 log("Routes updated without interrupting the VPN.")
@@ -562,7 +580,7 @@ class RouterVpnService : VpnService() {
             // The previous interface is still active (nothing was closed), so
             // apps keep their earlier protection; apps whose country changed
             // or was removed are dropped by the router rather than leaked.
-            // checkTick tries again when needsInterface.
+            // checkTick tries again.
             Outcome.FAILED -> {
                 notice(getString(R.string.notice_update_failed))
                 setPhase(RoutingState.Phase.ON)
@@ -1027,6 +1045,7 @@ class RouterVpnService : VpnService() {
         r.stop()
         hold(null)
         retryFailed = false
+        changePending = false
         covered = emptyMap()
         router = null
         tunnelStamps.clear()

@@ -15,6 +15,12 @@ import org.junit.Assert.assertTrue
 internal const val TEST_APP = "io.github.legogit007.tvrouter.testapp"
 private const val TEST_APK = "/data/local/tmp/tvrouter-testapp.apk"
 private const val WAIT_MS = 20_000L
+private val VPN = Regex("Transports: \\S*VPN")
+private val UIDS = Regex(" Uids?: (\\d+|<[^>]*>)")
+private val RANGE = Regex("(\\d+)(?:-(\\d+))?")
+
+/** Longer than the service waits between its checks (30 s). */
+internal const val RETRY_MS = 40_000L
 
 /** A tunnel with a made-up key to an address nobody has: it comes up and never connects. */
 internal val DEAD_CONFIG = Base64.encodeToString(ByteArray(32) { 1 }, Base64.NO_WRAP).let { key ->
@@ -49,6 +55,15 @@ internal fun send(action: String) {
 internal fun shell(command: String): String =
     ParcelFileDescriptor.AutoCloseInputStream(InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command))
         .use { it.readBytes().decodeToString() }
+
+internal fun uidOf(pkg: String): Int =
+    InstrumentationRegistry.getInstrumentation().targetContext.packageManager.getApplicationInfo(pkg, 0).uid
+
+/** Whether Android's VPN is for [uid]: it names one uid alone, and several as ranges. */
+internal fun inVpn(uid: Int): Boolean = shell("dumpsys connectivity").lineSequence()
+    .filter { VPN in it }
+    .flatMap { line -> UIDS.findAll(line).flatMap { RANGE.findAll(it.groupValues[1]) } }
+    .any { uid in it.groupValues[1].toInt()..(it.groupValues[2].toIntOrNull() ?: it.groupValues[1].toInt()) }
 
 internal fun network(on: Boolean) {
     val word = if (on) "enable" else "disable"

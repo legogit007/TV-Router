@@ -46,6 +46,10 @@ how things work.
   VPN stayed out of date until the next change. After a move, a routed app could
   then ask the new router's DNS outside the VPN. TV Router now tries again every 30
   seconds.
+- If Android refused the VPN change after you took an app off its country, that app
+  had no internet until the next change. An app on the normal connection that you
+  had just turned blocking on for stayed unfiltered. TV Router now tries again every
+  30 seconds, and takes the message away once it works.
 - An app with a country that was uninstalled and installed again while routing was
   on used your normal connection until the next route change, though TV Router
   showed its country. It now goes back through its country as soon as it's
