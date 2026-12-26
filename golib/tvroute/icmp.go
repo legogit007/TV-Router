@@ -150,7 +150,7 @@ func (r *Router) icmpFromTunnel(t *tunnel, b []byte) {
 			code = icmpPortClosed
 		}
 	}
-	r.tell(f, icmpMessage(from, host, typ, code, mtu, requote(quote, l4, proto, host, known)))
+	r.tell(f, lookupsAfter, icmpMessage(from, host, typ, code, mtu, requote(quote, l4, proto, host, known)))
 }
 
 // quoted finds the flow of a packet that t sent to remote, and the address
@@ -242,13 +242,14 @@ func requote(quote, l4 []byte, proto uint8, src, dst netip.Addr) []byte {
 
 // tell sends an ICMP error to the app of flow f, unless b is nil or the app has
 // had enough of them. Most errors end the app's socket, and the port may be
-// another app's next, so the owner is looked up again.
-func (r *Router) tell(f *flow, b []byte) {
+// another app's next, so the owner of the next lookups packets is looked up. For
+// what TV Router refuses itself, 1 is enough: nothing goes out.
+func (r *Router) tell(f *flow, lookups int32, b []byte) {
 	if b == nil || !f.st.icmp.take(time.Now()) {
 		return
 	}
 	if !isTooBig(b) {
-		f.told.Store(time.Now().Unix())
+		f.mayEnd(lookups)
 	}
 	r.writeHost(b)
 }

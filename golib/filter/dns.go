@@ -62,7 +62,7 @@ func ParseQuery(m []byte) (q Question, ok bool) {
 		return q, false
 	}
 	q = Question{
-		ID: binary.BigEndian.Uint16(m[0:2]), Name: n, Raw: strings.ToLower(name),
+		ID: binary.BigEndian.Uint16(m[0:2]), Name: n, Raw: lowerASCII(name),
 		Type: binary.BigEndian.Uint16(m[off:]), Class: binary.BigEndian.Uint16(m[off+2:]),
 		RD: flags&0x0100 != 0, End: off + 4,
 	}
@@ -83,6 +83,17 @@ func filterName(s string) (string, bool) {
 		}
 		s = rest
 	}
+}
+
+// lowerASCII leaves all other bytes as they are, as DNS does.
+func lowerASCII(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + 32
+		}
+	}
+	return string(b)
 }
 
 // readName reads a possibly compressed name (RFC 1035 4.1.4). It returns
@@ -297,7 +308,7 @@ func ParseResponse(m []byte) (r Response, ok bool) {
 	if !ok {
 		return r, false
 	}
-	r.Q = Question{ID: binary.BigEndian.Uint16(m[0:2]), Name: n, Raw: strings.ToLower(name),
+	r.Q = Question{ID: binary.BigEndian.Uint16(m[0:2]), Name: n, Raw: lowerASCII(name),
 		Type: binary.BigEndian.Uint16(m[off:]), Class: binary.BigEndian.Uint16(m[off+2:]), End: off + 4}
 	off += 4
 	an := min(int(binary.BigEndian.Uint16(m[6:8])), 256)

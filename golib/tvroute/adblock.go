@@ -477,7 +477,7 @@ func (a *adblock) onDNSQuery(p pkt, uid int) (reply []byte, forward bool) {
 		return buildUDP(p.dst, p.src, p.dport, p.sport, filter.Answer(payload, q, filter.NullIP)), learn
 	}
 	if q.Class == 1 && (q.Type == filter.TypeA || q.Type == filter.TypeAAAA || q.Type == filter.TypeHTTPS) {
-		a.cands.record(c, uid, q.Name, false)
+		a.cands.record(c, uid, q.Raw, false)
 	}
 	if q.Type == filter.TypeHTTPS || q.Type == filter.TypeSVCB {
 		a.app(uid).svcb.Add(1)
@@ -514,7 +514,7 @@ func (a *adblock) judgeAnswer(c *abConfig, msg []byte, uid int) (answerVerdict, 
 		return ansDrop, resp
 	}
 	if c.allowed(resp.Q.Name) {
-		a.conns.looked(uid, resp.Q.Name, resp.Addrs)
+		a.conns.looked(uid, resp.Q.Raw, resp.Addrs)
 		return ansDeliver, resp
 	}
 	if c.listed(resp.Q.Name) {
@@ -525,7 +525,7 @@ func (a *adblock) judgeAnswer(c *abConfig, msg []byte, uid int) (answerVerdict, 
 		a.blockedName(c, uid, resp.Q.Name) // the name the app asked for is what you'd allow
 		return ansCNAME, resp
 	}
-	a.conns.looked(uid, resp.Q.Name, resp.Addrs)
+	a.conns.looked(uid, resp.Q.Raw, resp.Addrs)
 	return ansDeliver, resp
 }
 
@@ -759,7 +759,7 @@ func (a *adblock) dnsTCPQueries(c *abConfig, ab *abFlow, p pkt, uid int) (bool, 
 			return false, tcpReset(p)
 		}
 		if ok && q.Class == 1 && (q.Type == filter.TypeA || q.Type == filter.TypeAAAA || q.Type == filter.TypeHTTPS) {
-			a.cands.record(c, uid, q.Name, false)
+			a.cands.record(c, uid, q.Raw, false)
 		}
 	}
 	if len(ab.up.buf) > dnsTCPMax {

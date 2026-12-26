@@ -528,3 +528,10 @@ func TestRepeatRightAfterAnAnswerIsAnswered(t *testing.T) {
 		waitFor(t, "the second answer", &lineLog{}, func() bool { return h.n.Load() == 2 })
 	}
 }
+
+func TestQuestionsWithOtherBytesDiffer(t *testing.T) {
+	a, b := questionOf(dnsQuery("\xf0.example.com", filter.TypeA)), questionOf(dnsQuery("\xf1.example.com", filter.TypeA))
+	if a == b {
+		t.Errorf("two questions, one key %q", a)
+	}
+}

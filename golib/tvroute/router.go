@@ -107,6 +107,7 @@ type tunnel struct {
 	stalls stallCounts // stallwatch.go
 	frags  fragTable   // packets coming through it in fragments (fragments.go)
 	ids    [256]atomic.Uint32
+	idSeed atomic.Uint64 // 0 until the first
 }
 
 // close shuts the exit down. Closing a WireGuard device closes its pipe.
@@ -206,9 +207,10 @@ type flow struct {
 	lastSeen atomic.Int64 // unix seconds
 	st       *appStats    // this flow's app's byte counters (never nil)
 	ab       *abFlow      // ad-block state of the flow's first bytes; nil if none
-	// told is when a DNS answer or an ICMP error last went to the app (Unix
-	// seconds). Its socket may end with that, and another app get the port.
-	told atomic.Int64
+	// lookups is how many packets still have their owner looked up, since the
+	// app got a DNS answer or an ICMP error. Its socket may end with that, and
+	// another app get the port.
+	lookups atomic.Int32
 	// The opening SYN's sequence number, if the flow began with one (syn): a
 	// different one on the same key is a new connection, a repeat is not.
 	isn uint32
@@ -930,7 +932,7 @@ func (r *Router) fromApps(b []byte) {
 	}
 	if largest == 0 {
 		if refusal, ok := t.fits(p); !ok {
-			r.tell(f, refusal)
+			r.tell(f, 1, refusal)
 			return
 		}
 	}
@@ -940,7 +942,7 @@ func (r *Router) fromApps(b []byte) {
 		reply, fwd := r.ab.onDNSQuery(p, f.uid)
 		if reply != nil {
 			r.writeHost(reply)
-			f.told.Store(time.Now().Unix())
+			f.mayEnd(lookupsAfter)
 		}
 		if !fwd {
 			r.dnsLocal.Add(1)
@@ -955,7 +957,7 @@ func (r *Router) fromApps(b []byte) {
 			if rep := noAAAA(p); rep != nil {
 				r.aaaaNoData.Add(1)
 				r.writeHost(rep)
-				f.told.Store(time.Now().Unix())
+				f.mayEnd(lookupsAfter)
 				return
 			}
 		}
@@ -968,7 +970,7 @@ func (r *Router) fromApps(b []byte) {
 			f.tcp.Store(tcpEnding) // the only reply is a RST
 			r.writeHost(reply)
 		default:
-			r.tell(f, reply)
+			r.tell(f, 1, reply)
 		}
 		if !fwd {
 			r.abHeld.Add(1)
@@ -1036,17 +1038,32 @@ func isSYN(p pkt) bool {
 // ownerMayHaveChanged reports whether packet p, which matches existing flow
 // f, may come from a different socket (and so maybe another app) than the
 // one that opened f: a new TCP connection (SYN without ACK), UDP soon after
-// the app was told something that can end its socket, or UDP after a quiet
-// spell. Not only the first packet after being told: that one may have been on
-// its way already. Other packets of a live connection never need a binder call.
+// the app got something that can end its socket, or UDP after a quiet spell.
+// Other packets of a live connection never need a binder call.
 func ownerMayHaveChanged(f *flow, p pkt, now int64) bool {
 	switch p.proto {
 	case protoTCP:
 		return isSYN(p)
 	case protoUDP:
-		return now-f.told.Load() <= udpRecheck || now-f.lastSeen.Load() >= udpRecheck
+		if f.lookups.Load() > 0 {
+			f.lookups.Add(-1)
+			return true
+		}
+		return now-f.lastSeen.Load() >= udpRecheck
 	}
 	return false
+}
+
+// lookupsAfter: the first packets after an answer or an error may be the old
+// socket's, on their way already.
+const lookupsAfter = 8
+
+// mayEnd has the owner of the next n packets looked up. Not all for a while:
+// an app that goes on sending would slow down every other one.
+func (f *flow) mayEnd(n int32) {
+	if f.lookups.Load() < n {
+		f.lookups.Store(n)
+	}
 }
 
 // fromTunnel handles one decrypted packet from tunnel t.
@@ -1139,7 +1156,7 @@ func (r *Router) toApp(t *tunnel, p pkt, f *flow) {
 		if rep != nil {
 			b = rep
 		}
-		f.told.Store(time.Now().Unix())
+		f.mayEnd(lookupsAfter)
 	} else if f.ab != nil {
 		fwd, reply := r.ab.onTunnelPacket(p, f)
 		if reply != nil {

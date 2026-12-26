@@ -386,10 +386,15 @@ func (t *tunnel) send(b []byte, largest int) bool {
 // nextID is an IPv4 ID for a packet to dst that this tunnel hasn't used there
 // for a while. Packets of several apps have the same address inside the
 // tunnel, so the IDs that Android gave them could be the same too. One counter
-// for all, or for every country, would let servers find out that the same TV
+// for all, or the same ones in every tunnel, would let servers find out that the same TV
 // talks to them.
 func (t *tunnel) nextID(dst netip.Addr) uint16 {
-	h := maphash.Comparable(idSeed, idKey{t.country, dst})
+	seed := t.idSeed.Load()
+	if seed == 0 {
+		t.idSeed.CompareAndSwap(0, rand.Uint64()|1) // #nosec G404 -- tells tunnels apart, no secret
+		seed = t.idSeed.Load()
+	}
+	h := maphash.Comparable(idSeed, idKey{seed, dst})
 	return uint16(h>>48) + uint16(t.ids[h%uint64(len(t.ids))].Add(1)) // #nosec G115 -- goes round
 }
 
@@ -397,8 +402,8 @@ func (t *tunnel) nextID(dst netip.Addr) uint16 {
 const leastFrag = 60 + 8
 
 type idKey struct {
-	country string
-	dst     netip.Addr
+	tunnel uint64
+	dst    netip.Addr
 }
 
 var idSeed = maphash.MakeSeed()

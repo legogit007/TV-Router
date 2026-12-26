@@ -42,7 +42,7 @@ func noAAAA(p pkt) []byte {
 // refuse tells an app of t at once that nothing takes its packet p.
 func (r *Router) refuse(f *flow, p pkt) {
 	if p.proto != protoTCP {
-		r.tell(f, portClosed(p))
+		r.tell(f, 1, portClosed(p))
 	} else if rst := tcpReset(p); rst != nil {
 		r.writeHost(rst)
 	}

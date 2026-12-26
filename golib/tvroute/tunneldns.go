@@ -125,6 +125,7 @@ func (d *tunnelDNS) start(f func()) bool {
 		defer func() { // as for any packet from a tunnel (fromTunnel)
 			if e := recover(); e != nil {
 				d.r.pktPanics.Add(1)
+				d.r.logf("[%s] internal error in a DNS lookup: %v", d.t.country, e)
 			}
 		}()
 		f()
@@ -184,7 +185,7 @@ func (d *tunnelDNS) lookUp(f *flow, port uint16, q []byte) bool {
 		settled()
 		if errors.Is(err, errNoServer) && d.current(ctx, f, port) {
 			if p, ok := parse(buildUDP(hostV4, dnsV4, port, 53, q)); ok {
-				d.r.tell(f, portClosed(p))
+				d.r.tell(f, lookupsAfter, portClosed(p))
 			}
 		} // otherwise no answer: the app asks again
 	})
@@ -344,7 +345,7 @@ func sameQuestion(q, a []byte) bool {
 		return true
 	}
 	r, ok := filter.ParseResponse(a)
-	return !ok || strings.EqualFold(r.Q.Raw, asked.Raw) && r.Q.Type == asked.Type
+	return !ok || r.Q.Raw == asked.Raw && r.Q.Type == asked.Type
 }
 
 // suspect: other works, and first has said nothing since began.

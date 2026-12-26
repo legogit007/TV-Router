@@ -402,3 +402,21 @@ func TestCountriesHaveTheirOwnIDs(t *testing.T) {
 		t.Errorf("%d of 50 servers see the same ID through both countries", same)
 	}
 }
+
+func TestSpareHasItsOwnIDs(t *testing.T) {
+	r := NewRouter(nil, ownerAll(10001))
+	a, b := fakeTunnel(r, "UK"), fakeTunnel(r, "UK")
+	d := netip4("203.0.113.9")
+	if x, y := a.nextID(d), b.nextID(d); x == y {
+		t.Errorf("the spare starts with the same ID %d", x)
+	}
+}
+
+func TestNextIDAllocatesNothing(t *testing.T) {
+	r := NewRouter(nil, ownerAll(10001))
+	tn := fakeTunnel(r, "UK")
+	d := netip4("203.0.113.9")
+	if a := testing.AllocsPerRun(1000, func() { tn.nextID(d) }); a != 0 {
+		t.Errorf("%.1f allocations", a)
+	}
+}

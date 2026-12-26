@@ -453,3 +453,12 @@ func TestOddNamesUnderAListedOneAreBlocked(t *testing.T) {
 		}
 	}
 }
+
+func TestOddNameDoesNotMakeItsParentACandidate(t *testing.T) {
+	r, _, _ := fragLab(t, fullConf, 1420)
+	r.ab.cands.on.Store(true)
+	r.fromApps(buildPacket(t, false, protoUDP, HostIPv4, DNSIPv4, 41000, 53, dnsQuery("a b.goodsite.com", filter.TypeA)))
+	for k := range r.ab.cands.m {
+		t.Errorf("candidate %q, never looked up", k.host)
+	}
+}

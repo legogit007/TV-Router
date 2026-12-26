@@ -443,3 +443,33 @@ func TestReusedPortAfterAQueuedPacketFollowsNewOwner(t *testing.T) {
 		t.Errorf("the IN app's packet: UK %d, IN %d", x, y)
 	}
 }
+
+// A lookup is a binder call, on the goroutine that reads every app's packets.
+func TestOwnerLookupsAfterErrors(t *testing.T) {
+	const n = 5000
+	for _, kind := range []string{"refused by TV Router", "one error from the tunnel"} {
+		r, tn, h := fragLab(t, fullConf, 1420)
+		owner := &countingOwner{uid: 10001}
+		r.owner = owner
+		port := uint16(443)
+		if kind == "refused by TV Router" {
+			port = 853
+		}
+		q := buildPacket(t, false, protoUDP, HostIPv4, "203.0.113.9", 41000, port, []byte("x"))
+		r.fromApps(slices.Clone(q))
+		if port == 443 {
+			r.fromTunnel(tn, icmpFor(t, "203.0.113.9", drain(tn)[0], 3, 3, 0))
+		}
+		if len(h.take()) != 1 {
+			t.Fatal("not told")
+		}
+		owner.calls.Store(0)
+		for range n {
+			r.fromApps(slices.Clone(q))
+			drain(tn)
+		}
+		if c := owner.calls.Load(); c > 300 {
+			t.Errorf("%s: %d owner lookups for %d packets", kind, c, n)
+		}
+	}
+}
