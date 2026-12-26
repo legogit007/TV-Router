@@ -602,6 +602,13 @@ func (c *Client) open(ctx context.Context, network string, port uint16, own bool
 	defer cancel()
 	defer context.AfterFunc(ep.ctx, cancel)()
 	conn, err := DialHost(dctx, network, server.String())
+	if err == nil && network == "udp" && conn.LocalAddr().String() == conn.RemoteAddr().String() {
+		// A proxy on the TV itself is gone, and the system gave this socket its
+		// port. It would take what it sends for the proxy's answers. For TCP,
+		// the Go library sees to it.
+		_ = conn.Close()
+		conn, err = nil, syscall.ECONNREFUSED
+	}
 	if err != nil {
 		err = Cause(err)
 		c.failed(err, own)

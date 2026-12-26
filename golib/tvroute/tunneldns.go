@@ -59,7 +59,7 @@ type dnsAsked struct {
 
 type dnsWaiter struct {
 	q      []byte
-	answer chan []byte // room for one
+	answer chan []byte // room for one; nil if the server can't be reached
 }
 
 // setDNS has t's apps use these servers, in this order. t isn't in use yet.
@@ -193,6 +193,9 @@ func (d *tunnelDNS) ask(ctx context.Context, i int, port uint16, q []byte) ([]by
 	}
 	select {
 	case a := <-w.answer:
+		if a == nil {
+			return nil, errors.New("the server isn't there")
+		}
 		d.answered(i, q, a)
 		return a, nil
 	case <-ctx.Done():
@@ -223,6 +226,20 @@ func (d *tunnelDNS) takes(p pkt) bool {
 	delete(d.asked, key)
 	w.answer <- slices.Clone(a)
 	return true
+}
+
+// unreachable ends the questions that an ICMP error is about. datagram is what
+// it quotes of the packet, from the UDP header on.
+func (d *tunnelDNS) unreachable(server netip.Addr, datagram []byte) {
+	port := binary.BigEndian.Uint16(datagram)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for k, w := range d.asked {
+		if k.server == server && k.port == port && (len(datagram) < 10 || k.id == binary.BigEndian.Uint16(datagram[8:])) {
+			delete(d.asked, k)
+			w.answer <- nil
+		}
+	}
 }
 
 // sameQuestion: some errors come back without the question.
@@ -338,8 +355,7 @@ func translate(p pkt, src, dst netip.Addr) pkt {
 	n := pkt{b: append(b, l4...), v6: dst.Is6(), proto: p.proto, src: src, dst: dst, sport: p.sport, dport: p.dport, l4: len(b)}
 	cs := n.b[n.l4ChecksumOffset():]
 	was, is := slices.Concat(p.src.AsSlice(), p.dst.AsSlice()), slices.Concat(src.AsSlice(), dst.AsSlice())
-	sum := csumUpdate(binary.BigEndian.Uint16(cs), was, make([]byte, len(was)))
-	sum = csumUpdate(sum, make([]byte, len(is)), is)
+	sum := csumMove(binary.BigEndian.Uint16(cs), was, is)
 	if p.proto == protoUDP {
 		if binary.BigEndian.Uint16(cs) == 0 { // none, which IPv6 doesn't allow
 			clear(cs[:2])

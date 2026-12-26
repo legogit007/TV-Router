@@ -24,8 +24,15 @@ how things work.
   whose first DNS server is off: all of the config's servers are used now, in
   order. Before, lookups were dropped or went only to the first IPv4 one.
 - Apps that send IPv6 over UDP learn at once that their country has no IPv6.
+- Apps hear from a WireGuard country that a server can't be reached, or that the
+  path takes only smaller packets. Before, they waited for an answer, and uploads
+  over such a path could stop.
+- With blocking on, apps are told at once that QUIC to a listed site or DNS over
+  QUIC is refused, so they change to another way without waiting.
 - Test servers tries only what apps can reach through the config, asks the same
   DNS servers, and tries every address of a server whose name has several.
+- A Shadowsocks proxy on the TV itself that has stopped is noticed, so its country
+  moves to a spare. TV Router could take its own packets for the proxy's answers.
 
 ### Changed
 - A WireGuard config without a DNS server, or with none that its tunnel can

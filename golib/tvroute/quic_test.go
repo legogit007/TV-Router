@@ -25,7 +25,7 @@ func forwarded(r *Router, tn *tunnel, b []byte) bool {
 // The router reads the SNI of QUIC Initials (split over two packets, in the
 // wrong order, as Chrome sends them) and drops the flow of a listed name.
 func TestQUICSNIBlockedAcrossPackets(t *testing.T) {
-	r, tn, _ := labRouter(t, fullConf)
+	r, tn, h := labRouter(t, fullConf)
 	dcid := []byte{9, 8, 7, 6, 5, 4, 3, 2}
 	initials := func(sni string) (first, second []byte) {
 		hs := clientHello(t, sni)[5:]
@@ -43,6 +43,9 @@ func TestQUICSNIBlockedAcrossPackets(t *testing.T) {
 	}
 	if forwarded(r, tn, quicTo(t, 45000, []byte("1-RTT data"))) {
 		t.Fatal("a later packet of a blocked QUIC flow was forwarded")
+	}
+	if got := h.take(); len(got) != 2 || got[0][9] != protoICMP || got[1][20] != icmpUnreachable || got[1][21] != icmpPortClosed {
+		t.Fatalf("the app wasn't told: %x", got)
 	}
 	var s BlockStatus
 	jsonInto(t, r.BlockStatusJSON(), &s)

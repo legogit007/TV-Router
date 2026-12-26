@@ -877,7 +877,7 @@ func (r *Router) fromApps(b []byte) {
 		f.outside = !f.dnsRedir && !t.reaches(p.dst)
 		// The flow is complete (ad-block state included) before it is
 		// published: tunnel goroutines read it as soon as it is in the table.
-		allowed, reply := r.ab.newFlow(p, f)
+		allowed := r.ab.newFlow(p, f)
 		if allowed && t.carries(p) {
 			f.conn = r.ab.conns.start(r.ab.cfgFor(uid), uid, p)
 		}
@@ -886,9 +886,7 @@ func (r *Router) fromApps(b []byte) {
 		r.mu.Unlock()
 		if !allowed {
 			r.refusedFlows.Add(1)
-			if reply != nil {
-				r.writeHost(reply)
-			}
+			r.refuse(t, p)
 			return
 		}
 		t.flows.Add(1)
@@ -896,7 +894,9 @@ func (r *Router) fromApps(b []byte) {
 			t.dnsFlows.Add(1)
 		}
 	}
-	f.lastSeen.Store(now)
+	if p.proto != protoTCP || p.b[p.l4+13]&tcpRST == 0 {
+		f.lastSeen.Store(now) // a refusal of what comes in must not keep it coming
+	}
 	t := f.t
 
 	if f.outside {
@@ -955,9 +955,13 @@ func (r *Router) fromApps(b []byte) {
 	}
 	if f.ab != nil {
 		fwd, reply := r.ab.onPacket(p, f)
-		if reply != nil {
+		switch {
+		case reply == nil:
+		case p.proto == protoTCP:
 			f.tcp.Store(tcpEnding) // the only reply is a RST
 			r.writeHost(reply)
+		default:
+			r.tell(t, reply)
 		}
 		if !fwd {
 			r.abHeld.Add(1)
@@ -1047,7 +1051,7 @@ func (r *Router) fromTunnel(t *tunnel, b []byte) {
 	}
 	p, ok := parse(b)
 	if !ok {
-		r.noteUnreachable(t, b)
+		r.icmpFromTunnel(t, b)
 		return
 	}
 	var host netip.Addr
@@ -1141,21 +1145,6 @@ func (r *Router) toApp(t *tunnel, p pkt, f *flow) {
 	t.inOK.Add(1)
 	f.st.rx.Add(int64(len(b)))
 	r.writeHost(b)
-}
-
-// noteUnreachable records an ICMP error about one of t's connections. The
-// app isn't told.
-func (r *Router) noteUnreachable(t *tunnel, b []byte) {
-	key, addr, ok := parseUnreachable(b)
-	if !ok || (addr != t.addr4 && addr != t.addr6) {
-		return
-	}
-	r.mu.Lock()
-	f := r.flows[key]
-	r.mu.Unlock()
-	if f != nil && f.t == t {
-		r.ab.conns.unreachable(f.conn)
-	}
 }
 
 func (r *Router) writeHost(b []byte) {
