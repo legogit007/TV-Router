@@ -36,13 +36,19 @@ func (c *Config) Reaches(a netip.Addr) bool {
 
 // PublicIPv6 reports whether the tunnel reaches IPv6 addresses on the
 // internet, or some of them.
-func (c *Config) PublicIPv6() bool {
+func (c *Config) PublicIPv6() bool { return c.overlaps(public6) }
+
+// AnyIPv6 is PublicIPv6 for any address, such as those of a private network
+// or of NAT64.
+func (c *Config) AnyIPv6() bool { return c.overlaps(netip.PrefixFrom(netip.IPv6Unspecified(), 0)) }
+
+func (c *Config) overlaps(v6 netip.Prefix) bool {
 	if !c.Address(true).IsValid() {
 		return false
 	}
 	for _, p := range c.Peers {
 		for _, allowed := range p.AllowedIPs {
-			if allowed.Overlaps(public6) {
+			if allowed.Overlaps(v6) {
 				return true
 			}
 		}

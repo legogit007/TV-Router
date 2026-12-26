@@ -1,8 +1,12 @@
 package tvroute
 
 import (
+	"context"
 	"encoding/binary"
+	"fmt"
 	"net/netip"
+	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"sync"
@@ -10,6 +14,7 @@ import (
 	"time"
 
 	"github.com/legogit007/tv-router/golib/filter"
+	"golang.zx2c4.com/wireguard/tun"
 )
 
 const (
@@ -348,5 +353,151 @@ func TestNoDNSServerIsRefused(t *testing.T) {
 	}
 	if n := len(drain(tn)); n != 0 {
 		t.Errorf("%d packets sent", n)
+	}
+}
+
+func TestTwoQuestionsWithTheSameID(t *testing.T) {
+	for _, servers := range [][]string{{dnsA4}, {dnsA4, dnsB4}} {
+		l := newDNSLab(t, "off", servers...)
+		l.say = func(_ string, q []byte) []byte { time.Sleep(20 * time.Millisecond); return dnsAnswer(q, 0) }
+		for _, n := range []string{"a.example.com", "b.example.com"} {
+			l.fromApps(buildPacket(t, false, protoUDP, HostIPv4, DNSIPv4, 41000, 53, dnsQuery(n, filter.TypeA)))
+		}
+		time.Sleep(500 * time.Millisecond)
+		got := l.h.take()
+		if len(got) != 2 {
+			t.Errorf("%d servers: %d answers to 2 questions", len(servers), len(got))
+		}
+	}
+}
+
+// Repeats before the next server's turn join the lookup that is under way.
+func TestRepeatsDoNotKeepTheNextServerWaiting(t *testing.T) {
+	l := newDNSLab(t, "off", dnsA4, dnsB4)
+	l.say = func(s string, q []byte) []byte {
+		if s == dnsA4 {
+			return nil
+		}
+		return dnsAnswer(q, 0)
+	}
+	for range 7 {
+		if a := l.look(t, 41000, "a.example.com", 900*time.Millisecond); a != nil {
+			return
+		}
+	}
+	t.Errorf("no answer in 6.3 s; asked %v", l.servers())
+}
+
+// A connection from before the tunnel was replaced: the new server resets it.
+func TestDNSResetOfAnOlderConnectionReachesTheApp(t *testing.T) {
+	for _, s := range [][]string{{dnsA6}, {dnsA4, dnsB4}} {
+		l := newDNSLab(t, "off", s...)
+		l.fromApps(buildPacket(t, false, protoTCP, HostIPv4, DNSIPv4, 41000, 53, []byte("data")))
+		p := l.sent(t)
+		l.fromTunnel(l.tn, withMSS(t, p.v6, p.dst.String(), p.src.String(), 53, 41000, tcpRST, 0))
+		if n := len(l.h.take()); n != 1 {
+			t.Errorf("%v: the app isn't told that its connection is gone", s)
+		}
+	}
+}
+
+func TestOneAppCannotTakeAllLookups(t *testing.T) {
+	l := newDNSLab(t, "off", dnsA4, dnsB4)
+	l.say = func(_ string, q []byte) []byte {
+		if qq, _ := filter.ParseQuery(q); qq.Name == "other.example.com" {
+			return dnsAnswer(q, 0)
+		}
+		return nil
+	}
+	for i := range tunnelLookups {
+		q := dnsQuery(fmt.Sprintf("n%d.example.com", i), filter.TypeA)
+		q[0], q[1] = byte(i>>8), byte(i)
+		l.fromApps(buildPacket(t, false, protoUDP, HostIPv4, DNSIPv4, 41000, 53, q))
+	}
+	if a := l.look(t, 41001, "other.example.com", 2*time.Second); a == nil {
+		t.Error("the other app got no answer")
+	}
+}
+
+func TestDNSAnswerIsNotForTheNextApp(t *testing.T) {
+	l := newDNSLab(t, "off", dnsA4, dnsB4)
+	l.say = func(string, []byte) []byte { return nil }
+	l.look(t, 41000, "a.example.com", 20*time.Millisecond)
+	k := flowKey{protoUDP, 41000, dnsV4, 53}
+	l.Router.mu.Lock()
+	old := l.flows[k]
+	l.flows[k] = &flow{t: l.tn, uid: 10002, dnsRedir: true, dns: true, st: old.st}
+	l.Router.mu.Unlock()
+	l.fromTunnel(l.tn, buildUDP(netip4(dnsA4), l.tn.addr4, 53, 41000, dnsAnswer(dnsQuery("a.example.com", filter.TypeA), 0)))
+	if a := l.answer(t, 41000, 200*time.Millisecond); a != nil {
+		t.Error("got another app's answer")
+	}
+}
+
+// A panic while an answer is delivered costs that answer, not the VPN.
+func TestPanicInALookupIsContained(t *testing.T) {
+	const child = "TVROUTE_PANIC_CHILD"
+	if os.Getenv(child) != "" {
+		l := newDNSLab(t, "off", dnsA4, dnsB4)
+		l.host = panicHost{}
+		l.fromApps(buildPacket(t, false, protoUDP, HostIPv4, DNSIPv4, 41000, 53, dnsQuery("a.example.com", filter.TypeA)))
+		time.Sleep(200 * time.Millisecond)
+		return
+	}
+	c := exec.Command(os.Args[0], "-test.run=TestPanicInALookupIsContained$") // #nosec G204 -- this test
+	c.Env = append(os.Environ(), child+"=1")
+	if out, err := c.CombinedOutput(); err != nil {
+		t.Errorf("the program ended: %v %.200s", err, out)
+	}
+}
+
+type panicHost struct{ tun.Device }
+
+func (panicHost) Write([][]byte, int) (int, error) { panic("host") }
+
+func TestPanicInAskIsAFailure(t *testing.T) {
+	var got int
+	err := dnsTry[int]{
+		ask: func(_ context.Context, i int) (int, error) {
+			if i == 0 {
+				panic("ask")
+			}
+			return 7, nil
+		},
+		worth: func(int) dnsWorth { return dnsSettles }, give: func(v int) { got = v }, drop: func(int) {}, silent: func(int, int) {},
+	}.run(t.Context(), newDNSServers([]netip.Addr{netip4(dnsA4), netip4(dnsB4)}))
+	if err != nil || got != 7 {
+		t.Errorf("%d, %v", got, err)
+	}
+}
+
+// AllowedIPs with private or NAT64 addresses alone: names there resolve, and
+// only an answer that the tunnel can't reach is emptied.
+func TestAAAAWithPartialIPv6(t *testing.T) {
+	r, tn, h := fragLab(t, "off", 1420)
+	tn.cfg.Peers[0].AllowedIPs = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("fd00::/8"), netip.MustParsePrefix("64:ff9b::/96")}
+	for i, c := range []struct {
+		addr string
+		kept bool
+	}{{"fd00::9", true}, {"64:ff9b::101:101", true}, {"2606:4700::1111", false}} {
+		port := uint16(41000 + i)
+		q := dnsQuery("nas.example.com", filter.TypeAAAA)
+		r.fromApps(buildPacket(t, false, protoUDP, HostIPv4, DNSIPv4, port, 53, q))
+		if len(h.take()) != 0 || len(drain(tn)) != 1 {
+			t.Fatalf("%s: the lookup wasn't sent on", c.addr)
+		}
+		a := slices.Clone(q)
+		a[2], a[3], a[7] = 0x81, 0x80, 1
+		a = append(a, 0xc0, 12, 0, filter.TypeAAAA, 0, 1, 0, 0, 0, 60, 0, 16)
+		a = append(a, netip6(c.addr).AsSlice()...)
+		r.fromTunnel(tn, buildPacket(t, false, protoUDP, "10.2.0.1", tunnelAddr(tn, false), 53, port, a))
+		got := h.take()
+		if len(got) != 1 {
+			t.Fatalf("%s: %d answers", c.addr, len(got))
+		}
+		resp, ok := filter.ParseResponse(got[0][28:])
+		if !ok || (len(resp.Addrs) == 1) != c.kept {
+			t.Errorf("%s: %+v", c.addr, resp)
+		}
 	}
 }

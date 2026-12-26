@@ -29,6 +29,8 @@ how things work.
   over such a path could stop.
 - With blocking on, apps are told at once that QUIC to a listed site or DNS over
   QUIC is refused, so they change to another way without waiting.
+- With `AllowedIPs` that hold private IPv6 addresses but none on the internet,
+  names with such an address still resolve to it.
 - Test servers tries only what apps can reach through the config, asks the same
   DNS servers, and tries every address of a server whose name has several.
 - On the direct exit and proxy countries, a UDP connection to a port from 1024 up,
@@ -47,8 +49,8 @@ how things work.
 
 ### Security
 - A DNS lookup sent in pieces can no longer pass the ad and tracker filter.
-- A DNS message with more than one question can no longer pass that filter
-  unread. It is refused, as the DNS standard asks.
+- Nor can a DNS lookup over 4096 bytes, one with more than one question, or one
+  whose name is compressed. The last two are refused.
 
 ## [0.25.0] - 2026-12-26
 

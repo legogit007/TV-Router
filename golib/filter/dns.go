@@ -34,7 +34,7 @@ func ParseQuery(m []byte) (q Question, ok bool) {
 			ok = false
 		}
 	}()
-	if len(m) < 12 || len(m) > 4096 {
+	if len(m) < 12 {
 		return q, false
 	}
 	flags := binary.BigEndian.Uint16(m[2:4])
@@ -224,10 +224,22 @@ func ednsOf(m []byte, off int) (found bool, dnssec uint32) {
 	return false, 0
 }
 
-// SeveralQuestions reports whether m is a query with more than one question.
-// No resolver sends that, and a filter that reads one would miss the others.
-func SeveralQuestions(m []byte) bool {
-	return len(m) >= 12 && binary.BigEndian.Uint16(m[2:])&0xf800 == 0 && binary.BigEndian.Uint16(m[4:]) > 1
+// Malformed reports whether m is a query that ParseQuery can't read but some
+// resolver may: with more than one question, or with a name that points
+// elsewhere. No system sends these, and they would pass the filter unread.
+func Malformed(m []byte) bool {
+	if len(m) < 12 || binary.BigEndian.Uint16(m[2:])&0xf800 != 0 {
+		return false
+	}
+	if n := binary.BigEndian.Uint16(m[4:]); n != 1 {
+		return n > 1
+	}
+	for o := 12; o < len(m) && m[o] != 0; o += 1 + int(m[o]) {
+		if m[o]&0xc0 != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // FormatError answers query m with "format error" and nothing else.

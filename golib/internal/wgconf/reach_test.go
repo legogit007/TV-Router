@@ -63,3 +63,19 @@ func TestIPv6OnlyNeedsMTU1280(t *testing.T) {
 		}
 	}
 }
+
+// A config that was stored before such ones were refused must not make a
+// backup useless. It is refused when it is used.
+func TestStoredConfigThatCarriesNothing(t *testing.T) {
+	conf := "[Interface]\nPrivateKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE=\nAddress = 2001:db8:1::2/128\nMTU = 1200\n[Peer]\nPublicKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAI=\nEndpoint = 192.0.2.1:1\nAllowedIPs = ::/0\n"
+	if _, err := Parse(conf); err == nil {
+		t.Error("a new one was taken")
+	}
+	c, err := ParseStored(conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Usable() == nil {
+		t.Error("said to be usable")
+	}
+}

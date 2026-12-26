@@ -495,8 +495,9 @@ func TestQuietUDPMakesRoom(t *testing.T) {
 			}
 			go func() {
 				defer close(done)
-				defer d.release()
-				d.relayUDP(in, out, udpIdle(51820))
+				if d.relayUDP(in, out, udpIdle(51820)) {
+					d.release()
+				}
 			}()
 			synctest.Wait()
 			return app, server, done

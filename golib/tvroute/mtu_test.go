@@ -136,7 +136,7 @@ func TestTooLargePacketsAreRefusedOrSplit(t *testing.T) {
 }
 
 func TestICMPErrorsAreLimited(t *testing.T) {
-	r, tn, h := labRouter(t, "off")
+	r, _, h := labRouter(t, "off")
 	b := buildPacket(t, true, protoUDP, HostIPv6, "2606:4700::1111", 41500, 443, nil)
 	for range 5 * icmpBurst {
 		r.fromApps(slices.Clone(b))
@@ -144,7 +144,7 @@ func TestICMPErrorsAreLimited(t *testing.T) {
 	if n := len(h.take()); n < icmpBurst || n > 2*icmpBurst {
 		t.Errorf("%d errors", n)
 	}
-	tn.icmp.last = time.Now().Add(-time.Second) // a second later
+	r.apps[10001].icmp.last = time.Now().Add(-time.Second) // a second later
 	r.fromApps(slices.Clone(b))
 	if n := len(h.take()); n != 1 {
 		t.Errorf("%d errors a second later", n)

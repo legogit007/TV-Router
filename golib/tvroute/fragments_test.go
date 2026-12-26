@@ -332,3 +332,56 @@ func TestFragmentsAreBounded(t *testing.T) {
 		t.Errorf("%d bytes kept, want at most %d", r.frags.size, maxFragBytes)
 	}
 }
+
+// padded is a lookup with n bytes of EDNS padding.
+func padded(name string, n int) []byte {
+	q := dnsQuery(name, filter.TypeA)
+	q[11] = 1
+	q = append(q, 0, 0, 41, 4, 0xd0, 0, 0, 0, 0, byte((n+4)>>8), byte(n+4), 0, 12, byte(n>>8), byte(n))
+	return append(q, make([]byte, n)...)
+}
+
+func TestPaddedLookupInFragmentsIsFiltered(t *testing.T) {
+	for _, n := range []int{100, 3000, 4100} {
+		r, tn, h := fragLab(t, fullConf, 1420)
+		for _, f := range cut(buildPacket(t, false, protoUDP, HostIPv4, DNSIPv4, 40000, 53, padded("x.ads.example.com", n)), 7, 1360) {
+			r.fromApps(f)
+		}
+		if s, a := len(drain(tn)), len(h.take()); s != 0 || a != 1 {
+			t.Errorf("padding %d: %d packets of a blocked lookup sent, %d answers", n, s, a)
+		}
+	}
+}
+
+func TestTinyFragmentsToIPv6DNS(t *testing.T) {
+	r, tn, _ := fragLab(t, "off", 1420)
+	r.setDNS(tn, []netip.Addr{netip6("2606:4700:4700::1111")})
+	for _, size := range []int{8, 16, 32, 40, 1360} {
+		b := buildPacket(t, false, protoTCP, HostIPv4, DNSIPv4, 40000, 53, pattern(100))
+		for _, f := range cut(b, uint32(size), size) {
+			r.fromAppsSafe(f)
+		}
+		if n := len(drain(tn)); n == 0 {
+			t.Errorf("size %d: nothing sent", size)
+		}
+	}
+	if r.pktPanics.Load() != 0 {
+		t.Errorf("panics %d", r.pktPanics.Load())
+	}
+}
+
+// Two servers could tell from it that their clients are the same TV.
+func TestServersDoNotShareAnIDCounter(t *testing.T) {
+	r, tn, _ := fragLab(t, "off", 1420)
+	var ids []uint16
+	for i, dst := range []string{"203.0.113.9", "198.51.100.7", "203.0.113.9", "198.51.100.7"} {
+		b := buildPacket(t, false, protoUDP, HostIPv4, dst, uint16(41000+i%2), 5000, []byte("x"))
+		binary.BigEndian.PutUint16(b[4:], uint16(0))
+		ipv4HeaderChecksum(b[:20])
+		r.fromApps(b)
+		ids = append(ids, binary.BigEndian.Uint16(drain(tn)[0][4:]))
+	}
+	if ids[1] == ids[0]+1 && ids[2] == ids[1]+1 && ids[3] == ids[2]+1 {
+		t.Error("two servers see one counter")
+	}
+}

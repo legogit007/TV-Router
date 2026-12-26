@@ -22,7 +22,6 @@ func TestParseQueryRejects(t *testing.T) {
 	edit := func(f func(m []byte) []byte) []byte { return f(append([]byte(nil), good...)) }
 	for name, m := range map[string][]byte{
 		"shorter than a header": good[:11],
-		"longer than 4096":      append(append([]byte(nil), good...), make([]byte, 4096)...),
 		"a response":            edit(func(m []byte) []byte { m[2] |= 0x80; return m }),
 		"opcode not QUERY":      edit(func(m []byte) []byte { m[2] |= 2 << 3; return m }),
 		"no question":           edit(func(m []byte) []byte { m[5] = 0; return m }),

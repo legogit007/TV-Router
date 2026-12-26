@@ -106,8 +106,7 @@ type tunnel struct {
 	noAddr atomic.Bool
 	stalls stallCounts // stallwatch.go
 	frags  fragTable   // packets coming through it in fragments (fragments.go)
-	ids    atomic.Uint32
-	icmp   bucket // ICMP errors to its apps (icmp.go)
+	ids    [256]atomic.Uint32
 }
 
 // close shuts the exit down. Closing a WireGuard device closes its pipe.
@@ -250,6 +249,8 @@ func (f *flow) noteTCP(p pkt, fromServer bool) {
 type appStats struct {
 	rx atomic.Int64 // tunnel → app
 	tx atomic.Int64 // app → tunnel
+
+	icmp bucket // errors it gets (icmp.go)
 }
 
 // Router owns the TUN and every tunnel.
@@ -257,6 +258,7 @@ type Router struct {
 	log           Logger
 	owner         OwnerLookup
 	mu            sync.Mutex
+	icmp          bucket              // errors about the VPN DNS address (icmp.go)
 	tuns          map[string]*tunnel  // by country code
 	spares        map[string][]string // country -> spare configs (AddSpare)
 	uids          map[int]string      // uid -> country
@@ -418,6 +420,9 @@ func (r *Router) AddTunnel(country, confText string) (err error) {
 func (r *Router) newWGTunnel(country string, cfg *wgconf.Config, resolve resolver) (*tunnel, error) {
 	if cfg.AmneziaIgnored != nil {
 		r.logf("[%s] AmneziaWG settings ignored: %v", country, cfg.AmneziaIgnored)
+	}
+	if err := cfg.Usable(); err != nil {
+		return nil, err
 	}
 	t := &tunnel{country: country, cfg: cfg}
 	uapi, err := cfg.UAPI(func(host string) (netip.Addr, error) {
@@ -767,14 +772,16 @@ func (r *Router) fromApps(b []byte) {
 	// Private DNS "automatic" mode first tries DNS-over-TLS to the network's
 	// resolver and falls back to cleartext (Android Developers Blog, "DNS
 	// over TLS support in Android P"). Nothing listens on the VPN DNS
-	// address except port 53, so refuse other TCP ports at once with a RST,
-	// as a host with a closed port would, instead of letting it time out.
+	// address except port 53, so refuse other ports at once, as a host with a
+	// closed port would, instead of letting it time out.
 	if p.dst == dnsV4 && p.dport != 53 {
 		if p.proto == protoTCP {
 			if rst := tcpReset(p); rst != nil {
 				r.writeHost(rst)
 				r.dotRst.Add(1)
 			}
+		} else if r.icmp.take(time.Now()) {
+			r.writeHost(portClosed(p))
 		}
 		return
 	}
@@ -886,7 +893,7 @@ func (r *Router) fromApps(b []byte) {
 		r.mu.Unlock()
 		if !allowed {
 			r.refusedFlows.Add(1)
-			r.refuse(t, p)
+			r.refuse(f, p)
 			return
 		}
 		t.flows.Add(1)
@@ -908,23 +915,23 @@ func (r *Router) fromApps(b []byte) {
 		if p.v6 {
 			r.v6Refused.Add(1)
 		}
-		r.refuse(t, p)
+		r.refuse(f, p)
 		return
 	}
 	if p.dst == dnsV4 && (!f.dnsRedir || !t.hasDNS()) {
 		// e.g. Private DNS probing port 853 on the VPN DNS address.
 		t.dropped.Add(1)
-		r.refuse(t, p)
+		r.refuse(f, p)
 		return
 	}
 	if t.proxy != nil && p.proto == protoUDP && !f.dns && !t.proxy.UDP() {
 		r.udpRefused.Add(1)
-		r.refuse(t, p)
+		r.refuse(f, p)
 		return
 	}
 	if largest == 0 {
 		if refusal, ok := t.fits(p); !ok {
-			r.tell(t, refusal)
+			r.tell(f, refusal)
 			return
 		}
 	}
@@ -944,7 +951,8 @@ func (r *Router) fromApps(b []byte) {
 		// lookups (NOERROR, no records), so it never tries IPv6 at all.
 		// Works with blocking on or off. A query already answered by the
 		// blocker (reply != nil) only goes on to learn addresses.
-		if reply == nil && !t.hasIPv6() {
+		// With IPv6 for some addresses, the answer decides (toApp).
+		if reply == nil && !t.hasIPv6() && !t.someIPv6() {
 			if rep := noAAAA(p); rep != nil {
 				r.aaaaNoData.Add(1)
 				r.writeHost(rep)
@@ -961,7 +969,7 @@ func (r *Router) fromApps(b []byte) {
 			f.tcp.Store(tcpEnding) // the only reply is a RST
 			r.writeHost(reply)
 		default:
-			r.tell(t, reply)
+			r.tell(f, reply)
 		}
 		if !fwd {
 			r.abHeld.Add(1)
@@ -996,7 +1004,7 @@ func (r *Router) fromApps(b []byte) {
 		return
 	}
 	if !p.v6 && binary.BigEndian.Uint16(b[6:])&dontFrag4 == 0 {
-		binary.BigEndian.PutUint16(b[4:], t.nextID()) // before setSrc, which makes the checksum
+		binary.BigEndian.PutUint16(b[4:], t.nextID(p.dst)) // before setSrc, which makes the checksum
 	}
 	p.setSrc(src)
 	if t.cfg != nil {
@@ -1125,6 +1133,9 @@ func (r *Router) toApp(t *tunnel, p pkt, f *flow) {
 		if drop {
 			t.inFilter.Add(1)
 			return
+		}
+		if rep == nil && t.someIPv6() {
+			rep = t.uselessAAAA(p)
 		}
 		if rep != nil {
 			b = rep

@@ -144,6 +144,9 @@ func (s *Prober) AddTunnel(name, confText string) (err error) {
 	if err != nil {
 		return fmt.Errorf("%s: %w", name, err)
 	}
+	if err := cfg.Usable(); err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
 	if err := s.canStart(name); err != nil {
 		return err
 	}
@@ -181,7 +184,10 @@ func (s *Prober) AddTunnel(name, confText string) (err error) {
 	ctx, cancel := context.WithCancel(s.ctx)
 	var trying sync.WaitGroup
 	if servers.most() > 1 {
-		trying.Go(func() { tryAddresses(ctx, dev, cfg, servers) })
+		trying.Go(func() {
+			defer func() { _ = recover() }() // the check fails, not the app
+			tryAddresses(ctx, dev, cfg, servers)
+		})
 	}
 	stop := func() {
 		cancel()

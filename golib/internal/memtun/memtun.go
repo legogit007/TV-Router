@@ -97,7 +97,7 @@ func ForConfig(cfg *wgconf.Config) (*TUN, error) {
 	}
 	t, err := start(addrs, dns, allowed, cfg.MTU)
 	if err == nil {
-		t.v6 = cfg.PublicIPv6()
+		t.v6 = cfg.AnyIPv6()
 	}
 	return t, err
 }

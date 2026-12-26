@@ -22,7 +22,7 @@ names are case-insensitive; `#` starts a comment.
 |---|---|---|
 | `[Interface]` | `PrivateKey` | **Required.** 32-byte key in base64. |
 | `[Interface]` | `Address` | **Required.** One or more IPv4 or IPv6 addresses, with or without a prefix length, comma-separated. |
-| `[Interface]` | `DNS` | Optional. IPv4 and IPv6 addresses are used, in this order: the next is asked when one fails or takes more than a second. Names (search domains), and addresses outside `AllowedIPs`, are ignored. With none left, `1.1.1.1` is asked through the tunnel. |
+| `[Interface]` | `DNS` | Optional. IPv4 and IPv6 addresses are used, in this order: the next is asked when one fails or takes more than a second. Names (search domains), and addresses outside `AllowedIPs`, are ignored. With none left, `1.1.1.1` is asked through the tunnel, or `2606:4700:4700::1111` if only that can be reached. If neither can, names don't resolve. |
 | `[Interface]` | `MTU` | Optional, 576 to 65535. Below 1280 the country has no IPv6, which needs that much. Default 1420 (1500 minus WireGuard's 80 bytes), or less with [AmneziaWG's `S4`](#amneziawg-settings). |
 | `[Peer]` | `PublicKey` | **Required.** 32-byte key in base64. |
 | `[Peer]` | `Endpoint` | **Required.** `host:port`; a host name is looked up on the normal network. |

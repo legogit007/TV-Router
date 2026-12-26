@@ -20,6 +20,7 @@ package tvroute
 
 import (
 	"net/netip"
+	"slices"
 
 	"github.com/legogit007/tv-router/golib/filter"
 )
@@ -39,9 +40,9 @@ func noAAAA(p pkt) []byte {
 }
 
 // refuse tells an app of t at once that nothing takes its packet p.
-func (r *Router) refuse(t *tunnel, p pkt) {
+func (r *Router) refuse(f *flow, p pkt) {
 	if p.proto != protoTCP {
-		r.tell(t, portClosed(p))
+		r.tell(f, portClosed(p))
 	} else if rst := tcpReset(p); rst != nil {
 		r.writeHost(rst)
 	}
@@ -58,4 +59,22 @@ func (t *tunnel) reaches(a netip.Addr) bool {
 // hasIPv6 reports whether t's apps can use IPv6 on the internet.
 func (t *tunnel) hasIPv6() bool {
 	return t.addr6.IsValid() && (t.cfg == nil || t.cfg.PublicIPv6())
+}
+
+// someIPv6 reports whether they can use IPv6 for some addresses, but none on
+// the internet: a private network's, say.
+func (t *tunnel) someIPv6() bool {
+	return t.cfg != nil && t.addr6.IsValid() && !t.cfg.PublicIPv6() && t.cfg.AnyIPv6()
+}
+
+// uselessAAAA is "no IPv6 address" in place of answer p if the tunnel reaches
+// none of its IPv6 addresses, else nil.
+func (t *tunnel) uselessAAAA(p pkt) []byte {
+	payload := p.b[p.l4+8:]
+	resp, ok := filter.ParseResponse(payload)
+	if !ok || resp.Q.Type != filter.TypeAAAA || len(resp.Addrs) == 0 || slices.ContainsFunc(resp.Addrs, t.reaches) {
+		return nil
+	}
+	resp.Q.RD = true
+	return buildUDP(p.src, p.dst, p.sport, p.dport, filter.Answer(payload, resp.Q, filter.NoData))
 }

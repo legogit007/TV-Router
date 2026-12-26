@@ -124,7 +124,9 @@ func unreachableFor(t *testing.T, dst string, typ, code byte, quote []byte) []by
 		b[6], b[7] = protoICMPv6, 64
 		copy(b[8:], netip6("2001:db8:ffff::1").AsSlice())
 		copy(b[24:], to.AsSlice())
-		return append(b, msg...)
+		b = append(b, msg...)
+		binary.BigEndian.PutUint16(b[42:], ^icmpSum(b, b[40:]))
+		return b
 	}
 	b := make([]byte, 20, 20+len(msg))
 	b[0] = 4<<4 | 5
@@ -133,7 +135,9 @@ func unreachableFor(t *testing.T, dst string, typ, code byte, quote []byte) []by
 	copy(b[12:], netip4("192.0.2.1").AsSlice())
 	copy(b[16:], to.AsSlice())
 	ipv4HeaderChecksum(b)
-	return append(b, msg...)
+	b = append(b, msg...)
+	binary.BigEndian.PutUint16(b[22:], ^icmpSum(b, b[20:]))
+	return b
 }
 
 // lookedUp makes the app on port sport look name up and get addr.
@@ -747,7 +751,7 @@ func TestConnUnansweredBeforeForgottenCounts(t *testing.T) {
 	}
 }
 
-// The app isn't told about an ICMP error, so it tries again and may connect.
+// An ICMP error doesn't end a connection: the app may try again and connect.
 func TestConnOpenedAfterUnreachable(t *testing.T) {
 	r, tn, clock := connRouter(t)
 	own := tunnelAddr(tn, false)

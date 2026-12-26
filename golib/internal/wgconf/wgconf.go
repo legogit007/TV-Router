@@ -160,8 +160,8 @@ func parse(text string, stored bool) (*Config, error) {
 		mtu = cmp.Or(cfg.MTU, DefaultMTU)
 	}
 	cfg.MTU = mtu
-	if !cfg.Address(false).IsValid() && !cfg.Address(true).IsValid() {
-		return nil, fmt.Errorf("the only Address is IPv6, which needs an MTU of %d or more", MinMTUv6)
+	if err := cfg.Usable(); err != nil && !stored { // stored: refused when it is used, so that a backup with it restores
+		return nil, err
 	}
 	return cfg, nil
 }
@@ -344,4 +344,12 @@ func ResolveAllOnHostNetwork(ctx context.Context, host string) ([]netip.Addr, er
 		return nil, fmt.Errorf("no address for %s", host)
 	}
 	return addrs, nil
+}
+
+// Usable says why nothing can go through a tunnel with this config, if so.
+func (c *Config) Usable() error {
+	if !c.Address(false).IsValid() && !c.Address(true).IsValid() {
+		return fmt.Errorf("the only Address is IPv6, which needs an MTU of %d or more", MinMTUv6)
+	}
+	return nil
 }

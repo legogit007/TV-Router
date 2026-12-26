@@ -112,7 +112,7 @@ func b2i(b bool) int {
 	return 0
 }
 
-func TestSeveralQuestions(t *testing.T) {
+func TestMalformedQueries(t *testing.T) {
 	one := ask(TypeA, false, false)
 	none := append([]byte(nil), one[:12]...)
 	none[5] = 0
@@ -120,11 +120,14 @@ func TestSeveralQuestions(t *testing.T) {
 	two[5] = 2
 	response := append([]byte(nil), two...)
 	response[2] |= 0x80
+	pointer := append([]byte(nil), one[:12]...)
+	pointer = append(pointer, 0xc0, 18, 0, 1, 0, 1)
+	pointer = append(pointer, one[12:len(one)-4]...)
 	for name, c := range map[string]struct {
 		m    []byte
 		want bool
-	}{"one": {one, false}, "none": {none, false}, "two": {two, true}, "two in a response": {response, false}, "short": {two[:11], false}} {
-		if got := SeveralQuestions(c.m); got != c.want {
+	}{"one": {one, false}, "none": {none, false}, "two": {two, true}, "two in a response": {response, false}, "short": {two[:11], false}, "a compressed name": {pointer, true}} {
+		if got := Malformed(c.m); got != c.want {
 			t.Errorf("%s: %v", name, got)
 		}
 	}

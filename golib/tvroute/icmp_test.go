@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/legogit007/tv-router/golib/filter"
+	"github.com/legogit007/tv-router/golib/internal/wgconf"
 )
 
 // icmpFor is an error from a router at from about the packet quote, as it
@@ -90,7 +91,7 @@ func TestICMPErrorsReachTheApp(t *testing.T) {
 		mtu, want int
 	}{
 		{false, 3, 3, 0, 0}, {false, 3, 1, 0, 0}, {true, 1, 4, 0, 0}, {true, 1, 0, 0, 0},
-		{false, 3, 4, 1000, 1000}, {false, 3, 4, 300, 552}, {false, 3, 4, 0, 552}, {true, 2, 0, 1280, 1280},
+		{false, 3, 4, 1000, 1000}, {false, 3, 4, 300, 300}, {false, 3, 4, 0, 0}, {true, 2, 0, 1280, 1280},
 	} {
 		r, tn, h, app, sent := errorLab(t, c.v6, 1300)
 		from := "192.0.2.77"
@@ -265,4 +266,157 @@ func b2i(b bool) byte {
 		return 1
 	}
 	return 0
+}
+
+// Once an app is told, its socket may be gone, and the port another app's.
+func TestReusedPortAfterICMPErrorFollowsNewOwner(t *testing.T) {
+	for _, port := range []uint16{53, 443} {
+		owner := &swapOwner{}
+		r := NewRouter(nil, owner)
+		a, b := fakeTunnel(r, "UK"), fakeTunnel(r, "IN")
+		cfg := &wgconf.Config{MTU: 1420, Addresses: []netip.Addr{a.addr4}, Peers: []wgconf.Peer{{AllowedIPs: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}}}}
+		a.cfg, b.cfg = cfg, cfg
+		a.dns4, b.dns4 = netip4("10.2.0.1"), netip4("10.2.0.1")
+		h := &hostCapture{}
+		r.host = h
+		if err := r.SetUidMap("10001=UK\n10002=IN"); err != nil {
+			t.Fatal(err)
+		}
+		dst := DNSIPv4
+		if port == 443 {
+			dst = "203.0.113.9"
+		}
+		q := buildPacket(t, false, protoUDP, HostIPv4, dst, 41000, port, dnsQuery("a.example.com", filter.TypeA))
+		owner.uid.Store(10001)
+		r.fromApps(slices.Clone(q))
+		r.fromTunnel(a, icmpFor(t, "10.2.0.1", drain(a)[0], 3, 3, 0))
+		if len(h.take()) != 1 {
+			t.Fatal("not told")
+		}
+		owner.uid.Store(10002)
+		r.fromApps(slices.Clone(q))
+		if x, y := len(drain(a)), len(drain(b)); x != 0 || y != 1 {
+			t.Errorf("port %d: the IN app's packet: UK %d, IN %d", port, x, y)
+		}
+	}
+}
+
+func TestReusedPortAfterRefusalFollowsNewOwner(t *testing.T) {
+	owner := &swapOwner{}
+	r := NewRouter(nil, owner)
+	a, b := fakeTunnel(r, "UK"), fakeTunnel(r, "IN")
+	b.addr6 = netip6("2001:db8:1::2")
+	h := &hostCapture{}
+	r.host = h
+	_ = r.SetUidMap("10001=UK\n10002=IN")
+	_ = a
+	p := buildPacket(t, true, protoUDP, HostIPv6, "2606:4700::1111", 41000, 443, []byte("x"))
+	owner.uid.Store(10001)
+	r.fromApps(slices.Clone(p))
+	h.take()
+	owner.uid.Store(10002)
+	r.fromApps(slices.Clone(p))
+	if n := len(drain(b)); n != 1 {
+		t.Errorf("the IN app was refused for the UK's lack of IPv6 (%d sent, %d errors)", n, len(h.take()))
+	}
+}
+
+// The app isn't told while there is another DNS server to try.
+func TestDNSOverTCPTriesTheNextServerAfterICMP(t *testing.T) {
+	for _, first := range []string{dnsA4, dnsA6} {
+		l := newDNSLab(t, "off", first, dnsB4)
+		syn := buildPacket(t, false, protoTCP, HostIPv4, DNSIPv4, 41000, 53, nil)
+		syn[20+13] = tcpSYN
+		sp, _ := parse(syn)
+		binary.BigEndian.PutUint16(syn[sp.l4ChecksumOffset():], l4Checksum(sp))
+		l.fromApps(slices.Clone(syn))
+		sent := l.sent(t)
+		typ, code := byte(3), byte(3)
+		if sent.v6 {
+			typ, code = 1, 4
+		}
+		l.fromTunnel(l.tn, icmpFor(t, first, sent.b, typ, code, 0))
+		if n := len(l.h.take()); n != 0 {
+			t.Errorf("%s: the app's connect is ended (%d errors) before the next server is tried", first, n)
+		}
+		l.fromApps(slices.Clone(syn)) // what the app's system does if it isn't told
+		if next := l.sent(t); next.dst.String() != dnsB4 {
+			t.Errorf("repeat went to %v", next.dst)
+		}
+	}
+}
+
+func TestLookupSurvivesDamagedAndTooBigErrors(t *testing.T) {
+	l := newDNSLab(t, "off", dnsA4, dnsB4)
+	l.say = func(string, []byte) []byte { return nil }
+	l.fromApps(buildPacket(t, false, protoUDP, HostIPv4, DNSIPv4, 41000, 53, dnsQuery("a.example.com", filter.TypeA)))
+	time.Sleep(100 * time.Millisecond)
+	for _, tooBig := range []bool{false, true} {
+		sent := buildUDP(l.tn.addr4, netip.MustParseAddr(dnsA4), 41000, 53, dnsQuery("a.example.com", filter.TypeA))
+		e := icmpFor(t, dnsA4, sent, 3, 3+b2i(tooBig), 0)
+		if !tooBig {
+			e[22] ^= 0xff
+		}
+		before := len(l.servers())
+		l.fromTunnel(l.tn, e)
+		time.Sleep(100 * time.Millisecond)
+		if n := len(l.servers()); n != before {
+			t.Errorf("tooBig %v: lookup given up at the first server: %v", tooBig, l.servers())
+		}
+	}
+}
+
+func TestOtherUDPToTheVPNDNSAddressIsRefused(t *testing.T) {
+	r, _, h := fragLab(t, fullConf, 1420)
+	for _, port := range []uint16{853, 443} {
+		r.fromApps(buildPacket(t, false, protoUDP, HostIPv4, DNSIPv4, 41000, port, []byte("x")))
+		if len(h.take()) != 1 {
+			t.Errorf("UDP %d to the VPN DNS address: no answer", port)
+		}
+	}
+}
+
+func TestErrorLimitIsPerApp(t *testing.T) {
+	r, tn, h := fragLab(t, fullConf, 1420)
+	owner := &swapOwner{}
+	owner.uid.Store(10001)
+	r.owner = owner
+	if err := r.SetUidMap("10001=" + tn.country + "\n10002=" + tn.country); err != nil {
+		t.Fatal(err)
+	}
+	for range 200 {
+		r.fromApps(buildPacket(t, false, protoUDP, HostIPv4, "203.0.113.9", 41000, 853, []byte("x")))
+	}
+	h.take()
+	owner.uid.Store(10002)
+	big := buildPacket(t, false, protoUDP, HostIPv4, "203.0.113.9", 42000, 9000, pattern(1450))
+	big[6] = 0x40
+	ipv4HeaderChecksum(big[:20])
+	r.fromApps(big)
+	if len(h.take()) != 1 || len(drain(tn)) != 0 {
+		t.Error("another app isn't told that its packet is too big")
+	}
+}
+
+// No DNS server is there: the app hears it at once.
+func TestLookupWithoutAnyServerIsRefused(t *testing.T) {
+	t.Parallel()
+	for _, servers := range [][]string{{dnsA4, dnsB4}, {dnsA6}} {
+		l := newDNSLab(t, "off", servers...)
+		l.say = func(server string, q []byte) []byte {
+			to := netip.MustParseAddr(server)
+			sent := buildUDP(netip.MustParseAddr(tunnelAddr(l.tn, to.Is6())), to, 41000, 53, q)
+			typ, code := byte(3), byte(3)
+			if to.Is6() {
+				typ, code = 1, 4
+			}
+			go l.fromTunnel(l.tn, icmpFor(t, server, sent, typ, code, 0))
+			return nil
+		}
+		l.fromApps(buildPacket(t, false, protoUDP, HostIPv4, DNSIPv4, 41000, 53, dnsQuery("a.example.com", filter.TypeA)))
+		waitFor(t, "the error", &lineLog{}, func() bool {
+			got := l.h.take()
+			return len(got) == 1 && got[0][9] == protoICMP && got[0][20] == icmpUnreachable && got[0][21] == icmpPortClosed
+		})
+	}
 }

@@ -28,6 +28,26 @@ func (a addresses) most() int {
 	return n
 }
 
+// answered reports whether the peer with this public key has answered.
+func answered(dev wgengine.Device, peer string) bool {
+	dump, err := dev.IpcGet()
+	if err != nil {
+		return false
+	}
+	ours := false
+	for line := range strings.SplitSeq(dump, "\n") {
+		switch k, v, _ := strings.Cut(line, "="); k {
+		case "public_key":
+			ours = v == peer
+		case "last_handshake_time_sec":
+			if ours && v != "0" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // tryAddresses goes through the servers' addresses until one answers, or ctx
 // ends. The device runs with the first of each.
 func tryAddresses(ctx context.Context, dev wgengine.Device, cfg *wgconf.Config, servers addresses) {
@@ -35,7 +55,7 @@ func tryAddresses(ctx context.Context, dev wgengine.Device, cfg *wgconf.Config, 
 	for i := 1; ; i++ {
 		dev.AskPeer(peer)
 		for end := time.Now().Add(addressWait); time.Now().Before(end); {
-			if age, _, _ := stats(dev); age >= 0 {
+			if answered(dev, peer) {
 				return
 			}
 			select {
