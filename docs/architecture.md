@@ -177,8 +177,8 @@ Inside `tvroute`:
    (`mtu.go`).
 9. ICMP errors that come through a WireGuard tunnel go to the app if they quote a packet
    of one of its connections, with the app's addresses put back (`icmp.go`). They
-   neither end a connection nor keep it open. Each tunnel has a limit on the
-   errors its apps get.
+   neither end a connection nor keep it open. Each app has a limit on the
+   errors it gets.
 10. If an app's country config has no IPv6, or is a proxy, AAAA lookups get NODATA. Packets
    to an address outside the config's `AllowedIPs`, or of an IP version it has no
    address for, get a RST or an ICMP error at once. Without that, apps would wait for a

@@ -65,7 +65,11 @@ func (r *Router) AddSpare(country, confText string) (err error) {
 		return fmt.Errorf("no spares for %q", country)
 	}
 	if confText != "" {
-		if _, err := parseConfig(confText, true); err != nil {
+		c, err := parseConfig(confText, true)
+		if err == nil && c.wg != nil {
+			err = c.wg.Usable()
+		}
+		if err != nil {
 			return fmt.Errorf("%s spare: %w", country, err)
 		}
 	}

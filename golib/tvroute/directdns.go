@@ -16,6 +16,7 @@ package tvroute
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"sync"
@@ -143,8 +144,14 @@ func (y dnsTry[T]) run(ctx context.Context, s *dnsServers) error {
 		started++
 		tick.Reset(dnsNextAfter)
 		go func() {
-			v, err := y.ask(ctx, (first+pos)%n)
-			results <- dnsResult[T]{pos, v, err}
+			r := dnsResult[T]{pos: pos}
+			defer func() {
+				if e := recover(); e != nil {
+					r.err = fmt.Errorf("internal error: %v", e)
+				}
+				results <- r // run waits for it
+			}()
+			r.v, r.err = y.ask(ctx, (first+pos)%n)
 		}()
 	}
 	var held *dnsResult[T] // the best answer so far that settles nothing

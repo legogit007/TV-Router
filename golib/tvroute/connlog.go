@@ -83,7 +83,7 @@ const (
 	connTrying int32 = iota
 	connOpen
 	connUnanswered
-	connUnreachable // counted as refused; the app isn't told, so it may yet get through
+	connUnreachable // counted as refused; the app decides whether to go on, so it may yet get through
 	connDone        // nothing more to learn
 )
 

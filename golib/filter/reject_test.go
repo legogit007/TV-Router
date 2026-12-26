@@ -22,7 +22,6 @@ func TestParseQueryRejects(t *testing.T) {
 	edit := func(f func(m []byte) []byte) []byte { return f(append([]byte(nil), good...)) }
 	for name, m := range map[string][]byte{
 		"shorter than a header": good[:11],
-		"longer than 4096":      append(append([]byte(nil), good...), make([]byte, 4096)...),
 		"a response":            edit(func(m []byte) []byte { m[2] |= 0x80; return m }),
 		"opcode not QUERY":      edit(func(m []byte) []byte { m[2] |= 2 << 3; return m }),
 		"no question":           edit(func(m []byte) []byte { m[5] = 0; return m }),
@@ -31,7 +30,6 @@ func TestParseQueryRejects(t *testing.T) {
 		"label past the end":    edit(func(m []byte) []byte { m[12] = 60; return m[:20] }),
 		"no type or class":      good[:len(good)-4],
 		"root name":             append([]byte{0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0}, 0, 1, 0, 1),
-		"not a host name":       query("bad name.example", TypeA),
 		"obsolete label type":   edit(func(m []byte) []byte { m[12] = 0x40; return m }),
 	} {
 		if q, ok := ParseQuery(m); ok {
@@ -105,7 +103,6 @@ func TestParseResponse(t *testing.T) {
 		"two questions":         edit(func(m []byte) []byte { m[5] = 2; return m }),
 		"question cut short":    good[:12+5],
 		"no type or class":      good[:12+13],
-		"not a host name":       response("a b.example", TypeA),
 	} {
 		if _, ok := ParseResponse(m); ok {
 			t.Errorf("%s: accepted", name)

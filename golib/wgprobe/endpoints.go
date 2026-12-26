@@ -35,7 +35,7 @@ func tryAddresses(ctx context.Context, dev wgengine.Device, cfg *wgconf.Config, 
 	for i := 1; ; i++ {
 		dev.AskPeer(peer)
 		for end := time.Now().Add(addressWait); time.Now().Before(end); {
-			if age, _, _ := stats(dev); age >= 0 {
+			if age, _, _ := stats(dev, peer); age >= 0 {
 				return
 			}
 			select {

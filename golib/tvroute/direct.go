@@ -631,7 +631,14 @@ func (d *directNet) onUDP(req *udp.ForwarderRequest) bool {
 		return true
 	}
 	go func() {
-		defer d.release()
+		kept := true
+		defer func() {
+			if kept {
+				d.release()
+			} else {
+				d.flows.Done()
+			}
+		}()
 		// A proxy may never answer. The limit is the dial's, not the flow's.
 		ctx, cancel := context.WithTimeout(d.ctx, directDialWait)
 		out, err := d.opts.dial(ctx, "udp", dst.String())
@@ -643,7 +650,7 @@ func (d *directNet) onUDP(req *udp.ForwarderRequest) bool {
 			return
 		}
 		d.dialed.Add(1)
-		d.relayUDP(in, out, idle)
+		kept = d.relayUDP(in, out, idle)
 	}()
 	return true
 }
@@ -693,15 +700,16 @@ func (d *directNet) makeRoom() bool {
 var udpBufs = sync.Pool{New: func() any { return new([directUDPBuf]byte) }}
 
 // relayUDP passes datagrams both ways until neither way has carried one
-// for idle, or either side fails.
-func (d *directNet) relayUDP(in, out net.Conn, idle time.Duration) {
+// for idle, or either side fails. kept is false if makeRoom gave away the
+// place that reserve took.
+func (d *directNet) relayUDP(in, out net.Conn, idle time.Duration) (kept bool) {
 	if !d.track(in) {
 		_ = out.Close()
-		return
+		return true
 	}
 	defer d.untrack(in)
 	if !d.track(out) {
-		return
+		return true
 	}
 	defer d.untrack(out)
 	f := &udpFlow{in: in, out: out}
@@ -709,14 +717,6 @@ func (d *directNet) relayUDP(in, out net.Conn, idle time.Duration) {
 	d.mu.Lock()
 	d.udp[f] = struct{}{}
 	d.mu.Unlock()
-	defer func() {
-		d.mu.Lock()
-		defer d.mu.Unlock()
-		if _, ok := d.udp[f]; !ok {
-			d.active.Add(1) // makeRoom gave the place away; release takes this one
-		}
-		delete(d.udp, f)
-	}()
 	pump := func(dst, src net.Conn) {
 		defer func() { _ = in.Close(); _ = out.Close() }() // ends the other way too
 		buf, _ := udpBufs.Get().(*[directUDPBuf]byte)
@@ -745,6 +745,11 @@ func (d *directNet) relayUDP(in, out net.Conn, idle time.Duration) {
 	}()
 	pump(out, in)
 	<-done
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	_, kept = d.udp[f]
+	delete(d.udp, f)
+	return kept
 }
 
 // close stops the exit and every connection through it, and waits for them.

@@ -12,6 +12,7 @@ package tvroute
 
 import (
 	"encoding/binary"
+	"hash/maphash"
 	"math/rand/v2"
 	"net/netip"
 	"slices"
@@ -364,12 +365,17 @@ func (t *tunnel) send(b []byte, largest int) bool {
 	}
 	size := t.cfg.MTU
 	if largest > 0 {
-		size = min(size, largest)
+		// largest may be that of IPv4 fragments, and b IPv6 by now.
+		size = min(size, max(largest, leastFrag))
 	}
 	if len(b) <= size {
 		return t.pipe.pushCopy(b)
 	}
-	for _, f := range split(b, size, t.nextID()) {
+	var id uint16
+	if b[0]>>4 == 4 {
+		id = t.nextID(netip.AddrFrom4([4]byte(b[16:20])))
+	}
+	for _, f := range split(b, size, id) {
 		if !t.pipe.push(&f) {
 			return false
 		}
@@ -377,9 +383,27 @@ func (t *tunnel) send(b []byte, largest int) bool {
 	return true
 }
 
-// nextID is an IPv4 ID that this tunnel hasn't used for a while. Packets of
-// several apps have the same address inside the tunnel, so the IDs that
-// Android gave them could be the same too.
-func (t *tunnel) nextID() uint16 {
-	return uint16(t.ids.Add(1)) // #nosec G115 -- goes round
+// nextID is an IPv4 ID for a packet to dst that this tunnel hasn't used there
+// for a while. Packets of several apps have the same address inside the
+// tunnel, so the IDs that Android gave them could be the same too. One counter
+// for all, or the same ones in every tunnel, would let servers find out that the same TV
+// talks to them.
+func (t *tunnel) nextID(dst netip.Addr) uint16 {
+	seed := t.idSeed.Load()
+	if seed == 0 {
+		t.idSeed.CompareAndSwap(0, rand.Uint64()|1) // #nosec G404 -- tells tunnels apart, no secret
+		seed = t.idSeed.Load()
+	}
+	h := maphash.Comparable(idSeed, idKey{seed, dst})
+	return uint16(h>>48) + uint16(t.ids[h%uint64(len(t.ids))].Add(1)) // #nosec G115 -- goes round
 }
+
+// leastFrag has room for the longest header and 8 bytes.
+const leastFrag = 60 + 8
+
+type idKey struct {
+	tunnel uint64
+	dst    netip.Addr
+}
+
+var idSeed = maphash.MakeSeed()

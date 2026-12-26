@@ -27,7 +27,6 @@ const (
 	icmpv6TooBig       = 2
 	icmpv6MinMTU       = wgconf.MinMTUv6 // an ICMPv6 error must not be larger
 	icmpv4Most         = 576             // every host takes this much
-	icmpv4Least        = 552             // the least that Linux goes down to
 	icmpBurst, icmpHz  = 100, 100
 	icmpHead, icmpHop  = 8, 64
 	ipv4Head, ipv6Head = 20, 40
@@ -100,7 +99,7 @@ func icmpSum(b, m []byte) uint16 {
 // wrong or forged, and the app's system knows how to judge it.
 func (r *Router) icmpFromTunnel(t *tunnel, b []byte) {
 	proto, from, to, m, ok := ipHeader(b)
-	if !ok || len(m) < icmpHead || (to != t.addr4 && to != t.addr6) {
+	if !ok || len(m) < icmpHead || (to != t.addr4 && to != t.addr6) || icmpSum(b, m) != 0xffff {
 		return
 	}
 	tooBig := false
@@ -118,19 +117,19 @@ func (r *Router) icmpFromTunnel(t *tunnel, b []byte) {
 	if !ok || src != to || len(l4) < 8 || (proto != protoTCP && proto != protoUDP) {
 		return
 	}
-	f, known := r.quoted(t, proto, remote, l4)
+	f, known := r.quoted(t, proto, remote, l4, tooBig)
 	if f == nil {
 		return
 	}
 	if !tooBig {
 		r.ab.conns.unreachable(f.conn)
 	}
-	if t.cfg == nil || icmpSum(b, m) != 0xffff {
+	if t.cfg == nil {
 		return
 	}
 	mtu := 0
 	if tooBig {
-		if mtu = usableMTU(m, quote); mtu == 0 {
+		if mtu, ok = usableMTU(m, quote); !ok {
 			return
 		}
 	}
@@ -151,18 +150,18 @@ func (r *Router) icmpFromTunnel(t *tunnel, b []byte) {
 			code = icmpPortClosed
 		}
 	}
-	r.tell(t, icmpMessage(from, host, typ, code, mtu, requote(quote, l4, proto, host, known)))
+	r.tell(f, lookupsAfter, icmpMessage(from, host, typ, code, mtu, requote(quote, l4, proto, host, known)))
 }
 
 // quoted finds the flow of a packet that t sent to remote, and the address
 // that the app knows remote by. A question to a DNS server that isn't there
 // ends here, and the next server is asked.
-func (r *Router) quoted(t *tunnel, proto uint8, remote netip.Addr, l4 []byte) (*flow, netip.Addr) {
+func (r *Router) quoted(t *tunnel, proto uint8, remote netip.Addr, l4 []byte, tooBig bool) (*flow, netip.Addr) {
 	key := flowKey{proto, binary.BigEndian.Uint16(l4), remote, binary.BigEndian.Uint16(l4[2:])}
 	one := remote == t.dns4
 	several := t.names != nil && slices.Contains(t.names.addrs, remote)
 	if key.rport == 53 && (one || several) {
-		if several && proto == protoUDP {
+		if several && proto == protoUDP && !tooBig {
 			t.names.unreachable(remote, l4)
 		}
 		redirected := key
@@ -173,6 +172,9 @@ func (r *Router) quoted(t *tunnel, proto uint8, remote netip.Addr, l4 []byte) (*
 		if f != nil && f.t == t && f.dnsRedir {
 			if several && (proto == protoUDP || t.names.addrs[t.names.serverOf(f)] != remote) {
 				return nil, remote
+			}
+			if several && !tooBig && t.names.another(f) {
+				return nil, remote // the app's system repeats its first packet
 			}
 			return f, dnsV4
 		}
@@ -186,23 +188,18 @@ func (r *Router) quoted(t *tunnel, proto uint8, remote netip.Addr, l4 []byte) (*
 	return f, remote
 }
 
-// usableMTU is the packet size that "too big" message m asks for, 0 if it
-// makes no sense: not less than what was sent, or too little for IPv6. Linux
-// takes no less than icmpv4Least for IPv4.
-func usableMTU(m, quote []byte) int {
-	sent := int(binary.BigEndian.Uint16(quote[2:]))
-	mtu := max(int(binary.BigEndian.Uint16(m[6:])), icmpv4Least)
+// usableMTU is the packet size that "too big" message m asks for. Not ok if it
+// makes no sense: not less than what was sent, or too little for IPv6. For
+// IPv4, Linux needs the true value: below its minimum it lets routers split
+// the packets.
+func usableMTU(m, quote []byte) (mtu int, ok bool) {
 	if quote[0]>>4 == 6 {
-		sent = ipv6Head + int(binary.BigEndian.Uint16(quote[4:]))
+		sent := ipv6Head + int(binary.BigEndian.Uint16(quote[4:]))
 		mtu = int(min(binary.BigEndian.Uint32(m[4:]), maxIPData))
-		if mtu < icmpv6MinMTU {
-			return 0
-		}
+		return mtu, mtu >= icmpv6MinMTU && mtu < sent
 	}
-	if mtu >= sent {
-		return 0
-	}
-	return mtu
+	mtu = int(binary.BigEndian.Uint16(m[6:]))
+	return mtu, mtu < int(binary.BigEndian.Uint16(quote[2:]))
 }
 
 // requote gives a quoted packet the addresses it had when the app sent it. l4
@@ -235,18 +232,33 @@ func requote(quote, l4 []byte, proto uint8, src, dst netip.Addr) []byte {
 	}
 	out := make([]byte, ipv4Head, ipv4Head+len(l4))
 	out[0], out[8], out[9] = 4<<4|5, quote[7], proto
-	binary.BigEndian.PutUint16(out[2:], binary.BigEndian.Uint16(quote[4:])+ipv4Head)
+	extra := len(quote) - len(l4) - ipv6Head                                                            // a Fragment header
+	binary.BigEndian.PutUint16(out[2:], uint16(int(binary.BigEndian.Uint16(quote[4:]))-extra+ipv4Head)) // #nosec G115 -- a quoted length
 	binary.BigEndian.PutUint16(out[6:], dontFrag4)
 	copy(out[12:], is)
 	ipv4HeaderChecksum(out)
 	return append(out, l4...)
 }
 
-// tell sends an ICMP error to an app of t, if there haven't been too many.
-func (r *Router) tell(t *tunnel, b []byte) {
-	if b != nil && t.icmp.take(time.Now()) {
-		r.writeHost(b)
+// tell sends an ICMP error to the app of flow f, unless b is nil or the app has
+// had enough of them. Most errors end the app's socket, and the port may be
+// another app's next, so the owner of the next lookups packets is looked up. For
+// what TV Router refuses itself, 1 is enough: nothing goes out.
+func (r *Router) tell(f *flow, lookups int32, b []byte) {
+	if b == nil || !f.st.icmp.take(time.Now()) {
+		return
 	}
+	if !isTooBig(b) {
+		f.mayEnd(lookups)
+	}
+	r.writeHost(b)
+}
+
+func isTooBig(b []byte) bool {
+	if b[0]>>4 == 6 {
+		return b[ipv6Head] == icmpv6TooBig
+	}
+	return b[ipv4Head+1] == icmpTooBig
 }
 
 // bucket allows icmpBurst at once and icmpHz a second. The zero value is full.

@@ -18,7 +18,8 @@ const (
 // Question is the single question of a DNS query.
 type Question struct {
 	ID    uint16
-	Name  string // normalized
+	Name  string // normalized, for the lists (filterName)
+	Raw   string // the whole name, in lower case
 	Type  uint16
 	Class uint16
 	RD    bool
@@ -34,7 +35,7 @@ func ParseQuery(m []byte) (q Question, ok bool) {
 			ok = false
 		}
 	}()
-	if len(m) < 12 || len(m) > 4096 {
+	if len(m) < 12 {
 		return q, false
 	}
 	flags := binary.BigEndian.Uint16(m[2:4])
@@ -56,16 +57,43 @@ func ParseQuery(m []byte) (q Question, ok bool) {
 	if !ok || off+4 > len(m) {
 		return q, false
 	}
-	n, ok := Normalize(name)
+	n, ok := filterName(name)
 	if !ok {
 		return q, false
 	}
 	q = Question{
-		ID: binary.BigEndian.Uint16(m[0:2]), Name: n,
+		ID: binary.BigEndian.Uint16(m[0:2]), Name: n, Raw: lowerASCII(name),
 		Type: binary.BigEndian.Uint16(m[off:]), Class: binary.BigEndian.Uint16(m[off+2:]),
 		RD: flags&0x0100 != 0, End: off + 4,
 	}
 	return q, true
+}
+
+// filterName is Normalize for a name in a DNS message. One with characters
+// that no list has is judged by the part after them: a list that has
+// "ads.example" means every name under it.
+func filterName(s string) (string, bool) {
+	for {
+		if n, ok := Normalize(s); ok {
+			return n, true
+		}
+		_, rest, ok := strings.Cut(s, ".")
+		if !ok {
+			return "", false
+		}
+		s = rest
+	}
+}
+
+// lowerASCII leaves all other bytes as they are, as DNS does.
+func lowerASCII(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + 32
+		}
+	}
+	return string(b)
 }
 
 // readName reads a possibly compressed name (RFC 1035 4.1.4). It returns
@@ -224,10 +252,22 @@ func ednsOf(m []byte, off int) (found bool, dnssec uint32) {
 	return false, 0
 }
 
-// SeveralQuestions reports whether m is a query with more than one question.
-// No resolver sends that, and a filter that reads one would miss the others.
-func SeveralQuestions(m []byte) bool {
-	return len(m) >= 12 && binary.BigEndian.Uint16(m[2:])&0xf800 == 0 && binary.BigEndian.Uint16(m[4:]) > 1
+// Malformed reports whether m is a query that ParseQuery can't read but some
+// resolver may: with more than one question, or with a name that points
+// elsewhere. No system sends these, and they would pass the filter unread.
+func Malformed(m []byte) bool {
+	if len(m) < 12 || binary.BigEndian.Uint16(m[2:])&0xf800 != 0 {
+		return false
+	}
+	if n := binary.BigEndian.Uint16(m[4:]); n != 1 {
+		return n > 1
+	}
+	for o := 12; o < len(m) && m[o] != 0; o += 1 + int(m[o]) {
+		if m[o]&0xc0 != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // FormatError answers query m with "format error" and nothing else.
@@ -264,11 +304,11 @@ func ParseResponse(m []byte) (r Response, ok bool) {
 	if !ok || off+4 > len(m) {
 		return r, false
 	}
-	n, ok := Normalize(name)
+	n, ok := filterName(name)
 	if !ok {
 		return r, false
 	}
-	r.Q = Question{ID: binary.BigEndian.Uint16(m[0:2]), Name: n,
+	r.Q = Question{ID: binary.BigEndian.Uint16(m[0:2]), Name: n, Raw: lowerASCII(name),
 		Type: binary.BigEndian.Uint16(m[off:]), Class: binary.BigEndian.Uint16(m[off+2:]), End: off + 4}
 	off += 4
 	an := min(int(binary.BigEndian.Uint16(m[6:8])), 256)
@@ -291,7 +331,7 @@ func ParseResponse(m []byte) (r Response, ok bool) {
 		switch typ {
 		case TypeCNAME:
 			if t, _, ok := readName(m, rd); ok {
-				if t, ok := Normalize(t); ok {
+				if t, ok := filterName(t); ok {
 					r.CNAMEs = append(r.CNAMEs, t)
 				}
 			}

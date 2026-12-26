@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"net/netip"
 	"slices"
@@ -43,23 +44,31 @@ type tunnelDNS struct {
 	end context.CancelFunc
 
 	mu      sync.Mutex
-	wg      sync.WaitGroup // added to under mu, while ctx is alive
-	asked   map[dnsAsked]*dnsWaiter
-	lookups map[dnsLookup]*context.CancelFunc
-	checks  uint16 // counts the ports of checks
+	wg      sync.WaitGroup           // added to under mu, while ctx is alive
+	asked   map[dnsPort][]*dnsWaiter // questions sent to servers
+	lookups map[dnsLookup]*appLookup // those of apps
+	checks  uint16                   // counts the ports of checks
 }
 
-// dnsLookup tells an app's lookups apart, dnsAsked the questions sent for them.
-type dnsLookup struct{ port, id uint16 }
+type dnsPort struct{ port, id uint16 }
 
-type dnsAsked struct {
-	dnsLookup
-	server netip.Addr
+type dnsLookup struct {
+	port, id uint16
+	question string
+}
+
+type appLookup struct {
+	f     *flow
+	began time.Time
+	ctx   context.Context
+	end   context.CancelFunc
 }
 
 type dnsWaiter struct {
-	q      []byte
-	answer chan []byte // room for one; nil if the server can't be reached
+	server   int
+	q        []byte
+	question string
+	answer   chan []byte // room for one; nil if the server can't be reached
 }
 
 // setDNS has t's apps use these servers, in this order. t isn't in use yet.
@@ -73,7 +82,7 @@ func (r *Router) setDNS(t *tunnel, servers []netip.Addr) {
 		ctx, end := context.WithCancel(context.Background())
 		t.names = &tunnelDNS{
 			dnsServers: newDNSServers(servers), r: r, t: t, ctx: ctx, end: end,
-			asked: map[dnsAsked]*dnsWaiter{}, lookups: map[dnsLookup]*context.CancelFunc{},
+			asked: map[dnsPort][]*dnsWaiter{}, lookups: map[dnsLookup]*appLookup{},
 		}
 	}
 }
@@ -112,43 +121,73 @@ func (d *tunnelDNS) start(f func()) bool {
 	if d.ctx.Err() != nil {
 		return false
 	}
-	d.wg.Go(f)
+	d.wg.Go(func() {
+		defer func() { // as for any packet from a tunnel (fromTunnel)
+			if e := recover(); e != nil {
+				d.r.pktPanics.Add(1)
+				d.r.logf("[%s] internal error in a DNS lookup: %v", d.t.country, e)
+			}
+		}()
+		f()
+	})
 	return true
 }
 
-// lookUp finds the answer to the question q that flow f sent. A question
-// asked before with the same port and ID is started over.
+// lookUp finds the answer to the question q that flow f sent. If the app is
+// repeating itself, the servers asked so far are asked again, and the search
+// goes on.
 func (d *tunnelDNS) lookUp(f *flow, port uint16, q []byte) bool {
-	ctx, cancel := context.WithTimeout(d.ctx, tunnelDNSWait)
-	key, own := dnsLookup{port, binary.BigEndian.Uint16(q)}, &cancel
+	key := dnsLookup{port, binary.BigEndian.Uint16(q), questionOf(q)}
 	d.mu.Lock()
 	if old := d.lookups[key]; old != nil {
-		(*old)()
+		if old.f == f && old.ctx.Err() == nil {
+			var again []dnsWaiter
+			for _, w := range d.asked[dnsPort{port, key.id}] {
+				if w.question == key.question {
+					again = append(again, *w)
+				}
+			}
+			d.mu.Unlock()
+			for _, w := range again {
+				d.send(w.server, port, w.q)
+			}
+			return true
+		}
+		old.end() // another app's by now
 	} else if len(d.lookups) >= tunnelLookups {
-		d.mu.Unlock()
-		cancel()
-		return false
+		d.endOne()
 	}
+	ctx, cancel := context.WithTimeout(d.ctx, tunnelDNSWait)
+	own := &appLookup{f: f, began: time.Now(), ctx: ctx, end: cancel}
 	d.lookups[key] = own
 	d.mu.Unlock()
-	done := func() {
-		cancel()
+	settled := func() { // before the app hears of it: it may ask the same again at once
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		if d.lookups[key] == own {
 			delete(d.lookups, key)
 		}
 	}
+	done := func() {
+		cancel()
+		settled()
+	}
 	q, began := slices.Clone(q), time.Now()
 	ok := d.start(func() {
 		defer done()
-		_ = dnsTry[[]byte]{
+		err := dnsTry[[]byte]{
 			ask:    func(ctx context.Context, i int) ([]byte, error) { return d.ask(ctx, i, port, q) },
 			worth:  worthOf,
-			give:   func(a []byte) { d.give(ctx, f, port, a) },
+			give:   func(a []byte) { settled(); d.give(ctx, f, port, a) },
 			drop:   func([]byte) {},
 			silent: func(first, other int) { d.suspect(first, other, q, began) },
-		}.run(ctx, d.dnsServers) // no answer: the app asks again
+		}.run(ctx, d.dnsServers)
+		settled()
+		if errors.Is(err, errNoServer) && d.current(ctx, f, port) {
+			if p, ok := parse(buildUDP(hostV4, dnsV4, port, 53, q)); ok {
+				d.r.tell(f, lookupsAfter, portClosed(p))
+			}
+		} // otherwise no answer: the app asks again
 	})
 	if !ok {
 		done()
@@ -156,12 +195,39 @@ func (d *tunnelDNS) lookUp(f *flow, port uint16, q []byte) bool {
 	return ok
 }
 
+// endOne ends the oldest lookup of the app that has the most, so that no app
+// can keep the others from asking. Caller holds d.mu.
+func (d *tunnelDNS) endOne() {
+	count, most := map[int]int{}, 0
+	for _, l := range d.lookups {
+		count[l.f.uid]++
+		most = max(most, count[l.f.uid])
+	}
+	var oldest dnsLookup
+	var found *appLookup
+	for k, l := range d.lookups {
+		if count[l.f.uid] == most && (found == nil || l.began.Before(found.began)) {
+			oldest, found = k, l
+		}
+	}
+	if found != nil {
+		found.end()
+		delete(d.lookups, oldest)
+	}
+}
+
+// questionOf tells the questions of one app apart, if they have the same port
+// and ID.
+func questionOf(q []byte) string {
+	if p, ok := filter.ParseQuery(q); ok {
+		return fmt.Sprint(p.Raw, " ", p.Type, " ", p.Class)
+	}
+	return string(q)
+}
+
 // give hands an answer to the app, unless it has asked anew meanwhile.
 func (d *tunnelDNS) give(ctx context.Context, f *flow, port uint16, a []byte) {
-	d.r.mu.Lock()
-	same := d.r.flows[flowKey{protoUDP, port, dnsV4, 53}] == f // not another app's by now
-	d.r.mu.Unlock()
-	if ctx.Err() != nil || !same {
+	if !d.current(ctx, f, port) {
 		return
 	}
 	if p, ok := parse(buildUDP(dnsV4, hostV4, 53, port, a)); ok {
@@ -169,32 +235,32 @@ func (d *tunnelDNS) give(ctx context.Context, f *flow, port uint16, a []byte) {
 	}
 }
 
+// current: the app still waits, and the port isn't another app's by now.
+func (d *tunnelDNS) current(ctx context.Context, f *flow, port uint16) bool {
+	d.r.mu.Lock()
+	defer d.r.mu.Unlock()
+	return ctx.Err() == nil && d.r.flows[flowKey{protoUDP, port, dnsV4, 53}] == f
+}
+
 // ask sends q to server i from port and waits for the answer until ctx ends.
 func (d *tunnelDNS) ask(ctx context.Context, i int, port uint16, q []byte) ([]byte, error) {
-	key := dnsAsked{dnsLookup{port, binary.BigEndian.Uint16(q)}, d.addrs[i]}
-	w := &dnsWaiter{q, make(chan []byte, 1)}
+	key := dnsPort{port, binary.BigEndian.Uint16(q)}
+	w := &dnsWaiter{i, q, questionOf(q), make(chan []byte, 1)}
 	d.mu.Lock()
-	d.asked[key] = w
+	d.asked[key] = append(d.asked[key], w)
 	d.mu.Unlock()
 	defer func() {
 		d.mu.Lock()
 		defer d.mu.Unlock()
-		if d.asked[key] == w {
-			delete(d.asked, key)
-		}
+		d.forget(key, func(o *dnsWaiter) bool { return o == w })
 	}()
-	b := buildUDP(d.source(i), d.addrs[i], port, 53, q)
-	if b[0]>>4 == 4 {
-		binary.BigEndian.PutUint16(b[4:], d.t.nextID())
-		ipv4HeaderChecksum(b[:ipv4Head])
-	}
-	if !d.t.send(b, 0) {
+	if !d.send(i, port, q) {
 		return nil, errors.New("the tunnel is full")
 	}
 	select {
 	case a := <-w.answer:
 		if a == nil {
-			return nil, errors.New("the server isn't there")
+			return nil, errNoServer
 		}
 		d.answered(i, q, a)
 		return a, nil
@@ -202,6 +268,33 @@ func (d *tunnelDNS) ask(ctx context.Context, i int, port uint16, q []byte) ([]by
 		return nil, ctx.Err()
 	}
 }
+
+// forget takes the questions that match out of d.asked. Caller holds d.mu.
+func (d *tunnelDNS) forget(key dnsPort, match func(*dnsWaiter) bool) (gone []*dnsWaiter) {
+	var left []*dnsWaiter
+	for _, w := range d.asked[key] {
+		if match(w) {
+			gone = append(gone, w)
+		} else {
+			left = append(left, w)
+		}
+	}
+	if d.asked[key] = left; left == nil {
+		delete(d.asked, key)
+	}
+	return gone
+}
+
+func (d *tunnelDNS) send(i int, port uint16, q []byte) bool {
+	b := buildUDP(d.source(i), d.addrs[i], port, 53, q)
+	if b[0]>>4 == 4 {
+		binary.BigEndian.PutUint16(b[4:], d.t.nextID(d.addrs[i]))
+		ipv4HeaderChecksum(b[:ipv4Head])
+	}
+	return d.t.send(b, 0)
+}
+
+var errNoServer = errors.New("the server isn't there")
 
 func (d *tunnelDNS) source(i int) netip.Addr {
 	if d.addrs[i].Is4() {
@@ -216,16 +309,17 @@ func (d *tunnelDNS) takes(p pkt) bool {
 	if p.proto != protoUDP || len(a) < dnsHeader {
 		return false
 	}
-	key := dnsAsked{dnsLookup{p.dport, binary.BigEndian.Uint16(a)}, p.src}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	w := d.asked[key]
-	if w == nil || !sameQuestion(w.q, a) {
-		return false
+	found := false
+	for _, w := range d.forget(dnsPort{p.dport, binary.BigEndian.Uint16(a)}, func(w *dnsWaiter) bool {
+		first := !found && d.addrs[w.server] == p.src && sameQuestion(w.q, a)
+		found = found || first
+		return first
+	}) {
+		w.answer <- slices.Clone(a)
 	}
-	delete(d.asked, key)
-	w.answer <- slices.Clone(a)
-	return true
+	return found
 }
 
 // unreachable ends the questions that an ICMP error is about. datagram is what
@@ -234,9 +328,11 @@ func (d *tunnelDNS) unreachable(server netip.Addr, datagram []byte) {
 	port := binary.BigEndian.Uint16(datagram)
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	for k, w := range d.asked {
-		if k.server == server && k.port == port && (len(datagram) < 10 || k.id == binary.BigEndian.Uint16(datagram[8:])) {
-			delete(d.asked, k)
+	for k := range d.asked {
+		if k.port != port || len(datagram) >= 10 && k.id != binary.BigEndian.Uint16(datagram[8:]) {
+			continue // many errors quote no more than the ports
+		}
+		for _, w := range d.forget(k, func(w *dnsWaiter) bool { return d.addrs[w.server] == server }) {
 			w.answer <- nil
 		}
 	}
@@ -249,7 +345,7 @@ func sameQuestion(q, a []byte) bool {
 		return true
 	}
 	r, ok := filter.ParseResponse(a)
-	return !ok || r.Q.Name == asked.Name && r.Q.Type == asked.Type
+	return !ok || r.Q.Raw == asked.Raw && r.Q.Type == asked.Type
 }
 
 // suspect: other works, and first has said nothing since began.
@@ -305,6 +401,12 @@ func (d *tunnelDNS) serverOf(f *flow) int {
 	return int(f.dnsFirst.Load()+max(f.dnsTries.Load(), 1)-1) % len(d.addrs)
 }
 
+// another: TCP connection f isn't open yet, and there is a server it hasn't tried.
+func (d *tunnelDNS) another(f *flow) bool {
+	tries := int(f.dnsTries.Load()) // 0 if it began before this tunnel did
+	return f.tcp.Load() == tcpNew && tries > 0 && tries < len(d.addrs)
+}
+
 // in is packet p, which a DNS server sent to flow f, as the app must see it.
 // Not ok if it is from a server that was given up, or if the app is better
 // off trying the next one.
@@ -316,7 +418,7 @@ func (d *tunnelDNS) in(p pkt, f *flow) (pkt, bool) {
 			return p, false
 		}
 		if f.tcp.Load() == tcpNew {
-			if p.b[p.l4+13]&tcpRST != 0 && tries < len(d.addrs) {
+			if p.b[p.l4+13]&tcpRST != 0 && d.another(f) {
 				return p, false // the app's system repeats its first packet
 			}
 			if first := int(f.dnsFirst.Load()); i != first {
