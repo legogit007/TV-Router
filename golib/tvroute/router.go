@@ -26,7 +26,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -102,6 +104,8 @@ type tunnel struct {
 	// noAddr: a server's name couldn't be looked up yet (spares.go).
 	noAddr atomic.Bool
 	stalls stallCounts // stallwatch.go
+	frags  fragTable   // packets coming through it in fragments (fragments.go)
+	ids    atomic.Uint32
 }
 
 // close shuts the exit down. Closing a WireGuard device closes its pipe.
@@ -261,7 +265,7 @@ type Router struct {
 	endLife       context.CancelFunc
 	wg            sync.WaitGroup
 	unrout        atomic.Int64 // packets dropped: owner unknown or unmapped
-	unsupp        atomic.Int64 // packets dropped: not TCP/UDP, fragment, or family the tunnel lacks
+	unsupp        atomic.Int64 // packets dropped: not TCP/UDP, a bad fragment, or family the tunnel lacks
 	dotRst        atomic.Int64 // encrypted-DNS (TCP 853) attempts to the VPN DNS address, refused
 	flowFull      atomic.Int64 // packets dropped because the flow table was full
 	v6Refused     atomic.Int64 // IPv6 packets refused (RST / ICMPv6): the app's tunnel has no IPv6
@@ -278,8 +282,9 @@ type Router struct {
 	// apps mapped to a country) are added, so its size is bounded by the
 	// number of routed apps. Guarded by mu; the counters themselves are atomic.
 	apps  map[int]*appStats
-	ab    *adblock // ad and tracker blocking (adblock.go)
-	exits exitLog  // exit-IP checks (exitlog.go)
+	ab    *adblock  // ad and tracker blocking (adblock.go)
+	exits exitLog   // exit-IP checks (exitlog.go)
+	frags fragTable // packets from apps in fragments (fragments.go)
 }
 
 // NewRouter creates an empty router. log may be nil; owner is required.
@@ -734,6 +739,16 @@ func (r *Router) fromAppsSafe(b []byte) {
 
 // fromApps handles one packet an app sent into the VPN.
 func (r *Router) fromApps(b []byte) {
+	largest := 0 // the app's own largest fragment, if it sent any
+	if f, is, ok := readFrag(b); is {
+		if !ok {
+			r.unsupp.Add(1)
+			return
+		}
+		if b, largest = r.frags.add(f, time.Now()); b == nil {
+			return
+		}
+	}
 	p, ok := parse(b)
 	if !ok {
 		r.unsupp.Add(1)
@@ -943,12 +958,15 @@ func (r *Router) fromApps(b []byte) {
 		r.unsupp.Add(1)
 		return
 	}
+	if !p.v6 && binary.BigEndian.Uint16(b[6:])&dontFrag4 == 0 {
+		binary.BigEndian.PutUint16(b[4:], t.nextID()) // before setSrc, which makes the checksum
+	}
 	p.setSrc(src)
 	f.noteTCP(p, false)
 	if p.proto == protoTCP && p.b[p.l4+13]&(tcpFIN|tcpRST) != 0 {
 		r.ab.conns.closed(f.conn) // before the server can answer it
 	}
-	if !t.pipe.pushCopy(b) {
+	if !t.send(b, largest) {
 		t.dropped.Add(1)
 		return
 	}
@@ -988,6 +1006,9 @@ func ownerMayHaveChanged(f *flow, p pkt, now int64) bool {
 func (r *Router) fromTunnel(t *tunnel, b []byte) {
 	defer func() { _ = recover() }()
 	t.stalls.heard.Add(1)
+	if b = t.joinFromTunnel(b); b == nil {
+		return
+	}
 	p, ok := parse(b)
 	if !ok {
 		r.noteUnreachable(t, b)
@@ -1138,7 +1159,12 @@ func (r *Router) gcFlows(stop <-chan struct{}) {
 					delete(r.neg, k)
 				}
 			}
+			tuns := slices.Collect(maps.Values(r.tuns))
 			r.mu.Unlock()
+			r.frags.expire(now)
+			for _, t := range tuns {
+				t.frags.expire(now)
+			}
 		}
 	}
 }

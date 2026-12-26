@@ -7,6 +7,14 @@ how things work.
 
 ## [Unreleased]
 
+### Fixed
+- Packets that arrive in pieces (IP fragments) now get through. Before, only the
+  first piece did, so apps that send or receive large UDP packets lost them, and
+  names with very long DNS answers didn't resolve.
+
+### Security
+- A DNS lookup sent in pieces can no longer pass the ad and tracker filter.
+
 ## [0.25.0] - 2026-12-26
 
 ### Added

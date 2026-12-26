@@ -106,7 +106,7 @@ TV Router has two halves:
 
 Inside `tvroute`:
 
-- **Routing core**: `router.go`, `packet.go`, `pipetun.go`, `ipv6.go`.
+- **Routing core**: `router.go`, `packet.go`, `fragments.go`, `pipetun.go`, `ipv6.go`.
 - **Filtering**: `adblock.go` for the DNS, TLS SNI and QUIC SNI hooks, and
   `direct.go` for the direct exit.
 - **Proxy countries**: `proxy.go`, on the same stack as the direct exit.
@@ -140,7 +140,9 @@ Inside `tvroute`:
    apps that have a country, plus apps without one that the user set to a
    blocking level. TV Router itself is never on the list, so its own WireGuard
    UDP and its connections to proxies use the normal network and need no `protect()`.
-2. A packet from an allowed app arrives on the TUN. For a new TCP or UDP flow
+2. A packet from an allowed app arrives on the TUN. One in fragments is put
+   together first (`fragments.go`), so that its owner is known and the filter reads
+   all of it, and split again on its way out. For a new TCP or UDP flow
    the router asks Android which app owns it (`getConnectionOwnerUid`), then
    looks up that UID's country. The answer is cached in the flow table. An open
    TCP connection stays there for 2 hours 4 minutes without traffic (RFC 5382),

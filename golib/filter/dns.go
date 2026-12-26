@@ -272,3 +272,16 @@ func svcbHasECH(rd []byte) bool {
 	}
 	return false
 }
+
+// CutShort makes a "truncated" answer without records of m, the beginning of
+// an answer to one question: whoever asked asks again over TCP.
+func CutShort(m []byte) ([]byte, bool) {
+	r, ok := ParseResponse(m)
+	if !ok {
+		return nil, false
+	}
+	out := append([]byte(nil), m[:r.Q.End]...)
+	out[2] |= 0x02 // TC
+	clear(out[6:12])
+	return out, true
+}
