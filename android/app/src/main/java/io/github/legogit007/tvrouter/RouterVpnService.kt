@@ -758,9 +758,10 @@ class RouterVpnService : VpnService() {
             establish(builder)
         } catch (e: Exception) {
             log("establish() failed: ${e.message}")
-            null
+            if (!running) notice(getString(R.string.notice_start_failed))
+            return Outcome.FAILED
         }
-        if (pfd == null) {
+        if (pfd == null) { // the VPN isn't allowed; anything else throws
             log("VPN not established: open the app and allow the VPN request.")
             if (!running) notice(getString(R.string.notice_vpn_not_allowed))
             return Outcome.FAILED

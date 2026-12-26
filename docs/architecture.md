@@ -106,7 +106,8 @@ TV Router has two halves:
 
 Inside `tvroute`:
 
-- **Routing core**: `router.go`, `packet.go`, `fragments.go`, `pipetun.go`, `ipv6.go`.
+- **Routing core**: `router.go`, `packet.go`, `fragments.go`, `mtu.go`,
+  `icmp.go`, `pipetun.go`, `ipv6.go`.
 - **Filtering**: `adblock.go` for the DNS, TLS SNI and QUIC SNI hooks, and
   `direct.go` for the direct exit.
 - **Proxy countries**: `proxy.go`, on the same stack as the direct exit.
@@ -168,7 +169,11 @@ Inside `tvroute`:
    fails leaves nothing that could go out directly. UDP DNS becomes DNS over
    TCP. While the proxy isn't known to carry UDP, other UDP is answered with
    ICMP port unreachable, so apps change to TCP at once.
-8. If an app's country config has no IPv6, or is a proxy, AAAA lookups get NODATA, and IPv6
+8. The VPN interface's MTU is the smallest of all countries, but at least 1280, which
+   IPv6 needs. For a tunnel with less, the router lowers the segment size TCP
+   connections agree on, and tells an app that sends too large a packet its limit
+   (`mtu.go`).
+9. If an app's country config has no IPv6, or is a proxy, AAAA lookups get NODATA, and IPv6
    packets get a RST or ICMPv6 at once. Without that, apps would wait for a
    timeout before falling back to IPv4.
 

@@ -23,7 +23,7 @@ names are case-insensitive; `#` starts a comment.
 | `[Interface]` | `PrivateKey` | **Required.** 32-byte key in base64. |
 | `[Interface]` | `Address` | **Required.** One or more IPv4 or IPv6 addresses, with or without a prefix length, comma-separated. |
 | `[Interface]` | `DNS` | Optional. IP addresses are used; names (search domains) are ignored. |
-| `[Interface]` | `MTU` | Optional, 576 to 65535. Default 1420 (1500 minus WireGuard's 80 bytes), or less with [AmneziaWG's `S4`](#amneziawg-settings). |
+| `[Interface]` | `MTU` | Optional, 576 to 65535. Below 1280 the country has no IPv6, which needs that much. Default 1420 (1500 minus WireGuard's 80 bytes), or less with [AmneziaWG's `S4`](#amneziawg-settings). |
 | `[Peer]` | `PublicKey` | **Required.** 32-byte key in base64. |
 | `[Peer]` | `Endpoint` | **Required.** `host:port`; a host name is looked up on the normal network. |
 | `[Peer]` | `PresharedKey` | Optional. 32-byte key in base64. |

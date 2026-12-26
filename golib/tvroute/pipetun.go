@@ -33,8 +33,8 @@ func newPipeTUN(mtu int, deliver func([]byte)) *pipeTUN {
 	return t
 }
 
-// pktBufSize holds any packet an app sends: the VPN interface's MTU is the
-// smallest tunnel MTU (Router.MTU), at most 1500. Larger packets (the direct
+// pktBufSize holds any packet an app sends: the VPN interface's MTU
+// (Router.MTU) is at most 1500. Larger packets (the direct
 // exit's stack can carry up to directMTU) get a buffer of their own.
 const pktBufSize = 2048
 

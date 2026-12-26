@@ -11,6 +11,11 @@ how things work.
 - Packets that arrive in pieces (IP fragments) now get through. Before, only the
   first piece did, so apps that send or receive large UDP packets lost them, and
   names with very long DNS answers didn't resolve.
+- Routing starts with a WireGuard config whose `MTU` is below 1280. Android
+  refused the VPN before. Such a country has no IPv6, which needs 1280, and its
+  apps use IPv4.
+- "Android didn't allow the VPN" is shown only when the VPN isn't allowed. Any
+  other failure to start says that routing couldn't start.
 
 ### Security
 - A DNS lookup sent in pieces can no longer pass the ad and tracker filter.

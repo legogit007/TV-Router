@@ -106,6 +106,7 @@ type tunnel struct {
 	stalls stallCounts // stallwatch.go
 	frags  fragTable   // packets coming through it in fragments (fragments.go)
 	ids    atomic.Uint32
+	icmp   bucket // ICMP errors to its apps (icmp.go)
 }
 
 // close shuts the exit down. Closing a WireGuard device closes its pipe.
@@ -429,6 +430,10 @@ func (r *Router) newWGTunnel(country string, cfg *wgconf.Config, resolve resolve
 		if a.Is4() && !t.addr4.IsValid() {
 			t.addr4 = a
 		} else if a.Is6() && !t.addr6.IsValid() {
+			if cfg.MTU < icmpv6MinMTU {
+				r.logf("[%s] no IPv6: it needs an MTU of 1280, this config has %d", country, cfg.MTU)
+				continue
+			}
 			t.addr6 = a
 		}
 	}
@@ -564,9 +569,9 @@ func (r *Router) removeTunnel(name string) bool {
 	return true
 }
 
-// MTU is the smallest tunnel MTU; use it for VpnService.Builder.setMtu so
-// packets never exceed what every tunnel can carry. Spare configs count too,
-// so a switch to one never needs a new VPN interface. The direct exit and
+// MTU is the smallest tunnel MTU, but at least 1280 (mtu.go); use it for
+// VpnService.Builder.setMtu. Spare configs count too, so a switch to one
+// never needs a new VPN interface. The direct exit and
 // proxies take any size (directMTU), so they don't count.
 func (r *Router) MTU() int {
 	r.mu.Lock()
@@ -590,7 +595,7 @@ func (r *Router) MTU() int {
 	if m == 0 {
 		m = wgconf.DefaultMTU
 	}
-	return m
+	return max(m, icmpv6MinMTU)
 }
 
 // Start starts routing on the VpnService TUN file descriptor. It works on a
@@ -895,8 +900,10 @@ func (r *Router) fromApps(b []byte) {
 		// instead of after a connect timeout. Never leaks: nothing is sent.
 		r.unsupp.Add(1)
 		r.v6Refused.Add(1)
-		if reply := refuseV6(p); reply != nil {
+		if reply := refuseV6(p); p.proto == protoTCP && reply != nil {
 			r.writeHost(reply)
+		} else {
+			r.tell(t, reply)
 		}
 		return
 	}
@@ -907,8 +914,14 @@ func (r *Router) fromApps(b []byte) {
 	}
 	if t.proxy != nil && p.proto == protoUDP && !f.dns && !t.proxy.UDP() {
 		r.udpRefused.Add(1)
-		r.writeHost(icmp4PortUnreachable(p))
+		r.tell(t, icmpError(p, icmpUnreachable, icmpPortClosed, 0))
 		return
+	}
+	if largest == 0 {
+		if refusal, ok := t.fits(p); !ok {
+			r.tell(t, refusal)
+			return
+		}
 	}
 	// Ad blocking runs before the DNS redirect, so local answers and RSTs
 	// come from the address the app wrote to.
@@ -962,6 +975,9 @@ func (r *Router) fromApps(b []byte) {
 		binary.BigEndian.PutUint16(b[4:], t.nextID()) // before setSrc, which makes the checksum
 	}
 	p.setSrc(src)
+	if t.cfg != nil {
+		clampMSS(p, t.cfg.MTU)
+	}
 	f.noteTCP(p, false)
 	if p.proto == protoTCP && p.b[p.l4+13]&(tcpFIN|tcpRST) != 0 {
 		r.ab.conns.closed(f.conn) // before the server can answer it
@@ -1056,6 +1072,9 @@ func (r *Router) fromTunnel(t *tunnel, b []byte) {
 		p.setSrc(remote)
 	}
 	p.setDst(host)
+	if t.cfg != nil {
+		clampMSS(p, t.cfg.MTU)
+	}
 	if f.dns && p.proto == protoUDP {
 		rep, drop := r.ab.onDNSAnswer(b, f.uid)
 		if drop {
