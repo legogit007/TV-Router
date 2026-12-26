@@ -7,6 +7,8 @@ how things work.
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-26
+
 ### Added
 - Select a country under *Countries* to see its configs, make a spare the main
   one, remove a config, or remove the country. Removing asks first, and names the
@@ -431,7 +433,8 @@ The first versions were a prototype: a Go router bound to Android with
 gomobile, one VPN carrying only chosen apps, one WireGuard tunnel per country,
 and the leak rule (an app whose country can't connect gets no network).
 
-[Unreleased]: https://github.com/legogit007/tv-router/compare/v0.24.0...HEAD
+[Unreleased]: https://github.com/legogit007/tv-router/compare/v0.25.0...HEAD
+[0.25.0]: https://github.com/legogit007/tv-router/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/legogit007/tv-router/compare/v0.23.1...v0.24.0
 [0.23.1]: https://github.com/legogit007/tv-router/compare/v0.23.0...v0.23.1
 [0.23.0]: https://github.com/legogit007/tv-router/compare/v0.22.0...v0.23.0
