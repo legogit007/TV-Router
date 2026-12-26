@@ -40,6 +40,8 @@ class RefusedChangeTest {
     @Volatile private var failing = false
 
     @Volatile private var broken = false
+
+    @Volatile private var throwing = false
     private lateinit var screen: ActivityScenario<MainActivity>
 
     @Before fun routeTheTestApp() {
@@ -55,6 +57,8 @@ class RefusedChangeTest {
             tries.incrementAndGet()
             when {
                 failing -> null
+
+                throwing -> error("Cannot set address")
 
                 // The router can't take it.
                 broken -> ParcelFileDescriptor.open(File("/dev/null"), ParcelFileDescriptor.MODE_READ_WRITE)
@@ -148,6 +152,15 @@ class RefusedChangeTest {
         failing = false
         waitFor("the other app is in the VPN", RETRY_MS) { inVpn(uidOf(other)) }
         waitFor("the failure is off the screen") { screenText().let { it.isNotEmpty() && failure !in it } }
+    }
+
+    /** The VPN is allowed here, so asking the user to allow it would lead nowhere. */
+    @Test fun aStartThatFailsDoesNotBlameThePermission() {
+        throwing = true
+        screen = ActivityScenario.launch(MainActivity::class.java)
+        send(RouterVpnService.ACTION_START)
+        waitFor("the start failed") { context.getString(R.string.notice_start_failed) in RoutingState.recentLog() }
+        assertFalse("the permission is blamed", context.getString(R.string.notice_vpn_not_allowed) in RoutingState.recentLog())
     }
 
     private fun startRouting() {

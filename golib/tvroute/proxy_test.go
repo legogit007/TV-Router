@@ -510,7 +510,7 @@ func TestICMP4PortUnreachable(t *testing.T) {
 	for _, size := range []int{0, 1, 5, 1200} {
 		b := buildPacket(t, false, protoUDP, HostIPv4, "203.0.113.9", 40000, 443, make([]byte, size))
 		p, _ := parse(b)
-		got := icmp4PortUnreachable(p)
+		got := icmpError(p, icmpUnreachable, icmpPortClosed, 0)
 		quoted := min(len(b), 576-28)
 		if len(got) != 28+quoted || int(binary.BigEndian.Uint16(got[2:])) != len(got) || !slices.Equal(got[28:], b[:quoted]) {
 			t.Fatalf("size %d: %x", size, got)

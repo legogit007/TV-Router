@@ -355,14 +355,17 @@ func (t *tunnel) joinFromTunnel(b []byte) []byte {
 	return whole
 }
 
-// send hands packet b to the exit. largest is the size of the app's own
+// send hands packet b to the exit, split if it is too large. largest is the size of the app's own
 // largest fragment, 0 if the packet came in one piece: an app that makes them
 // small may know of a narrow path.
 func (t *tunnel) send(b []byte, largest int) bool {
-	if largest == 0 || t.cfg == nil {
+	if t.cfg == nil {
 		return t.pipe.pushCopy(b)
 	}
-	size := min(largest, t.cfg.MTU)
+	size := t.cfg.MTU
+	if largest > 0 {
+		size = min(size, largest)
+	}
 	if len(b) <= size {
 		return t.pipe.pushCopy(b)
 	}

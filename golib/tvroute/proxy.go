@@ -20,7 +20,6 @@ package tvroute
 import (
 	"cmp"
 	"context"
-	"encoding/binary"
 	"fmt"
 	"net/netip"
 	"time"
@@ -157,26 +156,4 @@ func (r *Router) relookupProxy(t *tunnel, first bool) {
 		t.noAddr.Store(false)
 	}
 	r.logf("[%s] %s (%s)", t.country, why, family(next))
-}
-
-// icmp4PortUnreachable tells an app that nothing takes the UDP packet p: from
-// p's destination, quoting as much of p as fits in 576 bytes, which every
-// host accepts. The kernel finds the socket by the quoted packet.
-func icmp4PortUnreachable(p pkt) []byte {
-	const head, most = 20 + 8, 576
-	quote := p.b[:min(len(p.b), most-head)]
-	out := make([]byte, head+len(quote))
-	out[0] = 4<<4 | 5
-	binary.BigEndian.PutUint16(out[2:], uint16(len(out)))
-	out[8] = 64
-	out[9] = protoICMP
-	copy(out[12:], p.dst.AsSlice())
-	copy(out[16:], p.src.AsSlice())
-	ipv4HeaderChecksum(out[:20])
-	m := out[20:]
-	m[0] = 3 // destination unreachable
-	m[1] = 3 // port unreachable
-	copy(m[8:], quote)
-	binary.BigEndian.PutUint16(m[2:], ^onesSum(m, 0))
-	return out
 }

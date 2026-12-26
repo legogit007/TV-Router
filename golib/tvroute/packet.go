@@ -83,8 +83,6 @@ func parse(b []byte) (p pkt, ok bool) {
 	return p, true
 }
 
-const protoICMP = 1
-
 // parseUnreachable reads an ICMP or ICMPv6 "destination unreachable" and
 // returns the app connection it is about, as fromTunnel's flow key.
 // tunnelAddr is the address the error came to, which is also the one the

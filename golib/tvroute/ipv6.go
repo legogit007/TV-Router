@@ -15,8 +15,6 @@ package tvroute
 // Nothing is sent outside the VPN in either case.
 
 import (
-	"encoding/binary"
-
 	"github.com/legogit007/tv-router/golib/filter"
 )
 
@@ -43,44 +41,5 @@ func refuseV6(p pkt) []byte {
 	if p.proto == protoTCP {
 		return tcpReset(p)
 	}
-	return icmp6Unreachable(p)
+	return icmpError(p, icmpv6Unreachable, icmpv6NoRoute, 0)
 }
-
-// icmpv6MinMTU is the IPv6 minimum MTU; an ICMPv6 error must not exceed it
-// (RFC 4443 2.4(c)).
-const icmpv6MinMTU = 1280
-
-// icmp6Unreachable builds ICMPv6 type 1 code 0 ("no route to destination")
-// about packet p, sent back to p's source. It quotes as much of p as fits
-// in 1280 bytes (RFC 4443 3.1). The error comes from p's destination
-// address; the kernel matches it to the socket by the quoted packet.
-func icmp6Unreachable(p pkt) []byte {
-	quote := p.b
-	if limit := icmpv6MinMTU - 40 - 8; len(quote) > limit {
-		quote = quote[:limit]
-	}
-	body := 8 + len(quote)
-	out := make([]byte, 40+body)
-	out[0] = 6 << 4
-	binary.BigEndian.PutUint16(out[4:], uint16(body))
-	out[6] = protoICMPv6
-	out[7] = 64
-	copy(out[8:], p.dst.AsSlice())
-	copy(out[24:], p.src.AsSlice())
-	m := out[40:]
-	m[0] = 1 // destination unreachable
-	m[1] = 0 // no route to destination
-	copy(m[8:], quote)
-	var ph []byte
-	ph = append(ph, p.dst.AsSlice()...)
-	ph = append(ph, p.src.AsSlice()...)
-	ph = append(ph, byte(body>>24), byte(body>>16), byte(body>>8), byte(body), 0, 0, 0, protoICMPv6)
-	sum := uint32(onesSum(ph, 0)) + uint32(onesSum(m, 0))
-	for sum>>16 != 0 {
-		sum = (sum & 0xffff) + (sum >> 16)
-	}
-	binary.BigEndian.PutUint16(m[2:], ^uint16(sum))
-	return out
-}
-
-const protoICMPv6 = 58
