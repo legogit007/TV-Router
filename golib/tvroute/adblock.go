@@ -456,6 +456,9 @@ func (a *adblock) onDNSQuery(p pkt, uid int) (reply []byte, forward bool) {
 	payload := p.b[p.l4+8:]
 	q, ok := filter.ParseQuery(payload)
 	if !ok {
+		if filter.SeveralQuestions(payload) {
+			return buildUDP(p.dst, p.src, p.dport, p.sport, filter.FormatError(payload)), false
+		}
 		return nil, true
 	}
 	if q.Name == ddrName {
@@ -740,6 +743,10 @@ func (a *adblock) dnsTCPQueries(c *abConfig, ab *abFlow, p pkt, uid int) (bool, 
 			break
 		}
 		q, ok := filter.ParseQuery(msg)
+		if !ok && filter.SeveralQuestions(msg) {
+			ab.blocked = true
+			return false, tcpReset(p)
+		}
 		if ok && q.Name == ddrName {
 			a.app(uid).bypass.Add(1)
 			ab.blocked = true
