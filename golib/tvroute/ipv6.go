@@ -1,6 +1,7 @@
 package tvroute
 
-// IPv6 for apps whose tunnel has none.
+// Addresses that an app's tunnel can't reach, and IPv6 for apps whose tunnel
+// has none.
 //
 // The VPN interface always carries an IPv6 address and a ::/0 route, so
 // Android tells every routed app that IPv6 works. When an app's country
@@ -10,11 +11,16 @@ package tvroute
 //   - AAAA lookups get NOERROR with no records (RFC 2308 "NODATA"), so the
 //     app never learns an IPv6 address to try;
 //   - an IPv6 packet that still arrives (hard-coded address, cached answer)
-//     is refused at once: TCP with a RST, UDP with ICMPv6 "no route to
-//     destination" (RFC 4443 3.1, code 0).
+//     is refused at once: TCP with a RST, UDP with "port unreachable", the
+//     one ICMP error that Android tells every connected UDP socket about.
+//
+// The same refusal goes for an address outside the config's AllowedIPs, and
+// for IPv4 in a tunnel with only an IPv6 address.
 // Nothing is sent outside the VPN in either case.
 
 import (
+	"net/netip"
+
 	"github.com/legogit007/tv-router/golib/filter"
 )
 
@@ -32,14 +38,29 @@ func noAAAA(p pkt) []byte {
 	return buildUDP(p.dst, p.src, p.dport, p.sport, filter.Answer(payload, q, filter.NoData))
 }
 
-// refuseV6 builds the immediate refusal for an IPv6 packet the app's tunnel
-// can't carry: a TCP RST, or an ICMPv6 destination unreachable for UDP.
-func refuseV6(p pkt) []byte {
-	if !p.v6 {
-		return nil
+// refuse tells an app of t at once that nothing takes its packet p.
+func (r *Router) refuse(t *tunnel, p pkt) {
+	switch {
+	case p.proto == protoTCP:
+		if rst := tcpReset(p); rst != nil {
+			r.writeHost(rst)
+		}
+	case p.v6:
+		r.tell(t, icmpError(p, icmpv6Unreachable, icmpv6PortClosed, 0))
+	default:
+		r.tell(t, icmpError(p, icmpUnreachable, icmpPortClosed, 0))
 	}
-	if p.proto == protoTCP {
-		return tcpReset(p)
+}
+
+// reaches reports whether packets to a can go through t.
+func (t *tunnel) reaches(a netip.Addr) bool {
+	if a.Is6() && !t.addr6.IsValid() || a.Is4() && !t.addr4.IsValid() {
+		return false
 	}
-	return icmpError(p, icmpv6Unreachable, icmpv6NoRoute, 0)
+	return t.cfg == nil || t.cfg.Reaches(a)
+}
+
+// hasIPv6 reports whether t's apps can use IPv6 on the internet.
+func (t *tunnel) hasIPv6() bool {
+	return t.addr6.IsValid() && (t.cfg == nil || t.cfg.PublicIPv6())
 }

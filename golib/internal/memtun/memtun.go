@@ -31,6 +31,8 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/stack"
 	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
 	"gvisor.dev/gvisor/pkg/tcpip/transport/udp"
+
+	"github.com/legogit007/tv-router/golib/internal/wgconf"
 )
 
 const (
@@ -46,7 +48,7 @@ type TUN struct {
 	events chan tun.Event
 	mtu    int
 	dns    []netip.Addr
-	v4, v6 bool            // the tunnel has an address of this kind
+	v4, v6 bool            // names are looked up for addresses of this kind
 	ctx    context.Context // ends with Close
 	close  func() error
 }
@@ -73,8 +75,34 @@ func (l *link) WritePackets(pkts stack.PacketBufferList) (int, tcpip.Error) {
 	return pkts.Len(), nil
 }
 
-// New creates the TUN of a tunnel with these addresses and DNS servers.
+// New creates the TUN of a tunnel with these addresses and DNS servers, for
+// tests.
 func New(addrs, dns []netip.Addr, mtu int) (*TUN, error) {
+	return start(addrs, dns, nil, mtu)
+}
+
+// ForConfig creates the TUN of cfg. It reaches what apps reach through that
+// tunnel; anything else fails at once.
+func ForConfig(cfg *wgconf.Config) (*TUN, error) {
+	var addrs []netip.Addr
+	for _, a := range cfg.Addresses {
+		if cfg.Address(a.Is6()).IsValid() {
+			addrs = append(addrs, a)
+		}
+	}
+	allowed := []netip.Prefix{}
+	for _, p := range cfg.Peers {
+		allowed = append(allowed, p.AllowedIPs...)
+	}
+	t, err := start(addrs, cfg.DNS, allowed, cfg.MTU)
+	if err == nil {
+		t.v6 = cfg.PublicIPv6()
+	}
+	return t, err
+}
+
+// start: allowed is what the tunnel carries, nil for everything.
+func start(addrs, dns []netip.Addr, allowed []netip.Prefix, mtu int) (*TUN, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t := &TUN{
 		st: stack.New(stack.Options{
@@ -97,7 +125,7 @@ func New(addrs, dns []netip.Addr, mtu int) (*TUN, error) {
 		t.st.Wait()
 		return nil
 	})
-	if err := t.setUp(addrs); err != nil {
+	if err := t.setUp(addrs, allowed); err != nil {
 		_ = t.close()
 		return nil, err
 	}
@@ -105,7 +133,7 @@ func New(addrs, dns []netip.Addr, mtu int) (*TUN, error) {
 	return t, nil
 }
 
-func (t *TUN) setUp(addrs []netip.Addr) error {
+func (t *TUN) setUp(addrs []netip.Addr, allowed []netip.Prefix) error {
 	sack := tcpip.TCPSACKEnabled(true)
 	if e := t.st.SetTransportProtocolOption(tcp.ProtocolNumber, &sack); e != nil {
 		return fmt.Errorf("TCP SACK: %s", e)
@@ -126,6 +154,18 @@ func (t *TUN) setUp(addrs []netip.Addr) error {
 		}
 	}
 	var routes []tcpip.Route
+	if allowed != nil {
+		for _, p := range allowed {
+			p = p.Masked()
+			dst, err := tcpip.NewSubnet(tcpip.AddrFromSlice(p.Addr().AsSlice()), tcpip.MaskFromBytes(net.CIDRMask(p.Bits(), p.Addr().BitLen())))
+			if err != nil {
+				return fmt.Errorf("allowed IP %v: %w", p, err)
+			}
+			routes = append(routes, tcpip.Route{Destination: dst, NIC: 1})
+		}
+		t.st.SetRouteTable(routes)
+		return nil
+	}
 	if t.v4 {
 		routes = append(routes, tcpip.Route{Destination: header.IPv4EmptySubnet, NIC: 1})
 	}

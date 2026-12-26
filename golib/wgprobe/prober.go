@@ -157,7 +157,7 @@ func (s *Prober) AddTunnel(name, confText string) (err error) {
 		return fmt.Errorf("%s: %w", name, err)
 	}
 
-	mem, err := memtun.New(cfg.Addresses, cfg.DNS, cfg.MTU)
+	mem, err := memtun.ForConfig(cfg)
 	if err != nil {
 		return fmt.Errorf("%s: network stack: %w", name, err)
 	}

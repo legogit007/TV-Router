@@ -3,6 +3,7 @@ package tvroute
 import (
 	"bytes"
 	"encoding/binary"
+	"net/netip"
 	"slices"
 	"testing"
 
@@ -62,7 +63,10 @@ func fragLab(t *testing.T, conf string, mtu int) (*Router, *tunnel, *hostCapture
 	t.Helper()
 	r, tn, h := labRouter(t, conf)
 	tn.addr6 = netip6("2001:db8:1::2")
-	tn.cfg = &wgconf.Config{MTU: mtu}
+	tn.cfg = &wgconf.Config{
+		MTU: mtu, Addresses: []netip.Addr{tn.addr4, tn.addr6},
+		Peers: []wgconf.Peer{{AllowedIPs: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("::/0")}}},
+	}
 	return r, tn, h
 }
 

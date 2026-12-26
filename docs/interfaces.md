@@ -27,7 +27,7 @@ names are case-insensitive; `#` starts a comment.
 | `[Peer]` | `PublicKey` | **Required.** 32-byte key in base64. |
 | `[Peer]` | `Endpoint` | **Required.** `host:port`; a host name is looked up on the normal network. |
 | `[Peer]` | `PresharedKey` | Optional. 32-byte key in base64. |
-| `[Peer]` | `AllowedIPs` | Optional. Prefixes, comma-separated. |
+| `[Peer]` | `AllowedIPs` | Optional. Prefixes, comma-separated. Apps can reach only these addresses; anything else is refused at once. IPv6 needs both an IPv6 `Address` and IPv6 prefixes here, such as `::/0`. |
 | `[Peer]` | `PersistentKeepalive` | Optional. Seconds, 0 to 65535, or `off`. A range such as `20-30`, not from 0, works too and needs AmneziaWG. |
 
 At least one `[Peer]` is required. Other `[Interface]` keys (`ListenPort`,

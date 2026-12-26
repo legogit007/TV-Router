@@ -120,7 +120,7 @@ func TestIPv6UDPRefusedWithICMPv6(t *testing.T) {
 		t.Fatal("no ICMPv6 error")
 	}
 	m := got[0]
-	if len(m) > icmpv6MinMTU || m[0]>>4 != 6 || m[6] != protoICMPv6 || m[40] != 1 || m[40+1] != 0 {
+	if len(m) > icmpv6MinMTU || m[0]>>4 != 6 || m[6] != protoICMPv6 || m[40] != 1 || m[40+1] != 4 {
 		t.Fatalf("not an ICMPv6 unreachable within 1280 bytes (len %d)", len(m))
 	}
 	if int(binary.BigEndian.Uint16(m[4:]))+40 != len(m) {

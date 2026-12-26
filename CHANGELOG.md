@@ -16,6 +16,16 @@ how things work.
   apps use IPv4.
 - "Android didn't allow the VPN" is shown only when the VPN isn't allowed. Any
   other failure to start says that routing couldn't start.
+- Connections that a WireGuard config can't carry end at once, so apps try
+  another address instead of waiting. That is so for addresses outside
+  `AllowedIPs`, such as IPv6 when only `0.0.0.0/0` is listed, and for IPv4 with a
+  config that has only an IPv6 `Address`.
+- Apps that send IPv6 over UDP learn at once that their country has no IPv6.
+- Test servers tries only what apps can reach through the config.
+
+### Changed
+- A config with only an IPv6 `Address` and an `MTU` below 1280 is refused, because
+  nothing could go through it.
 
 ### Security
 - A DNS lookup sent in pieces can no longer pass the ad and tracker filter.
