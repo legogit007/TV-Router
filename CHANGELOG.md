@@ -31,6 +31,9 @@ how things work.
   QUIC is refused, so they change to another way without waiting.
 - Test servers tries only what apps can reach through the config, asks the same
   DNS servers, and tries every address of a server whose name has several.
+- On the direct exit and proxy countries, a UDP connection to a port from 1024 up,
+  such as a game or a call, may be quiet for two minutes instead of one before it
+  ends.
 - Answers that TV Router gives to lookups itself, for a blocked name or for IPv6
   that a country doesn't have, are complete: they say for how long to remember
   that a name has no address, and, to apps that use EDNS, that it was filtered.
