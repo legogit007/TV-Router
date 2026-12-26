@@ -2,6 +2,7 @@ package io.github.legogit007.tvrouter
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Base64
@@ -49,8 +50,20 @@ internal fun shell(command: String): String =
     ParcelFileDescriptor.AutoCloseInputStream(InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command))
         .use { it.readBytes().decodeToString() }
 
-internal fun waitFor(what: String, met: () -> Boolean) {
-    val end = SystemClock.elapsedRealtime() + WAIT_MS
+internal fun network(on: Boolean) {
+    val word = if (on) "enable" else "disable"
+    shell("svc wifi $word")
+    shell("svc data $word")
+    // The Android TV image is on Ethernet, which has no shell command: this is
+    // IEthernetManager.setEthernetEnabled, number 13 on Android 16. If the
+    // number changes, the wait below fails.
+    shell("service call ethernet 13 i32 ${if (on) 1 else 0}")
+    val cm = InstrumentationRegistry.getInstrumentation().targetContext.getSystemService(ConnectivityManager::class.java)
+    waitFor("network $word") { (cm.activeNetwork != null) == on }
+}
+
+internal fun waitFor(what: String, atMostMs: Long = WAIT_MS, met: () -> Boolean) {
+    val end = SystemClock.elapsedRealtime() + atMostMs
     while (!met()) {
         assertTrue("$what; log: ${RoutingState.recentLog().takeLast(8)}", SystemClock.elapsedRealtime() < end)
         SystemClock.sleep(100)

@@ -20,6 +20,7 @@ import android.net.VpnService
 import android.os.Build
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
+import androidx.annotation.VisibleForTesting
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import tvroute.Logger
@@ -79,6 +80,10 @@ class RouterVpnService : VpnService() {
 
         /** How often routing checks itself while it runs ([checkTick]). */
         private const val CHECK_EVERY_MS = 30_000L
+
+        /** Makes the interface. Tests replace it, because Android can't be told to fail. */
+        @VisibleForTesting @Volatile
+        internal var establish: (Builder) -> ParcelFileDescriptor? = { it.establish() }
 
         /** Set while the service exists: posts the Routing notification again. */
         @Volatile private var repost: (() -> Unit)? = null
@@ -144,15 +149,16 @@ class RouterVpnService : VpnService() {
         retryNotices?.add(line) ?: RoutingState.routingNotice(line)
     }
 
-    /** Collects what a try of [checkTick] has to say; null outside one. Worker thread only. */
+    /** Collects what a [retry] has to say; null outside one. Worker thread only. */
     private var retryNotices: MutableList<String>? = null
 
-    /** Whether [checkTick]'s last try failed, and said so. Worker thread only. */
+    /** Whether the last [retry] failed, and said so. Worker thread only. */
     private var retryFailed = false
 
     /**
-     * Runs [checkTick]'s try. Only the first that fails is news: what the
-     * ones after it say is just logged, until one works.
+     * A try that [checkTick] or [followNetwork] makes. Only the first that
+     * fails is news: what the ones after it say is just logged, until one
+     * works.
      */
     private fun retry(r: Router) {
         val said = mutableListOf<String>()
@@ -164,7 +170,8 @@ class RouterVpnService : VpnService() {
         }
         val failedAgain = router === r && needsInterface(r)
         said.forEach { if (failedAgain && retryFailed) log(it) else notice(it) }
-        retryFailed = failedAgain
+        // The network can change again during a try that works: nothing was said then.
+        retryFailed = failedAgain && said.isNotEmpty()
     }
     private fun setPhase(p: RoutingState.Phase) = RoutingState.setPhase(p)
 
@@ -198,13 +205,17 @@ class RouterVpnService : VpnService() {
 
     /**
      * Whether an app could be outside the VPN, or stuck in one that nothing
-     * reads: an earlier change didn't work, or the news of an install was
-     * missed. Worker thread only.
+     * reads, or the wrong local traffic could bypass the VPN: an earlier
+     * change didn't work, or the news of an install was missed. Worker thread
+     * only.
      */
     private fun needsInterface(r: Router): Boolean {
-        if ((held != null || r.hostLost()) && covered.keys.any { uidOf(it) != null }) return true
+        if ((held != null || r.hostLost() || localRoutesOutdated()) && holdsAnApp()) return true
         return RouteStore(this).read().keys.any { pkg -> uidOf(pkg).let { it != null && it != covered[pkg] } }
     }
+
+    /** Whether any of the VPN interface's apps is installed. While none is, applyRoutes makes no new one. Worker thread only. */
+    private fun holdsAnApp(): Boolean = covered.keys.any { uidOf(it) != null }
 
     /**
      * Runs every [CHECK_EVERY_MS] while routing does: tries again when
@@ -223,7 +234,7 @@ class RouterVpnService : VpnService() {
             runOnWorker {
                 val r = router ?: return@runOnWorker
                 if (needsInterface(r)) {
-                    log("The VPN interface doesn't carry every app it should; making a new one.")
+                    log("The VPN interface isn't as it should be; making a new one.")
                     retry(r)
                     return@runOnWorker
                 }
@@ -536,6 +547,7 @@ class RouterVpnService : VpnService() {
         when (applyRoutes(r, running = true)) {
             Outcome.ROUTING -> {
                 RoutingState.forget(earlier)
+                if (retryNotices == null) retryFailed = false // a change of its own; retry() sees to its own tries
                 // Newly routed apps get their saved blocking level (a UID map change).
                 Blocking.applyLevels(this, r)
                 log("Routes updated without interrupting the VPN.")
@@ -550,7 +562,7 @@ class RouterVpnService : VpnService() {
             // The previous interface is still active (nothing was closed), so
             // apps keep their earlier protection; apps whose country changed
             // or was removed are dropped by the router rather than leaked.
-            // checkTick tries again for an app that isn't in it.
+            // checkTick tries again when needsInterface.
             Outcome.FAILED -> {
                 notice(getString(R.string.notice_update_failed))
                 setPhase(RoutingState.Phase.ON)
@@ -651,7 +663,7 @@ class RouterVpnService : VpnService() {
             // already fills in the underlying network (dumpsys showed
             // UnderlyingNetworks: [wlan0]), so setUnderlyingNetworks isn't set.
             .setMetered(false)
-        applyLocalDevices(builder)
+        val localFor = applyLocalDevices(builder)
         val uids = mutableMapOf<String, Int>()
         val blockedNow = mutableListOf<String>()
         val privacyNow = mutableListOf<String>()
@@ -725,7 +737,7 @@ class RouterVpnService : VpnService() {
         if (repeat) builder.addAllowedApplication(uids.keys.first())
 
         val pfd = try {
-            builder.establish()
+            establish(builder)
         } catch (e: Exception) {
             log("establish() failed: ${e.message}")
             null
@@ -737,6 +749,7 @@ class RouterVpnService : VpnService() {
         }
         covered = uids
         repeated = repeat
+        localKey = localFor
         try {
             // Go works on its own duplicate, so each side closes one descriptor.
             if (running) r.replaceTUN(pfd.fd.toLong()) else r.start(pfd.fd.toLong())
@@ -796,10 +809,10 @@ class RouterVpnService : VpnService() {
      */
     private fun followNetwork() {
         val lp = networkLp ?: return
-        if (router == null) return
-        if (Build.VERSION.SDK_INT >= 33 && localKey?.let { it != LocalNetwork.key(lp) } == true) {
-            log("Home network details changed; updating local-device routes.")
-            updateRouting() // also brings the direct exit up to date
+        val r = router ?: return
+        if (localRoutesOutdated() && holdsAnApp()) {
+            log("Local-device routes are out of date; updating them.")
+            retry(r) // also brings the direct exit up to date
         } else if (directKey?.let { it != directKeyOf(lp) } == true) {
             log("Normal network's DNS or IPv6 changed ($directKey → ${directKeyOf(lp)}); updating the direct exit.")
             updateDirect(lp)
@@ -870,15 +883,13 @@ class RouterVpnService : VpnService() {
     /**
      * "Local network access" (LocalNetwork.kt): when on, the home subnet, link-local
      * and multicast bypass the VPN so routed apps can cast and discover LAN
-     * devices; the home DNS servers and gateways stay inside it. Worker thread.
+     * devices; the home DNS servers and gateways stay inside it. Returns the
+     * [localKeyOf] it used, for [localKey] once the interface is made. Worker
+     * thread.
      */
-    private fun applyLocalDevices(builder: Builder) {
-        if (!LocalNetwork.enabled(this)) {
-            localKey = null
-            return
-        }
+    private fun applyLocalDevices(builder: Builder): String? {
         val lp = homeNetwork()
-        localKey = if (Build.VERSION.SDK_INT >= 33) lp?.let(LocalNetwork::key) ?: "" else "" // "": rebuild once details arrive
+        val key = localKeyOf(lp) ?: return null
         val res = if (Build.VERSION.SDK_INT >= 33) {
             LocalNetwork.apply(builder, lp, listOf(Tvroute.HostIPv4, Tvroute.DNSIPv4, Tvroute.HostIPv6))
         } else {
@@ -889,9 +900,23 @@ class RouterVpnService : VpnService() {
         } else {
             log("Local network access: direct ${res.excluded.joinToString()}; kept in VPN ${res.pinned.joinToString()}")
         }
+        return key
     }
 
-    /** LocalNetwork.key of the network the current local-device routes were built for; null when unused. Worker thread. */
+    /** What the local-device routes for [lp] depend on: null when they are off, "" when there is no network yet. */
+    private fun localKeyOf(lp: android.net.LinkProperties?): String? = when {
+        Build.VERSION.SDK_INT < 33 || !LocalNetwork.enabled(this) -> null
+        lp == null -> ""
+        else -> LocalNetwork.key(lp)
+    }
+
+    /**
+     * Whether the VPN interface's local-device routes are for another network,
+     * or the switch has changed since. Worker thread.
+     */
+    private fun localRoutesOutdated(): Boolean = localKey != localKeyOf(homeNetwork())
+
+    /** [localKeyOf] the network the VPN interface was made for. Worker thread. */
     private var localKey: String? = null
 
     private fun countriesOf(r: Router): Set<String> = r.countries().split(',').filter { it.isNotEmpty() }.toSet()
