@@ -20,10 +20,17 @@ how things work.
   another address instead of waiting. That is so for addresses outside
   `AllowedIPs`, such as IPv6 when only `0.0.0.0/0` is listed, and for IPv4 with a
   config that has only an IPv6 `Address`.
+- Names resolve with a WireGuard config whose DNS server has an IPv6 address, or
+  whose first DNS server is off: all of the config's servers are used now, in
+  order. Before, lookups were dropped or went only to the first IPv4 one.
 - Apps that send IPv6 over UDP learn at once that their country has no IPv6.
-- Test servers tries only what apps can reach through the config.
+- Test servers tries only what apps can reach through the config, asks the same
+  DNS servers, and tries every address of a server whose name has several.
 
 ### Changed
+- A WireGuard config without a DNS server, or with none that its tunnel can
+  reach, now uses Cloudflare's `1.1.1.1` through the country's tunnel. Before, no
+  name resolved. See [PRIVACY.md](PRIVACY.md).
 - A config with only an IPv6 `Address` and an `MTU` below 1280 is refused, because
   nothing could go through it.
 

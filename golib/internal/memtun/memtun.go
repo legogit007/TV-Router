@@ -90,11 +90,12 @@ func ForConfig(cfg *wgconf.Config) (*TUN, error) {
 			addrs = append(addrs, a)
 		}
 	}
+	dns, _ := cfg.DNSServers()
 	allowed := []netip.Prefix{}
 	for _, p := range cfg.Peers {
 		allowed = append(allowed, p.AllowedIPs...)
 	}
-	t, err := start(addrs, cfg.DNS, allowed, cfg.MTU)
+	t, err := start(addrs, dns, allowed, cfg.MTU)
 	if err == nil {
 		t.v6 = cfg.PublicIPv6()
 	}

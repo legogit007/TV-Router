@@ -30,7 +30,7 @@ const (
 	dnsGiveUp    = 4 * time.Second // Android's resolver asks again after 5
 	dnsKeepOther = 5 * time.Minute
 	dnsAtOnce    = 16 // lookups in progress per app socket; more wait their turn
-	dnsChecks    = 3  // questions, dnsNextAfter apart, before a silent server counts as off
+	dnsChecks    = 3  // times a silent server is asked the same, dnsNextAfter apart, before it counts as off
 )
 
 // dnsServers are the normal network's DNS servers: none until it has some, and
@@ -232,28 +232,44 @@ func (y dnsTry[T]) run(ctx context.Context, s *dnsServers) error {
 // before if there is one, and any answer to any lookup clears it. Without
 // one, other is asked first. q is what the lookup asked, nil if unknown.
 func (d *directNet) checkDNS(s *dnsServers, first, other int, q []byte, since time.Time) {
+	s.check(d.ctx, first, other, q, since, func(f func()) bool {
+		if !d.reserve() {
+			return false
+		}
+		go func() {
+			defer d.release()
+			f()
+		}()
+		return true
+	}, func(q []byte, tries int) bool { return d.dnsAnswers(s, first, q, tries, since) })
+}
+
+// check is checkDNS for any way to the servers: start runs a function in the
+// background, or reports that it can't, and answers asks the first server q
+// up to tries times.
+func (s *dnsServers) check(ctx context.Context, first, other int, q []byte, since time.Time,
+	start func(func()) bool, answers func(q []byte, tries int) bool,
+) {
+	tries := dnsChecks - 1 // the lookup itself was one
 	if known := s.heard[first].known.Load(); known != nil {
-		q = *known
+		q, tries = *known, dnsChecks
 	}
 	if q == nil || !s.checking.CompareAndSwap(false, true) {
 		return
 	}
-	if !d.reserve() {
-		s.checking.Store(false)
-		return
-	}
-	go func() {
-		defer d.release()
+	if !start(func() {
 		defer s.checking.Store(false)
-		if s.first() != first || d.dnsAnswers(s, first, q, since) || d.ctx.Err() != nil {
+		if s.first() != first || s.heardSince(first, since) || answers(q, tries) || ctx.Err() != nil {
 			return
 		}
 		s.other.Store(&dnsOther{other, time.Now()})
-	}()
+	}) {
+		s.checking.Store(false)
+	}
 }
 
 // dnsAnswers reports whether server i answers q, or has answered anything since.
-func (d *directNet) dnsAnswers(s *dnsServers, i int, q []byte, since time.Time) bool {
+func (d *directNet) dnsAnswers(s *dnsServers, i int, q []byte, tries int, since time.Time) bool {
 	c, err := d.opts.dial(d.ctx, "udp", netip.AddrPortFrom(s.addrs[i], d.opts.dnsPort).String())
 	if err != nil {
 		return s.heardSince(i, since)
@@ -263,7 +279,7 @@ func (d *directNet) dnsAnswers(s *dnsServers, i int, q []byte, since time.Time) 
 	defer context.AfterFunc(d.ctx, func() { _ = c.Close() })()
 	buf, _ := udpBufs.Get().(*[directUDPBuf]byte)
 	defer udpBufs.Put(buf)
-	for range dnsChecks {
+	for range tries {
 		next := time.Now().Add(dnsNextAfter)
 		_, _ = c.Write(q) // fails when the last one was refused; the next may not be
 		_ = c.SetReadDeadline(next)

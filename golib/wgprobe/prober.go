@@ -53,6 +53,7 @@ type tunnel struct {
 	dev   wgengine.Device
 	proxy *proxyclient.Client
 	dial  dialer
+	stop  func() // ends what tries the server's addresses, and waits for it
 }
 
 func (t *tunnel) close() {
@@ -60,6 +61,7 @@ func (t *tunnel) close() {
 		t.proxy.Close()
 		return
 	}
+	t.stop()
 	t.dev.Close()
 }
 
@@ -146,12 +148,14 @@ func (s *Prober) AddTunnel(name, confText string) (err error) {
 		return err
 	}
 
+	servers := addresses{}
 	uapi, err := cfg.UAPI(func(host string) (netip.Addr, error) {
-		a, err := wgconf.ResolveOnHostNetwork(s.ctx, host)
+		found, err := resolveAll(s.ctx, host)
 		if err != nil {
-			return a, proxyclient.Cause(err)
+			return netip.Addr{}, proxyclient.Cause(err)
 		}
-		return a, nil
+		servers[host] = found
+		return found[0], nil
 	})
 	if err != nil {
 		return fmt.Errorf("%s: %w", name, err)
@@ -174,7 +178,16 @@ func (s *Prober) AddTunnel(name, confText string) (err error) {
 		return fmt.Errorf("%s: up: %w", name, err)
 	}
 
-	if err := s.add(&tunnel{name: name, cfg: cfg, dev: dev, dial: mem.DialContext}); err != nil {
+	ctx, cancel := context.WithCancel(s.ctx)
+	var trying sync.WaitGroup
+	if servers.most() > 1 {
+		trying.Go(func() { tryAddresses(ctx, dev, cfg, servers) })
+	}
+	stop := func() {
+		cancel()
+		trying.Wait()
+	}
+	if err := s.add(&tunnel{name: name, cfg: cfg, dev: dev, dial: mem.DialContext, stop: stop}); err != nil {
 		return err
 	}
 	s.logf("[%s] up, address %s", name, joinAddrs(cfg.Addresses))
