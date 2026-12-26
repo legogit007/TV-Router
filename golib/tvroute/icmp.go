@@ -8,6 +8,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/legogit007/tv-router/golib/internal/wgconf"
 )
 
 const (
@@ -18,10 +20,10 @@ const (
 	icmpPortClosed     = 3 // codes of icmpUnreachable
 	icmpTooBig         = 4
 	icmpv6Unreachable  = 1
-	icmpv6NoRoute      = 0
+	icmpv6PortClosed   = 4
 	icmpv6TooBig       = 2
-	icmpv6MinMTU       = 1280 // an ICMPv6 error must not be larger
-	icmpv4Most         = 576  // every host takes this much
+	icmpv6MinMTU       = wgconf.MinMTUv6 // an ICMPv6 error must not be larger
+	icmpv4Most         = 576             // every host takes this much
 	icmpBurst, icmpHz  = 100, 100
 	icmpHead, icmpHop  = 8, 64
 	ipv4Head, ipv6Head = 20, 40

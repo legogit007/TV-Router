@@ -164,14 +164,11 @@ func (t *tunnel) serverKey() string {
 }
 
 // carries reports whether what comes of p says something about a server. What
-// TV Router refuses itself, for lack of that IP version, says nothing; nor
+// TV Router refuses itself, as out of the tunnel's reach, says nothing; nor
 // does an address outside the internet, which the direct exit refuses and a
 // country's tunnel can't reach.
 func (t *tunnel) carries(p pkt) bool {
-	if (p.v6 && !t.addr6.IsValid()) || (!p.v6 && !t.addr4.IsValid()) {
-		return false
-	}
-	return isPublic(p.dst)
+	return t.reaches(p.dst) && isPublic(p.dst)
 }
 
 type flowKey struct {
@@ -219,6 +216,8 @@ type flow struct {
 	tcp atomic.Int32 // tcpNew, tcpOpen or tcpEnding
 	// conn notes how the connection went (connlog.go); nil if not watched.
 	conn *connWatch
+	// outside: the tunnel can't reach the address (ipv6.go).
+	outside bool
 }
 
 // What is known of a flow's TCP connection.
@@ -266,7 +265,7 @@ type Router struct {
 	endLife       context.CancelFunc
 	wg            sync.WaitGroup
 	unrout        atomic.Int64 // packets dropped: owner unknown or unmapped
-	unsupp        atomic.Int64 // packets dropped: not TCP/UDP, a bad fragment, or family the tunnel lacks
+	unsupp        atomic.Int64 // packets dropped: not TCP/UDP, a bad fragment, or an address the tunnel can't reach
 	dotRst        atomic.Int64 // encrypted-DNS (TCP 853) attempts to the VPN DNS address, refused
 	flowFull      atomic.Int64 // packets dropped because the flow table was full
 	v6Refused     atomic.Int64 // IPv6 packets refused (RST / ICMPv6): the app's tunnel has no IPv6
@@ -390,8 +389,11 @@ func (r *Router) AddTunnel(country, confText string) (err error) {
 	}
 	r.tuns[country] = t
 	r.mu.Unlock()
-	v6 := "none"
-	if t.addr6.IsValid() {
+	v4, v6 := "none", "none"
+	if t.addr4.IsValid() {
+		v4 = t.addr4.String()
+	}
+	if t.hasIPv6() {
 		v6 = t.addr6.String()
 	}
 	kind := ""
@@ -403,7 +405,7 @@ func (r *Router) AddTunnel(country, confText string) (err error) {
 		r.logf("[%s] %s proxy set up: IPv6 none, DNS %s over TCP through it", country, name, linkDNS(t.link))
 		return nil
 	}
-	r.logf("[%s] tunnel up: IPv4 %s, IPv6 %s, DNS %s%s", country, t.addr4, v6, t.dns4, kind)
+	r.logf("[%s] tunnel up: IPv4 %s, IPv6 %s, DNS %s%s", country, v4, v6, t.dns4, kind)
 	return nil
 }
 
@@ -426,16 +428,12 @@ func (r *Router) newWGTunnel(country string, cfg *wgconf.Config, resolve resolve
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", country, err)
 	}
-	for _, a := range cfg.Addresses {
-		if a.Is4() && !t.addr4.IsValid() {
-			t.addr4 = a
-		} else if a.Is6() && !t.addr6.IsValid() {
-			if cfg.MTU < icmpv6MinMTU {
-				r.logf("[%s] no IPv6: it needs an MTU of 1280, this config has %d", country, cfg.MTU)
-				continue
-			}
-			t.addr6 = a
-		}
+	t.addr4, t.addr6 = cfg.Address(false), cfg.Address(true)
+	if cfg.MTU < wgconf.MinMTUv6 && slices.ContainsFunc(cfg.Addresses, netip.Addr.Is6) {
+		r.logf("[%s] no IPv6: it needs an MTU of %d, this config has %d", country, wgconf.MinMTUv6, cfg.MTU)
+	}
+	if !t.addr4.IsValid() {
+		r.logf("[%s] no IPv4: the config has no IPv4 address, so what needs IPv4 won't work", country)
 	}
 	for _, a := range cfg.DNS {
 		if a.Is4() {
@@ -869,6 +867,7 @@ func (r *Router) fromApps(b []byte) {
 			r.apps[uid] = st
 		}
 		f = &flow{t: t, uid: uid, dnsRedir: p.dst == dnsV4 && p.dport == 53, dns: p.dport == 53, st: st, isn: isn, syn: syn}
+		f.outside = !f.dnsRedir && !t.reaches(p.dst)
 		// The flow is complete (ad-block state included) before it is
 		// published: tunnel goroutines read it as soon as it is in the table.
 		allowed, reply := r.ab.newFlow(p, f)
@@ -893,18 +892,16 @@ func (r *Router) fromApps(b []byte) {
 	f.lastSeen.Store(now)
 	t := f.t
 
-	if p.v6 && !t.addr6.IsValid() {
-		// The VPN interface offers IPv6 to every routed app, but this app's
-		// tunnel has none. Refuse at once, as an unreachable network would
-		// (TCP RST, ICMPv6 "no route"), so the app falls back to IPv4 now
-		// instead of after a connect timeout. Never leaks: nothing is sent.
+	if f.outside {
+		// The VPN interface offers every address to every routed app, also
+		// IPv6, but this app's tunnel may reach less. Refuse at once, so the
+		// app falls back to another address now instead of after a connect
+		// timeout. Never leaks: nothing is sent.
 		r.unsupp.Add(1)
-		r.v6Refused.Add(1)
-		if reply := refuseV6(p); p.proto == protoTCP && reply != nil {
-			r.writeHost(reply)
-		} else {
-			r.tell(t, reply)
+		if p.v6 {
+			r.v6Refused.Add(1)
 		}
+		r.refuse(t, p)
 		return
 	}
 	if p.dst == dnsV4 && (!f.dnsRedir || !t.dns4.IsValid()) {
@@ -914,7 +911,7 @@ func (r *Router) fromApps(b []byte) {
 	}
 	if t.proxy != nil && p.proto == protoUDP && !f.dns && !t.proxy.UDP() {
 		r.udpRefused.Add(1)
-		r.tell(t, icmpError(p, icmpUnreachable, icmpPortClosed, 0))
+		r.refuse(t, p)
 		return
 	}
 	if largest == 0 {
@@ -939,7 +936,7 @@ func (r *Router) fromApps(b []byte) {
 		// lookups (NOERROR, no records), so it never tries IPv6 at all.
 		// Works with blocking on or off. A query already answered by the
 		// blocker (reply != nil) only goes on to learn addresses.
-		if reply == nil && !t.addr6.IsValid() {
+		if reply == nil && !t.hasIPv6() {
 			if rep := noAAAA(p); rep != nil {
 				r.aaaaNoData.Add(1)
 				r.writeHost(rep)
@@ -1270,7 +1267,7 @@ func (r *Router) StatusJSON() (out string) {
 	sort.Slice(s.Apps, func(i, j int) bool { return s.Apps[i].UID < s.Apps[j].UID })
 	for _, t := range tuns {
 		hs, rx, tx := t.stats()
-		ts := TunnelStatus{t.country, hs, rx, tx, t.flows.Load(), t.dnsFlows.Load(), t.dropped.Load(), t.addr6.IsValid(),
+		ts := TunnelStatus{t.country, hs, rx, tx, t.flows.Load(), t.dnsFlows.Load(), t.dropped.Load(), t.hasIPv6(),
 			t.pushed.Load(), t.inOK.Load(), t.inNoFlow.Load(), t.inFilter.Load(), t.notResponding.Load(),
 			t.confIdx + 1, max(len(t.confs), 1), t.kind(), t.proxy != nil && t.proxy.DNSDown(),
 			t.stalls.all.Load(), t.stalls.silent.Load(), t.stalls.longestMs.Load()}

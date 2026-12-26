@@ -16,6 +16,7 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/network/ipv6"
 
 	"github.com/legogit007/tv-router/golib/internal/leakcheck"
+	"github.com/legogit007/tv-router/golib/internal/wgconf"
 )
 
 func TestMain(m *testing.M) { leakcheck.Main(m) }
@@ -246,5 +247,30 @@ func TestCloseEndsDialsThatJustStarted(t *testing.T) {
 	case <-ended:
 	case <-time.After(3 * time.Second):
 		t.Fatal("a dial or a lookup outlived Close")
+	}
+}
+
+// A check must reach just what apps reach.
+func TestOnlyWhatTheConfigReaches(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cfg := &wgconf.Config{MTU: 1420, Addresses: []netip.Addr{client, client6}, Peers: []wgconf.Peer{{AllowedIPs: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/24")}}}}
+	c, err := ForConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	for _, to := range []string{"10.0.1.1:80", "[fd00::1]:80"} {
+		if _, err := c.DialContext(ctx, "tcp", to); err == nil || ctx.Err() != nil {
+			t.Fatalf("%s: %v, want an error at once", to, err)
+		}
+	}
+	if c.v6 || !c.v4 {
+		t.Errorf("IPv4 %v, IPv6 %v", c.v4, c.v6)
+	}
+	short, stop := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer stop()
+	if _, err := c.DialContext(short, "tcp", "10.0.0.1:80"); short.Err() == nil {
+		t.Errorf("an address in AllowedIPs: %v at once", err)
 	}
 }

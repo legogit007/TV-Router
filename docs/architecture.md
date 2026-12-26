@@ -173,8 +173,9 @@ Inside `tvroute`:
    IPv6 needs. For a tunnel with less, the router lowers the segment size TCP
    connections agree on, and tells an app that sends too large a packet its limit
    (`mtu.go`).
-9. If an app's country config has no IPv6, or is a proxy, AAAA lookups get NODATA, and IPv6
-   packets get a RST or ICMPv6 at once. Without that, apps would wait for a
+9. If an app's country config has no IPv6, or is a proxy, AAAA lookups get NODATA. Packets
+   to an address outside the config's `AllowedIPs`, or of an IP version it has no
+   address for, get a RST or an ICMP error at once. Without that, apps would wait for a
    timeout before falling back to IPv4.
 
 ## Staying up

@@ -160,6 +160,9 @@ func parse(text string, stored bool) (*Config, error) {
 		mtu = cmp.Or(cfg.MTU, DefaultMTU)
 	}
 	cfg.MTU = mtu
+	if !cfg.Address(false).IsValid() && !cfg.Address(true).IsValid() {
+		return nil, fmt.Errorf("the only Address is IPv6, which needs an MTU of %d or more", MinMTUv6)
+	}
 	return cfg, nil
 }
 
