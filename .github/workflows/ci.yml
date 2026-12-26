@@ -257,7 +257,14 @@ jobs:
             -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
           pid=$!
           deadline=$((SECONDS + 600))
-          until [ "$("$adb" shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ]; do
+          # Just after the boot, Android sets up USB again and restarts adb on
+          # the TV, which ends any adb command. "adb" in sys.usb.state means
+          # that's done.
+          ready() {
+            state=$("$adb" shell 'echo "$(getprop sys.boot_completed) $(getprop sys.usb.state)"' 2> /dev/null) || return 1
+            [[ "$state" == "1 "*adb* ]]
+          }
+          until ready; do
             kill -0 "$pid" 2> /dev/null || { echo "emulator exited"; exit 1; }
             [ "$SECONDS" -lt "$deadline" ] || { echo "emulator did not boot"; exit 1; }
             sleep 5
