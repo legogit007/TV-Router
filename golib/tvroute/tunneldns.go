@@ -16,10 +16,10 @@ package tvroute
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"math/rand/v2"
 	"net/netip"
 	"slices"
 	"strings"
@@ -313,7 +313,7 @@ func (d *tunnelDNS) takes(p pkt) bool {
 	defer d.mu.Unlock()
 	found := false
 	for _, w := range d.forget(dnsPort{p.dport, binary.BigEndian.Uint16(a)}, func(w *dnsWaiter) bool {
-		first := !found && d.addrs[w.server] == p.src && sameQuestion(w.q, a)
+		first := !found && d.addrs[w.server] == p.src && answers(w.q, a)
 		found = found || first
 		return first
 	}) {
@@ -338,16 +338,6 @@ func (d *tunnelDNS) unreachable(server netip.Addr, datagram []byte) {
 	}
 }
 
-// sameQuestion: some errors come back without the question.
-func sameQuestion(q, a []byte) bool {
-	asked, ok := filter.ParseQuery(q)
-	if !ok {
-		return true
-	}
-	r, ok := filter.ParseResponse(a)
-	return !ok || r.Q.Raw == asked.Raw && r.Q.Type == asked.Type
-}
-
 // suspect: other works, and first has said nothing since began.
 func (d *tunnelDNS) suspect(first, other int, q []byte, began time.Time) {
 	d.check(d.ctx, first, other, q, began, d.start, func(q []byte, tries int) bool {
@@ -357,7 +347,7 @@ func (d *tunnelDNS) suspect(first, other int, q []byte, began time.Time) {
 			d.checks++
 			port := exitPortFirst + d.checks%(exitPortLast-exitPortFirst+1) // no app has these
 			d.mu.Unlock()
-			binary.BigEndian.PutUint16(q, uint16(rand.Uint32())) // #nosec G404 G115 -- judges only whether the server is there
+			_, _ = rand.Read(q[:2]) // never fails; the ports follow each other, so only the ID is hard to guess
 			ctx, cancel := context.WithTimeout(d.ctx, dnsNextAfter)
 			_, err := d.ask(ctx, first, port, q)
 			<-orAtOnce(ctx, err == nil)

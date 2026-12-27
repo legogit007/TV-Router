@@ -22,6 +22,7 @@ import (
 	"github.com/sagernet/sing-shadowsocks2/cipher"
 	M "github.com/sagernet/sing/common/metadata"
 
+	"github.com/legogit007/tv-router/golib/internal/dnsmatch"
 	"github.com/legogit007/tv-router/golib/internal/proxylink"
 )
 
@@ -497,7 +498,7 @@ func (c *Client) tryUDP(ctx context.Context) (ok, refused bool) {
 		_ = conn.SetReadDeadline(time.Now().Add(Times.UDPTry))
 		for {
 			n, err := conn.Read(b)
-			if isAnswer(q, b[:n]) {
+			if dnsmatch.IsAnswer(q, b[:n]) {
 				return true, false
 			}
 			if isTimeout(err) {
