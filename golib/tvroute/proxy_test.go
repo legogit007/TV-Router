@@ -1221,8 +1221,9 @@ func (d appsStay) Close() error {
 }
 
 // endsSoon waits a second for done, in short naps. When the machine is too busy
-// to run the test, each nap is late too, so what is waited for gets its turn. A
-// wait for the server, an app or a timer still takes too many naps.
+// to run the test, each nap is late too, so what is waited for gets its turn. The
+// second is then longer: a delay just over it shows only on a machine that isn't
+// busy, while a wait that doesn't end always shows.
 func endsSoon(done <-chan struct{}) bool {
 	for range 100 {
 		select {
@@ -1306,7 +1307,7 @@ func TestProxyEndsPromptly(t *testing.T) {
 					began := time.Now()
 					go func() { defer close(done); end(t, r) }()
 					if !endsSoon(done) {
-						t.Error("still ending after a second")
+						t.Errorf("still ending after %v", time.Since(began))
 						s.Stop()
 						select {
 						case <-done:
