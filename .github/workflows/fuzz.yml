@@ -38,6 +38,7 @@ jobs:
           - { package: ./internal/wgconf, target: FuzzParse }
           - { package: ./internal/proxylink, target: FuzzProxyLink }
           - { package: ./internal/proxyclient, target: FuzzProxyAnswers }
+          - { package: ./internal/dnsmatch, target: FuzzIsAnswer }
           - { package: ./internal/listbundle, target: FuzzInstall }
           - { package: ./phonesend, target: FuzzReadForm }
           - { package: ./phonesend, target: FuzzUnseal }
