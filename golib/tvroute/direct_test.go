@@ -18,6 +18,9 @@ import (
 	"time"
 
 	"gvisor.dev/gvisor/pkg/buffer"
+	"gvisor.dev/gvisor/pkg/tcpip"
+	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
+	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
 	"gvisor.dev/gvisor/pkg/tcpip/stack"
 	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
 
@@ -280,6 +283,77 @@ func TestDirectExitDropsConnectionWhileClosing(t *testing.T) {
 	<-handled
 	if n := d.active.Load(); n != 0 {
 		t.Errorf("%d connections outlived the exit", n)
+	}
+}
+
+// A server that answers just as the exit closes doesn't hold closing up. The
+// handshake with the app then starts after the stack was closed, and left
+// alone it would go on for two minutes.
+func TestDirectExitClosesDuringLateHandshake(t *testing.T) {
+	for name, end := range map[string]func(*Router){"Stop": (*Router).Stop, "RemoveDirect": (*Router).RemoveDirect} {
+		for _, to := range []string{"198.51.100.7:80", "[2001:db8::7]:80"} {
+			t.Run(name+" "+to, func(t *testing.T) {
+				r := NewRouter(nil, ownerAll(10001))
+				t.Cleanup(r.Stop)
+				dialing := make(chan struct{})
+				var other *gonet.TCPListener
+				opts := defaultDirectOpts()
+				opts.allow = func(netip.Addr) bool { return true }
+				opts.dial = func(ctx context.Context, _, _ string) (net.Conn, error) {
+					close(dialing)
+					<-ctx.Done()
+					// Ends once the stack's Close has listed what it aborts.
+					_, _ = other.Accept()
+					out, _ := net.Pipe()
+					return out, nil
+				}
+				if err := r.setDirect(nil, true, opts); err != nil {
+					t.Fatal(err)
+				}
+				if err := r.SetUidMap("10001=" + DirectExit); err != nil {
+					t.Fatal(err)
+				}
+				d := r.tuns[DirectExit].direct
+				var err error
+				if other, err = gonet.ListenTCP(d.st, tcpip.FullAddress{Port: 1}, ipv4.ProtocolNumber); err != nil {
+					t.Fatal(err)
+				}
+				hostTun, apps, err := testnet.CreateNetTUN([]netip.Addr{hostV4, hostV6}, nil, r.MTU())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := r.startWithDevice(hostTun); err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := context.WithCancel(context.Background())
+				dialled := make(chan struct{})
+				go func() {
+					defer close(dialled)
+					if c, err := apps.DialContext(ctx, "tcp", to); err == nil {
+						_ = c.Close()
+					}
+				}()
+				defer func() { cancel(); <-dialled }()
+				select {
+				case <-dialing:
+				case <-time.After(20 * time.Second):
+					t.Fatal("the app's connection never reached the exit")
+				}
+				ended := make(chan struct{})
+				go func() { defer close(ended); end(r) }()
+				select {
+				case <-ended:
+				case <-time.After(5 * time.Second):
+					t.Fatal("still closing after 5 seconds")
+				}
+				if n := d.dialed.Load(); n != 1 {
+					t.Errorf("%d connections opened, want the late one", n)
+				}
+				if n := d.active.Load(); n != 0 {
+					t.Errorf("%d connections outlived the exit", n)
+				}
+			})
+		}
 	}
 }
 

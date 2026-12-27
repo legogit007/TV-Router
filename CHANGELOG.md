@@ -7,6 +7,11 @@ how things work.
 
 ## [Unreleased]
 
+### Fixed
+- Turning routing off, or removing or changing a country, no longer looks stuck
+  for about two minutes when a server answered an app at that very moment. That
+  could happen with the direct exit and proxy countries.
+
 ### Security
 - On a proxy country, an answer to a DNS lookup that names another name, type or
   class than was asked for is no longer passed on to the app. Before, it was
