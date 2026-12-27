@@ -183,11 +183,22 @@ class RefusedChangeTest {
 
     private fun timesShown() = RoutingState.unseenRoutingNotices().count { it.line == context.getString(R.string.notice_update_failed) }
 
-    /** What TV Router's screen says; empty when another one is in front. */
+    /**
+     * What TV Router's screen says; empty when another one is in front. TV
+     * Router's is then brought back: the launcher may show a message of its own
+     * over it, and notices wait until TV Router is in front again.
+     */
     private fun screenText(): String {
         fun textOf(node: AccessibilityNodeInfo?): String =
             if (node == null) "" else "${node.text ?: ""}\n" + (0 until node.childCount).joinToString("") { textOf(node.getChild(it)) }
-        return textOf(instrumentation.uiAutomation.rootInActiveWindow?.takeIf { it.packageName == context.packageName }).trim()
+        val front = instrumentation.uiAutomation.rootInActiveWindow
+        if (front != null && front.packageName != context.packageName) {
+            // As the launcher does it, so that the open screen comes back rather than a second one.
+            val screen = "${context.packageName}/${MainActivity::class.java.name}"
+            shell("am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n $screen")
+            return ""
+        }
+        return textOf(front).trim()
     }
 
     private fun refusals() = RoutingState.recentLog().count { "VPN not established" in it }
