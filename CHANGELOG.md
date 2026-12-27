@@ -11,8 +11,15 @@ how things work.
 - On a proxy country, an answer to a DNS lookup that names another name, type or
   class than was asked for is no longer passed on to the app. Before, it was
   enough that the answer had the lookup's number.
-- The lookups that TV Router uses to check a proxy have numbers that can't be
-  predicted. Before, they came from the TV's clock.
+- The same goes for the normal network with several DNS servers, and for a
+  WireGuard config with several or with one that has an IPv6 address. Before, the
+  normal network passed on anything that came from a DNS server's address, and a
+  WireGuard config answers of another class or that couldn't be read. These no
+  longer end the lookup either, nor make a DNS server that is off look as if it
+  works.
+- The lookups that TV Router uses to check a proxy, or a DNS server that went
+  silent, have numbers that can't be predicted. Those for a proxy came from the
+  TV's clock before.
 
 ## [0.25.1] - 2026-12-27
 

@@ -21,6 +21,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/legogit007/tv-router/golib/internal/dnsmatch"
 	"github.com/legogit007/tv-router/golib/internal/proxylink"
 	"github.com/legogit007/tv-router/golib/internal/proxytest"
 )
@@ -1248,7 +1249,7 @@ func FuzzProxyAnswers(f *testing.F) {
 			_, _ = conn.Write([]byte{0, 0, 1, 0})
 			_ = conn.Close()
 		}
-		if isAnswer(streamed, packets) { // whatever the app and the server send
+		if dnsmatch.IsAnswer(streamed, packets) { // whatever the app and the server send
 			fitUDP(streamed, packets)
 		}
 	})

@@ -1,7 +1,6 @@
 package proxyclient
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/binary"
@@ -9,6 +8,8 @@ import (
 	"net"
 	"net/netip"
 	"time"
+
+	"github.com/legogit007/tv-router/golib/internal/dnsmatch"
 )
 
 // DNS over TCP. An app's UDP query goes to its resolver on a TCP connection
@@ -170,51 +171,12 @@ func roundTrip(ctx context.Context, conn net.Conn, q []byte) (a []byte, err erro
 		if err := readFull(conn, a); err != nil {
 			return err
 		}
-		if !isAnswer(q, a) {
+		if !dnsmatch.IsAnswer(q, a) {
 			return errors.New("not an answer to the query")
 		}
 		return nil
 	})
 	return a, err
-}
-
-// isAnswer reports whether a is a response to q: it has q's ID and repeats q's
-// question, which only some answers may leave out.
-func isAnswer(q, a []byte) bool {
-	if len(q) < dnsHeader || len(a) < dnsHeader || a[0] != q[0] || a[1] != q[1] || a[2]&0x80 == 0 {
-		return false
-	}
-	asked, got := binary.BigEndian.Uint16(q[4:]), binary.BigEndian.Uint16(a[4:])
-	end := skipQuestion(q)
-	switch {
-	case asked != 0 && end == dnsHeader:
-		return true // several questions, or one that can't be read: the app's to judge
-	case asked == 0 || got == 0:
-		// Some servers leave the question out of an error, of an answer cut
-		// short, and of any answer to something other than a lookup.
-		return got == 0 && (asked == 0 || a[3]&0xf != 0 || a[2]&0x02 != 0 || q[2]&0x78 != 0)
-	}
-	name := end - 4 // the type and class follow
-	return skipQuestion(a) == end && equalNames(q[dnsHeader:name], a[dnsHeader:name]) && bytes.Equal(q[name:end], a[name:end])
-}
-
-// equalNames compares names of the same length. Some apps mix capitals into a
-// name and some servers don't keep them, so case doesn't count: that of ASCII
-// letters, as DNS knows no other.
-func equalNames(a, b []byte) bool {
-	for i := range a {
-		if lower(a[i]) != lower(b[i]) {
-			return false
-		}
-	}
-	return true
-}
-
-func lower(c byte) byte {
-	if c >= 'A' && c <= 'Z' {
-		c += 'a' - 'A'
-	}
-	return c
 }
 
 // fitUDP returns a, or if it is larger than the app takes by UDP, an empty

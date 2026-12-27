@@ -223,6 +223,9 @@ type flow struct {
 	// Over TCP to one of several DNS servers (tunneldns.go): the one asked
 	// first, and how many have been tried.
 	dnsFirst, dnsTries atomic.Int32
+	// noQuery: the app sent something else than DNS queries to the VPN DNS
+	// address, so anything may be the answer.
+	noQuery atomic.Bool
 }
 
 // What is known of a flow's TCP connection.
@@ -978,7 +981,11 @@ func (r *Router) fromApps(b []byte) {
 		}
 	}
 	if f.dnsRedir {
-		switch payload := p.b[p.l4+8:]; {
+		payload := p.b[p.l4+8:]
+		if p.proto == protoUDP && !isQuery(payload) {
+			f.noQuery.Store(true)
+		}
+		switch {
 		case t.names == nil:
 			p.setDst(t.dns4)
 		case p.proto == protoUDP && len(payload) >= dnsHeader:
@@ -1103,8 +1110,10 @@ func (r *Router) fromTunnel(t *tunnel, b []byte) {
 		r.mu.Lock()
 		f := r.flows[flowKey{p.proto, p.dport, dnsV4, 53}]
 		r.mu.Unlock()
+		// What is too short for DNS would end the lookup of an app that waits for
+		// one, so only an app that sent something else gets it.
 		if f != nil && f.t == t && f.dnsRedir && slices.Contains(t.names.addrs, p.src) &&
-			(p.proto == protoTCP || len(p.b) < p.l4+8+dnsHeader) {
+			(p.proto == protoTCP || len(p.b) < p.l4+8+dnsHeader && f.noQuery.Load()) {
 			if p, ok = t.names.in(p, f); ok {
 				r.toApp(t, p, f)
 			}
