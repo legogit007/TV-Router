@@ -2,11 +2,14 @@ package proxyclient
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/binary"
 	"errors"
 	"net"
 	"net/netip"
 	"time"
+
+	"github.com/legogit007/tv-router/golib/internal/dnsmatch"
 )
 
 // DNS over TCP. An app's UDP query goes to its resolver on a TCP connection
@@ -168,17 +171,12 @@ func roundTrip(ctx context.Context, conn net.Conn, q []byte) (a []byte, err erro
 		if err := readFull(conn, a); err != nil {
 			return err
 		}
-		if !isAnswer(q, a) {
+		if !dnsmatch.IsAnswer(q, a) {
 			return errors.New("not an answer to the query")
 		}
 		return nil
 	})
 	return a, err
-}
-
-// isAnswer reports whether a is a response with q's ID.
-func isAnswer(q, a []byte) bool {
-	return len(a) >= dnsHeader && a[0] == q[0] && a[1] == q[1] && a[2]&0x80 != 0
 }
 
 // fitUDP returns a, or if it is larger than the app takes by UDP, an empty
@@ -248,7 +246,10 @@ func udpSize(q []byte) int {
 }
 
 // checkQuery asks for the root's name servers, which every resolver knows.
+// Its ID can't be predicted, so that an answer is hard to make up for someone
+// who doesn't see the query.
 func checkQuery() []byte {
-	id := uint16(time.Now().UnixNano() >> 10)
-	return append(binary.BigEndian.AppendUint16(nil, id), 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1)
+	q := []byte{0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1}
+	_, _ = rand.Read(q[:2]) // never fails
+	return q
 }

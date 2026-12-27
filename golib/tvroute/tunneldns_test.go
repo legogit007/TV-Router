@@ -231,21 +231,136 @@ func TestRepeatedLookupIsSentAgain(t *testing.T) {
 	}
 }
 
+// waits reports whether a question from port to the server is unanswered.
+func (l *dnsLab) waits(port uint16, server int) bool {
+	d := l.tn.names
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for k, ws := range d.asked {
+		if k.port == port && slices.ContainsFunc(ws, func(w *dnsWaiter) bool { return w.server == server }) {
+			return true
+		}
+	}
+	return false
+}
+
+// begin sends a lookup, and returns when its answer may come.
+func (l *dnsLab) begin(t *testing.T, port uint16, q []byte) {
+	t.Helper()
+	l.fromApps(buildPacket(t, false, protoUDP, HostIPv4, DNSIPv4, port, 53, q))
+	waitFor(t, "the lookup", &lineLog{}, func() bool { return l.waits(port, 0) })
+}
+
+// The lookup goes on, and the server hasn't been heard from.
 func TestWrongDNSAnswersAreIgnored(t *testing.T) {
 	t.Parallel()
 	l := newDNSLab(t, "off", dnsA4, dnsB4)
 	l.say = func(string, []byte) []byte { return nil }
-	l.look(t, 41000, "a.example.com", 50*time.Millisecond)
-	for _, a := range [][]byte{
-		buildUDP(netip4(dnsA4), l.tn.addr4, 53, 41000, dnsAnswer(dnsQuery("b.example.com", filter.TypeA), 0)),     // another name
-		buildUDP(netip4(dnsA4), l.tn.addr4, 53, 41001, dnsAnswer(dnsQuery("a.example.com", filter.TypeA), 0)),     // another port
-		buildUDP(netip4(dnsB4), l.tn.addr4, 53, 41000, dnsAnswer(dnsQuery("a.example.com", filter.TypeA), 0)),     // not asked yet
-		buildUDP(netip4("1.1.1.1"), l.tn.addr4, 53, 41000, dnsAnswer(dnsQuery("a.example.com", filter.TypeA), 0)), // no server of ours
-	} {
-		l.fromTunnel(l.tn, a)
+	q := dnsQuery("a.example.com", filter.TypeA)
+	l.begin(t, 41000, q)
+	wrong := map[string][]byte{
+		"another port":       buildUDP(netip4(dnsA4), l.tn.addr4, 53, 41001, dnsAnswer(q, 0)),
+		"no server of ours":  buildUDP(netip4("1.1.1.1"), l.tn.addr4, 53, 41000, dnsAnswer(q, 0)),
+		"short, from others": buildUDP(netip4("1.1.1.1"), l.tn.addr4, 53, 41000, []byte("x")),
 	}
-	if n := len(l.h.take()); n != 0 {
-		t.Errorf("%d answers", n)
+	for name, a := range notAnswers(q) {
+		wrong[name] = buildUDP(netip4(dnsA4), l.tn.addr4, 53, 41000, a)
+	}
+	ignored := func(name string, p []byte) {
+		l.fromTunnel(l.tn, p)
+		if got := l.h.take(); len(got) != 0 {
+			t.Errorf("%s: the app got %x", name, got)
+		}
+		if !l.waits(41000, 0) {
+			t.Errorf("%s: taken", name)
+			l.begin(t, 41000, q)
+		}
+	}
+	// First, as the second server is asked before long.
+	ignored("not asked yet", buildUDP(netip4(dnsB4), l.tn.addr4, 53, 41000, dnsAnswer(q, 0)))
+	for name, p := range wrong {
+		ignored(name, p)
+	}
+	if l.tn.names.heardSince(0, time.Time{}) {
+		t.Error("the server counts as heard")
+	}
+	l.fromTunnel(l.tn, buildUDP(netip4(dnsA4), l.tn.addr4, 53, 41000, dnsAnswer(q, 0)))
+	if a := l.answer(t, 41000, longWait); !slices.Equal(a, dnsAnswer(q, 0)) {
+		t.Errorf("then the answer: %x", a)
+	}
+}
+
+// Whoever saw an app's lookup can't tell the ID of a check that repeats it.
+func TestDNSCheckHasItsOwnID(t *testing.T) {
+	t.Parallel()
+	l := newDNSLab(t, "off", dnsA4, dnsB4)
+	asked := make(chan []byte, 10)
+	l.say = func(_ string, q []byte) []byte { asked <- slices.Clone(q); return nil }
+	app := dnsQuery("a.example.com", filter.TypeA)
+	d := l.tn.names
+	d.answered(0, app, dnsAnswer(app, 0)) // so it is what the check asks
+	d.suspect(0, 1, nil, time.Now())
+	var ids []uint16
+	for range dnsChecks {
+		q := <-asked
+		if !slices.Equal(q[2:], app[2:]) {
+			t.Errorf("asked %x", q)
+		}
+		ids = append(ids, binary.BigEndian.Uint16(q))
+	}
+	if len(slices.Compact(slices.Clone(ids))) == 1 { // by chance once in 2^32
+		t.Errorf("every check has the ID %#x", ids[0])
+	}
+	if known := *d.heard[0].known.Load(); !slices.Equal(known, dnsQuery("a.example.com", filter.TypeA)) {
+		t.Errorf("the known question is now %x", known)
+	}
+}
+
+// Nor do they keep a server that is off in its place.
+func TestWrongAnswersDoNotShowThatADNSServerWorks(t *testing.T) {
+	t.Parallel()
+	l := newDNSLab(t, "off", dnsA4, dnsB4)
+	l.say = func(server string, q []byte) []byte {
+		if server == dnsA4 {
+			return changed(dnsAnswer(q, 0), len(q)-1, 3) // another class
+		}
+		return dnsAnswer(q, 0)
+	}
+	if a := l.look(t, 41000, "a.example.com", longWait); a == nil || a[len(dnsQuery("a.example.com", 1))-1] != 1 {
+		t.Fatalf("answer %x", a)
+	}
+	waitFor(t, "the first server to lose its place", &lineLog{}, func() bool { return l.tn.names.first() == 1 })
+}
+
+// Answers that come without the question, or not quite as it was asked.
+func TestLooseDNSAnswersAreTaken(t *testing.T) {
+	t.Parallel()
+	q := dnsQuery("a.example.com", filter.TypeA)
+	two, pointing := twoQuestions(), slices.Concat(q[:dnsHeader], []byte{1, 'a', 0xc0, 4, 0, 1, 0, 1})
+	update, response := changed(q, 2, 5<<3), changed(q, 2, 0x81)
+	type exchange struct{ q, a []byte }
+	cases := map[string]exchange{
+		"capitals":              {dnsQuery("A.exAMple.com", filter.TypeA), dnsAnswer(q, 0)},
+		"update":                {update, []byte{q[0], q[1], 0x80 | 5<<3, 0, 0, 0, 0, 0, 0, 0, 0, 0}},
+		"two questions":         {two, changed(two, 2, 0x81)},
+		"two questions refused": {two, filter.FormatError(two)},
+		"a name that points":    {pointing, slices.Concat(changed(q[:dnsHeader], 2, 0x81), []byte{1, 'a', 0, 0, 1, 0, 1})},
+		"no query":              {response, q},
+	}
+	for name, a := range bareAnswers(q) {
+		cases[name] = exchange{q, a}
+	}
+	l := newDNSLab(t, "off", dnsA4, dnsB4)
+	port := uint16(41000)
+	for name, c := range cases {
+		l.mu.Lock()
+		l.say = func(string, []byte) []byte { return c.a }
+		l.mu.Unlock()
+		port++
+		l.fromApps(buildPacket(t, false, protoUDP, HostIPv4, DNSIPv4, port, 53, c.q))
+		if a := l.answer(t, port, longWait); !slices.Equal(a, c.a) {
+			t.Errorf("%s: answer %x, want %x", name, a, c.a)
+		}
 	}
 }
 
@@ -280,6 +395,24 @@ func TestShortDNSPacketsPass(t *testing.T) {
 	l.fromTunnel(l.tn, buildUDP(p.dst, p.src, 53, 41000, []byte("y")))
 	if a := l.answer(t, 41000, time.Second); string(a) != "y" {
 		t.Errorf("answer %q", a)
+	}
+}
+
+// An app that sent something else gets what comes back, whatever it is, also
+// while it waits for a lookup.
+func TestShortDNSPacketsPassToWhoeverSentNoQuery(t *testing.T) {
+	t.Parallel()
+	l := newDNSLab(t, "off", dnsA4, dnsB4)
+	l.say = func(string, []byte) []byte { return nil }
+	q := dnsQuery("a.example.com", filter.TypeA)
+	for i, m := range [][]byte{[]byte("x"), changed(q, 2, 0x80)} {
+		port := uint16(41000 + i)
+		l.fromApps(buildPacket(t, false, protoUDP, HostIPv4, DNSIPv4, port, 53, m))
+		l.begin(t, port, q)
+		l.fromTunnel(l.tn, buildUDP(netip4(dnsA4), l.tn.addr4, 53, port, []byte("y")))
+		if a := l.answer(t, port, longWait); string(a) != "y" {
+			t.Errorf("after %x: answer %q", m, a)
+		}
 	}
 }
 
