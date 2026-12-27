@@ -7,6 +7,11 @@ how things work.
 
 ## [Unreleased]
 
+### Fixed
+- Turning routing off, or removing or changing a country, no longer looks stuck
+  for about two minutes when a server answered an app at that very moment. That
+  could happen with the direct exit and proxy countries.
+
 ## [0.25.1] - 2026-12-27
 
 ### Fixed

@@ -299,9 +299,21 @@ type directLink struct {
 	*channel.Endpoint // its queue isn't used
 	out               chan *stack.PacketBuffer
 	done              <-chan struct{} // closed when the exit closes: nothing waits any more
+	late              chan struct{}   // holds one: something was sent since done
 }
 
 func (l *directLink) WritePackets(pkts stack.PacketBufferList) (int, tcpip.Error) {
+	// The select below may pick the queue though done is closed, and
+	// endHandshakes must hear of every packet sent since.
+	select {
+	case <-l.done:
+		select {
+		case l.late <- struct{}{}:
+		default:
+		}
+		return 0, &tcpip.ErrClosedForSend{}
+	default:
+	}
 	for i, pkt := range pkts.AsSlice() {
 		p := pkt.Clone()
 		select {
@@ -347,7 +359,7 @@ func newDirectNet(p *pipeTUN, dns []netip.Addr, opts directOpts, logf func(strin
 		TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol, udp.NewProtocol},
 	})
 	ctx, cancel := context.WithCancel(context.Background())
-	ep := &directLink{Endpoint: channel.New(0, directMTU, ""), out: make(chan *stack.PacketBuffer, directQueue), done: ctx.Done()}
+	ep := &directLink{Endpoint: channel.New(0, directMTU, ""), out: make(chan *stack.PacketBuffer, directQueue), done: ctx.Done(), late: make(chan struct{}, 1)}
 	fail := func(step string, e tcpip.Error) (*directNet, error) {
 		cancel()
 		st.Close()
@@ -766,6 +778,29 @@ func (d *directNet) close() {
 	}
 	d.st.Close()
 	d.pumps.Wait()
-	d.flows.Wait()
+	d.endHandshakes()
 	d.st.Wait()
+}
+
+// endHandshakes waits for every flow, and ends the handshakes with apps that
+// began too late for the stack's Close, which aborts only the endpoints it has
+// by then. CreateEndpoint can't be cancelled and would try for two minutes.
+// It registers its endpoint before it sends the SYN-ACK, so by the time the
+// closed link hears of that packet, the endpoint is there to abort.
+func (d *directNet) endHandshakes() {
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		d.flows.Wait()
+	}()
+	for {
+		select {
+		case <-ended:
+			return
+		case <-d.ep.late:
+			for _, e := range d.st.RegisteredEndpoints() {
+				e.Abort()
+			}
+		}
+	}
 }
