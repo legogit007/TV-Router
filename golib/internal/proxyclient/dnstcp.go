@@ -1,7 +1,9 @@
 package proxyclient
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/binary"
 	"errors"
 	"net"
@@ -176,9 +178,43 @@ func roundTrip(ctx context.Context, conn net.Conn, q []byte) (a []byte, err erro
 	return a, err
 }
 
-// isAnswer reports whether a is a response with q's ID.
+// isAnswer reports whether a is a response to q: it has q's ID and repeats q's
+// question, which only some answers may leave out.
 func isAnswer(q, a []byte) bool {
-	return len(a) >= dnsHeader && a[0] == q[0] && a[1] == q[1] && a[2]&0x80 != 0
+	if len(q) < dnsHeader || len(a) < dnsHeader || a[0] != q[0] || a[1] != q[1] || a[2]&0x80 == 0 {
+		return false
+	}
+	asked, got := binary.BigEndian.Uint16(q[4:]), binary.BigEndian.Uint16(a[4:])
+	end := skipQuestion(q)
+	switch {
+	case asked != 0 && end == dnsHeader:
+		return true // several questions, or one that can't be read: the app's to judge
+	case asked == 0 || got == 0:
+		// Some servers leave the question out of an error, of an answer cut
+		// short, and of any answer to something other than a lookup.
+		return got == 0 && (asked == 0 || a[3]&0xf != 0 || a[2]&0x02 != 0 || q[2]&0x78 != 0)
+	}
+	name := end - 4 // the type and class follow
+	return skipQuestion(a) == end && equalNames(q[dnsHeader:name], a[dnsHeader:name]) && bytes.Equal(q[name:end], a[name:end])
+}
+
+// equalNames compares names of the same length. Some apps mix capitals into a
+// name and some servers don't keep them, so case doesn't count: that of ASCII
+// letters, as DNS knows no other.
+func equalNames(a, b []byte) bool {
+	for i := range a {
+		if lower(a[i]) != lower(b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func lower(c byte) byte {
+	if c >= 'A' && c <= 'Z' {
+		c += 'a' - 'A'
+	}
+	return c
 }
 
 // fitUDP returns a, or if it is larger than the app takes by UDP, an empty
@@ -248,7 +284,10 @@ func udpSize(q []byte) int {
 }
 
 // checkQuery asks for the root's name servers, which every resolver knows.
+// Its ID can't be predicted, so that an answer is hard to make up for someone
+// who doesn't see the query.
 func checkQuery() []byte {
-	id := uint16(time.Now().UnixNano() >> 10)
-	return append(binary.BigEndian.AppendUint16(nil, id), 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1)
+	q := []byte{0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1}
+	_, _ = rand.Read(q[:2]) // never fails
+	return q
 }

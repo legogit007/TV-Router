@@ -7,6 +7,13 @@ how things work.
 
 ## [Unreleased]
 
+### Security
+- On a proxy country, an answer to a DNS lookup that names another name, type or
+  class than was asked for is no longer passed on to the app. Before, it was
+  enough that the answer had the lookup's number.
+- The lookups that TV Router uses to check a proxy have numbers that can't be
+  predicted. Before, they came from the TV's clock.
+
 ## [0.25.1] - 2026-12-27
 
 ### Fixed
