@@ -15,15 +15,18 @@ package tvroute
 
 import (
 	"context"
-	"errors"
+	"crypto/rand"
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"gvisor.dev/gvisor/pkg/tcpip/stack"
+
+	"github.com/legogit007/tv-router/golib/internal/dnsmatch"
 )
 
 const (
@@ -106,6 +109,32 @@ func worthOf(answer []byte) dnsWorth {
 		return dnsNoName
 	}
 	return dnsSettles
+}
+
+// isQuery tells DNS queries from whatever else an app sends to a DNS server.
+func isQuery(m []byte) bool { return len(m) >= dnsHeader && m[2]&0x80 == 0 }
+
+// answers reports whether a, from the server that an app's packet q went to, is
+// the answer to it. Something other than a query has nothing to match an answer
+// with: there it is whatever comes back.
+func answers(q, a []byte) bool {
+	if !isQuery(q) {
+		return len(a) > 0
+	}
+	return dnsmatch.IsAnswer(q, a)
+}
+
+// readAnswer reads from c until the answer to q comes, or until c's deadline.
+func readAnswer(c net.Conn, q, buf []byte) ([]byte, error) {
+	for {
+		n, err := c.Read(buf)
+		if err != nil {
+			return nil, err
+		}
+		if answers(q, buf[:n]) {
+			return buf[:n], nil
+		}
+	}
 }
 
 // dnsTry is one lookup, or one connection, tried at several servers.
@@ -286,12 +315,19 @@ func (d *directNet) dnsAnswers(s *dnsServers, i int, q []byte, tries int, since 
 	defer context.AfterFunc(d.ctx, func() { _ = c.Close() })()
 	buf, _ := udpBufs.Get().(*[directUDPBuf]byte)
 	defer udpBufs.Put(buf)
+	check := q
+	if isQuery(q) {
+		// The app's ID is known to whoever saw its lookup. All tries have the
+		// same one, so that a late answer still counts.
+		check = slices.Clone(q)
+		_, _ = rand.Read(check[:2]) // never fails
+	}
 	for range tries {
 		next := time.Now().Add(dnsNextAfter)
-		_, _ = c.Write(q) // fails when the last one was refused; the next may not be
+		_, _ = c.Write(check) // fails when the last one was refused; the next may not be
 		_ = c.SetReadDeadline(next)
-		if n, err := c.Read(buf[:]); err == nil && n > 0 {
-			s.answered(i, q, buf[:n])
+		if a, err := readAnswer(c, check, buf[:]); err == nil {
+			s.answered(i, q, a)
 			return true
 		}
 		select {
@@ -387,13 +423,10 @@ func (d *directNet) askDNS(ctx context.Context, s *dnsServers, i int, q []byte) 
 	}
 	buf, _ := udpBufs.Get().(*[directUDPBuf]byte)
 	defer udpBufs.Put(buf)
-	n, err := c.Read(buf[:])
+	a, err := readAnswer(c, q, buf[:])
 	if err != nil {
 		return nil, err
 	}
-	if n == 0 {
-		return nil, errors.New("empty answer")
-	}
-	s.answered(i, q, buf[:n])
-	return append([]byte(nil), buf[:n]...), nil
+	s.answered(i, q, a)
+	return append([]byte(nil), a...), nil
 }

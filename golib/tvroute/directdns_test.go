@@ -1,12 +1,17 @@
 package tvroute
 
 import (
+	"bytes"
 	"context"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/legogit007/tv-router/golib/filter"
 )
 
 const (
@@ -281,5 +286,255 @@ func TestDirectExitWaitsForDNSServers(t *testing.T) {
 	}
 	if err := ask(3 * time.Second); err != nil {
 		t.Errorf("after the network arrived: %v", err)
+	}
+}
+
+// dnsSays is a server that sends what say makes of each packet, in order.
+func dnsSays(t *testing.T, say func(q []byte) [][]byte) string {
+	c, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	go func() {
+		b := make([]byte, 1500)
+		for {
+			n, from, err := c.ReadFrom(b)
+			if err != nil {
+				return
+			}
+			for _, a := range say(bytes.Clone(b[:n])) {
+				_, _ = c.WriteTo(a, from)
+			}
+		}
+	}()
+	return c.LocalAddr().String()
+}
+
+// changed is a copy of b with other bytes from at on.
+func changed(b []byte, at int, v ...byte) []byte {
+	b = bytes.Clone(b)
+	copy(b[at:], v)
+	return b
+}
+
+// notAnswers are DNS messages that don't answer q, which has one question.
+func notAnswers(q []byte) map[string][]byte {
+	good := dnsAnswer(q, 0)
+	qq, _ := filter.ParseQuery(q)
+	return map[string][]byte{
+		"another ID":            changed(good, 0, q[0]^1),
+		"not a response":        changed(good, 2, 1),
+		"the query itself":      q,
+		"another name":          changed(good, dnsHeader+1, 'z'),
+		"another type":          changed(good, qq.End-3, filter.TypeAAAA),
+		"another class":         changed(good, qq.End-1, 3),
+		"no question":           {q[0], q[1], 0x81, 0x80, 0, 0, 0, 0, 0, 0, 0, 0},
+		"question missing":      good[:dnsHeader],
+		"question cut short":    good[:qq.End-2],
+		"an error, wrong name":  changed(dnsAnswer(q, rcodeServFail), dnsHeader+1, 'z'),
+		"a name that points":    changed(good, dnsHeader, 0xc0, dnsHeader),
+		"more than one of them": changed(good, 5, 2),
+		"nothing":               {},
+		"a single byte":         {'x'},
+	}
+}
+
+// bareAnswers come without the question, as some servers send them.
+func bareAnswers(q []byte) map[string][]byte {
+	bare := func(flags, rcode byte) []byte { return []byte{q[0], q[1], flags, rcode, 0, 0, 0, 0, 0, 0, 0, 0} }
+	return map[string][]byte{
+		"bad format": bare(0x81, 1), "failed": bare(0x81, rcodeServFail), "refused": bare(0x81, rcodeRefused),
+		"cut short": bare(0x83, 0),
+	}
+}
+
+// longWait is for what comes at once unless it is lost: a slow machine passes.
+const longWait = 15 * time.Second
+
+// What isn't an answer to the lookup reaches no app and ends no lookup.
+func TestDirectLookupWaitsForItsAnswer(t *testing.T) {
+	for name := range notAnswers(dnsQuestion(7, 'a')) {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := twoDNSConn(t, dnsSays(t, func(q []byte) [][]byte {
+				return [][]byte{notAnswers(q)[name], dnsAnswer(q, 0)}
+			}), silentPeer(t))
+			q := dnsQuestion(7, 'a')
+			if _, err := c.Write(q); err != nil {
+				t.Fatal(err)
+			}
+			_ = c.SetReadDeadline(time.Now().Add(longWait))
+			b := make([]byte, 200)
+			if n, err := c.Read(b); err != nil || !bytes.Equal(b[:n], dnsAnswer(q, 0)) {
+				t.Errorf("answer %x, %v", b[:n], err)
+			}
+		})
+	}
+}
+
+// A first server from which nothing but that comes is as good as off.
+func TestWrongAnswersDoNotShowThatADirectDNSServerWorks(t *testing.T) {
+	t.Parallel()
+	look := twoDNSNames(t, dnsSays(t, func(q []byte) [][]byte {
+		return slices.Collect(maps.Values(notAnswers(q)))
+	}), dnsStub(t, rcodeNXDomain, 0))
+	if got, took := look('a'); got != rcodeNXDomain || took < dnsNextAfter-dnsNextAfter/10 {
+		t.Errorf("code %d after %v", got, took)
+	}
+	for range 10 { // until it is found to be off
+		if _, took := look('b'); took < dnsNextAfter {
+			return
+		}
+	}
+	t.Error("the first server is still asked first")
+}
+
+// The check of a silent server goes on listening too.
+func TestDNSCheckWaitsForItsAnswer(t *testing.T) {
+	for name, right := range map[string]bool{"wrong ones only": false, "the right one last": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			asked := make(chan struct{}, 10)
+			home := dnsSays(t, func(q []byte) [][]byte {
+				asked <- struct{}{}
+				out := slices.Collect(maps.Values(notAnswers(q)))
+				if right {
+					out = append(out, dnsAnswer(q, 0))
+				}
+				return out
+			})
+			d, s := oneDirectDNS(t, home)
+			began := time.Now()
+			if got := d.dnsAnswers(s, 0, dnsQuestion(7, 'a'), 2, began); got != right {
+				t.Errorf("answers: %v", got)
+			}
+			if got := s.heardSince(0, began); got != right {
+				t.Errorf("heard: %v", got)
+			}
+			tries := 2
+			if right {
+				tries = 1
+			}
+			if len(asked) != tries {
+				t.Errorf("asked %d times", len(asked))
+			}
+		})
+	}
+}
+
+func TestDirectAnswersWithoutQuestion(t *testing.T) {
+	for name := range bareAnswers(dnsQuestion(7, 'a')) {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := twoDNSConn(t, dnsSays(t, func(q []byte) [][]byte { return [][]byte{bareAnswers(q)[name]} }), silentPeer(t))
+			q := dnsQuestion(7, 'a')
+			if _, err := c.Write(q); err != nil {
+				t.Fatal(err)
+			}
+			_ = c.SetReadDeadline(time.Now().Add(longWait))
+			b := make([]byte, 100)
+			if n, err := c.Read(b); err != nil || !bytes.Equal(b[:n], bareAnswers(q)[name]) {
+				t.Errorf("answer %x, %v", b[:n], err)
+			}
+		})
+	}
+}
+
+// What an app sends there that isn't a DNS query has nothing to match an
+// answer with: the first one is passed on.
+func TestDirectPacketsThatAreNoQueries(t *testing.T) {
+	for name, m := range map[string][]byte{"short": []byte("x"), "a response": changed(dnsQuestion(7, 'a'), 2, 0x80)} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := twoDNSConn(t, dnsSays(t, func([]byte) [][]byte { return [][]byte{{'y'}} }), silentPeer(t))
+			if _, err := c.Write(m); err != nil {
+				t.Fatal(err)
+			}
+			_ = c.SetReadDeadline(time.Now().Add(longWait))
+			b := make([]byte, 100)
+			if n, err := c.Read(b); err != nil || string(b[:n]) != "y" {
+				t.Errorf("answer %q, %v", b[:n], err)
+			}
+		})
+	}
+}
+
+// Nothing listens at the first server: the next one is asked at once.
+func TestClosedFirstDNSServerIsPassedOverAtOnce(t *testing.T) {
+	t.Parallel()
+	// Connected to a port of its own choice, this one is closed to all others,
+	// and no other test can get it meanwhile.
+	closed, err := net.DialUDP("udp4", nil, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 9})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = closed.Close() }()
+	if got, took := twoDNS(t, closed.LocalAddr().String(), dnsStub(t, rcodeOK, 0))(); got != rcodeOK || took >= dnsNextAfter {
+		t.Errorf("code %d after %v", got, took)
+	}
+}
+
+// oneDirectDNS is a direct exit whose network has one DNS server.
+func oneDirectDNS(t *testing.T, server string) (*directNet, *dnsServers) {
+	t.Helper()
+	r := NewRouter(nil, ownerAll(10001))
+	t.Cleanup(r.Stop)
+	lab := &directLab{to: map[string]string{"udp 203.0.113.53:53": server}}
+	if err := r.setDirect([]netip.Addr{netip4("203.0.113.53")}, false, labOpts(lab)); err != nil {
+		t.Fatal(err)
+	}
+	d := r.tuns[DirectExit].direct
+	return d, d.dns.Load()
+}
+
+// Whoever saw an app's lookup can't tell the ID of a check that repeats it.
+func TestDirectDNSCheckHasItsOwnID(t *testing.T) {
+	t.Parallel()
+	asked := make(chan []byte, 10)
+	d, s := oneDirectDNS(t, dnsSays(t, func(q []byte) [][]byte {
+		asked <- q
+		return [][]byte{dnsAnswer(q, 0)}
+	}))
+	app := dnsQuestion(7, 'a')
+	var ids [][]byte
+	for range 4 {
+		if !d.dnsAnswers(s, 0, app, 1, time.Now()) {
+			t.Fatal("no answer")
+		}
+		q := <-asked
+		if !bytes.Equal(q[2:], app[2:]) {
+			t.Errorf("asked %x", q)
+		}
+		ids = append(ids, q[:2])
+	}
+	if same := slices.CompactFunc(slices.Clone(ids), bytes.Equal); len(same) == 1 { // by chance once in 2^48
+		t.Errorf("every check has the ID %x", same[0])
+	}
+	if known := *s.heard[0].known.Load(); !bytes.Equal(app, dnsQuestion(7, 'a')) || !bytes.Equal(known, app) {
+		t.Errorf("the app's question is now %x, the known one %x", app, known)
+	}
+}
+
+func TestDirectDNSCheckLeavesOtherPacketsAlone(t *testing.T) {
+	t.Parallel()
+	asked := make(chan []byte, 10)
+	d, s := oneDirectDNS(t, dnsSays(t, func(q []byte) [][]byte { asked <- q; return [][]byte{{'y'}} }))
+	for _, m := range [][]byte{[]byte("x"), changed(dnsQuestion(7, 'a'), 2, 0x80)} {
+		if !d.dnsAnswers(s, 0, m, 1, time.Now()) {
+			t.Fatal("no answer")
+		}
+		if q := <-asked; !bytes.Equal(q, m) {
+			t.Errorf("sent %x for %x", q, m)
+		}
+	}
+}
+
+// An answer to the check's first packet counts when the second is out.
+func TestDirectDNSCheckHearsALateAnswer(t *testing.T) {
+	t.Parallel()
+	d, s := oneDirectDNS(t, dnsStub(t, rcodeOK, dnsNextAfter+dnsNextAfter/2))
+	if !d.dnsAnswers(s, 0, dnsQuestion(7, 'a'), dnsChecks, time.Now()) {
+		t.Error("not heard")
 	}
 }
