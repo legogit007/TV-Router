@@ -29,13 +29,19 @@ network_error="Received status code (408|429|5[0-9][0-9]) from server|Could not 
 # download failure run with --debug, show only the lines a normal run shows,
 # and print the failed requests if they fail too.
 debug=false
+
+# --stacktrace: without it, a failure in one of the Android plugin's packaging
+# threads can end the build with no reason in the log, because Gradle leaves
+# out a cause whose message was lost between threads. A failure that happens
+# once can't be looked at again, so every run has it. --debug doesn't include
+# it.
 for wait in 60 180 0; do
   if $debug; then
-    ./gradlew "$@" --debug > "$log" 2>&1
+    ./gradlew "$@" --stacktrace --debug > "$log" 2>&1
     status=$?
     sed -nE 's/^[^ ]+ \[(QUIET|LIFECYCLE|WARN|ERROR)\] \[[^]]*\] ?//p' "$log"
   else
-    ./gradlew "$@" 2>&1 | tee "$log"
+    ./gradlew "$@" --stacktrace 2>&1 | tee "$log"
     status=${PIPESTATUS[0]}
   fi
   [ "$status" -eq 0 ] && exit 0
