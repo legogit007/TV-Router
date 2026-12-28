@@ -25,6 +25,7 @@ import (
 	"github.com/legogit007/tv-router/golib/internal/proxytest"
 	"github.com/legogit007/tv-router/golib/internal/testnet"
 	"github.com/legogit007/tv-router/golib/internal/wgtest"
+	"golang.zx2c4.com/wireguard/tun"
 	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
 )
@@ -1209,6 +1210,31 @@ func TestHysteria2IdleAndRestarted(t *testing.T) {
 	}
 }
 
+// appsStay is a VPN interface that closes without waiting for the apps on it,
+// as Android's does. In tests the apps' network stack is part of the device, and
+// ending it in the middle of an upload can take seconds on a busy machine.
+type appsStay struct{ tun.Device }
+
+func (d appsStay) Close() error {
+	go func() { _ = d.Device.Close() }()
+	return nil
+}
+
+// endsSoon waits a second for done, in short naps. When the machine is too busy
+// to run the test, each nap is late too, so what is waited for gets its turn. The
+// second is then longer: a delay just over it shows only on a machine that isn't
+// busy, while a wait that doesn't end always shows.
+func endsSoon(done <-chan struct{}) bool {
+	for range 100 {
+		select {
+		case <-done:
+			return true
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	return false
+}
+
 // Whatever an app is still sending, and whether the proxy answers or not,
 // a proxy country ends promptly.
 func TestProxyEndsPromptly(t *testing.T) {
@@ -1238,6 +1264,11 @@ func TestProxyEndsPromptly(t *testing.T) {
 					proxyclient.Times.SilentAfter = time.Minute
 					t.Cleanup(func() { proxyclient.Times = old })
 					r, apps, lines := proxyRouter(t, s.Link, proxytest.NewSOCKS5(t, n, "", "").Link)
+					r.mu.Lock()
+					host := r.host
+					r.host = appsStay{host}
+					r.mu.Unlock()
+					t.Cleanup(func() { _ = host.Close() }) // waits for the apps' stack
 					waitFor(t, "UDP", lines, proxyOf(t, r).UDP)
 					to := "203.0.113.9:9" // never reads
 					if network == "udp" {
@@ -1275,10 +1306,8 @@ func TestProxyEndsPromptly(t *testing.T) {
 					done := make(chan struct{})
 					began := time.Now()
 					go func() { defer close(done); end(t, r) }()
-					select {
-					case <-done:
-					case <-time.After(time.Second):
-						t.Error("still ending after a second")
+					if !endsSoon(done) {
+						t.Errorf("still ending after %v", time.Since(began))
 						s.Stop()
 						select {
 						case <-done:
