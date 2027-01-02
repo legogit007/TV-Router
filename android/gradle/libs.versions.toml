@@ -38,7 +38,7 @@ profileinstaller = "1.4.1"
 datastore = "1.3.0"
 # zxing core 3.5.4: latest on Maven Central (2026-11-16), Apache-2.0, no
 # runtime dependencies, no OSV advisories.
-zxing = "3.5.4"
+zxing = "3.6.0"
 # JUnit 4.13.2: latest JUnit 4 on Maven Central (2026-11-29), the runner AGP's
 # local tests use by default.
 junit = "4.13.2"
@@ -75,7 +75,7 @@ jsoup = "1.24.1"
 # Maven Central.
 wire = "7.2.2"
 # okio: the version wire-runtime 7.2.2 asks for.
-okio = "3.18.2"
+okio = "3.19.0"
 
 [libraries]
 kotlin-gradle-plugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
